@@ -14,8 +14,11 @@ CREATE TABLE IF NOT EXISTS users (
   created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS markets (
+CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS markets (
+  id INTEGER PRIMARY KEY, event_id INTEGER, category TEXT NOT NULL, title TEXT NOT NULL,
   rules TEXT NOT NULL, source TEXT NOT NULL, closes_at REAL NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', outcome TEXT, evidence TEXT,
   created REAL NOT NULL);
@@ -46,6 +49,14 @@ CREATE TABLE IF NOT EXISTS payments (
   direction TEXT NOT NULL CHECK (direction IN ('deposit','withdrawal')),
   amount INTEGER NOT NULL CHECK (amount > 0), reference TEXT UNIQUE NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending', created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS market_makers (
+  market_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL,
+  fair_price INTEGER NOT NULL CHECK (fair_price BETWEEN 2 AND 98),
+  spread INTEGER NOT NULL CHECK (spread BETWEEN 2 AND 98),
+  size INTEGER NOT NULL CHECK (size BETWEEN 1 AND 10000),
+  inventory_cap INTEGER NOT NULL CHECK (inventory_cap BETWEEN 1 AND 100000),
+  max_loss INTEGER NOT NULL CHECK (max_loss BETWEEN 1 AND 100000000),
+  loss_used INTEGER NOT NULL DEFAULT 0 CHECK (loss_used >= 0));
 """
 
 
@@ -72,9 +83,16 @@ def tx(con):
 def init(path, mode):
     con = connect(path)
     con.executescript(SCHEMA)
+    market_columns = {row["name"] for row in con.execute("PRAGMA table_info(markets)")}
+    if "event_id" not in market_columns:
+        con.execute("ALTER TABLE markets ADD COLUMN event_id INTEGER REFERENCES events(id)")
+    user_columns = {row["name"] for row in con.execute("PRAGMA table_info(users)")}
+    if "is_bot" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0")
     with tx(con):
         con.execute("INSERT OR IGNORE INTO system_accounts VALUES ('collateral', 0), ('fees', 0)")
         con.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?)", (mode,))
+        con.execute("INSERT OR IGNORE INTO meta VALUES ('liquidity_bot_enabled', '0')")
     stored = con.execute("SELECT value FROM meta WHERE key='mode'").fetchone()[0]
     con.close()
     if stored != mode:

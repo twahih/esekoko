@@ -23,6 +23,20 @@ Tests: `python -m pytest`
 - Each pair of contracts is backed by RWF 100 held as collateral.
 - `void` pays RWF 50 per contract.
 
+## Events, quick bets, and liquidity
+- Related outcomes can be grouped into an event. When an event market is settled Yes,
+  its open sibling markets settle No in the same transaction.
+- Quick bets quote the visible book depth by amount, show estimated cost and payout,
+  and execute as immediate-or-cancel at the submitted maximum price. The quote is
+  indicative; the max price is enforced by the matcher.
+- Cash-out buys the opposite contract against available bids and reports the net
+  amount after the RWF 1 fee. Any unfilled quantity does not become an open order.
+- An admin can configure and enable a play-money market maker in the account page.
+  It uses the normal order book and a funded demo account. Its per-market risk cap
+  conservatively counts cumulative contract spend plus fees; it is not a live P&L
+  measure. The global kill switch cancels its open orders. The bot cannot be enabled
+  in real mode.
+
 ## Layout
     app/engine.py    matching, collateral, settlement
     app/main.py      API, accounts, ID checks, payments flow, admin

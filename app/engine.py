@@ -64,6 +64,11 @@ def _take(con, user_id, market_id, side, price, qty, fee, ref):
                 "ON CONFLICT(user_id, market_id) DO UPDATE SET yes=excluded.yes, no=excluded.no",
                 (user_id, market_id, pos["yes"], pos["no"]))
     cost, back, charge = price * qty, pairs * PAYOUT, fee * qty
+    maker = con.execute(
+        "SELECT loss_used, max_loss FROM market_makers WHERE market_id=? AND user_id=?",
+        (market_id, user_id)).fetchone()
+    if maker and maker["loss_used"] + cost + charge > maker["max_loss"]:
+        raise TradeError("Liquidity bot reached its market loss limit")
     post(con, cost, "trade", account="collateral", ref=ref)
     post(con, -back, "netting", account="collateral", ref=ref)
     post(con, charge, "fee", account="fees", ref=ref)
@@ -73,11 +78,16 @@ def _take(con, user_id, market_id, side, price, qty, fee, ref):
         if amount:
             con.execute("INSERT INTO ledger (user_id, account, amount, kind, ref, created) "
                         "VALUES (?,'user',?,?,?,?)", (user_id, amount, kind, ref, time.time()))
+    if maker:
+        con.execute("UPDATE market_makers SET loss_used=loss_used+? WHERE market_id=?",
+                    (cost + charge, market_id))
 
 
-def place_order(con, user_id, market_id, side, price, qty, fee):
+def place_order(con, user_id, market_id, side, price, qty, fee, time_in_force="gtc"):
     if side not in ("yes", "no"):
         raise TradeError("Side must be yes or no")
+    if time_in_force not in ("gtc", "ioc"):
+        raise TradeError("Time in force must be gtc or ioc")
     if not (1 <= price <= 99):
         raise TradeError("Price must be between 1 and 99 RWF")
     if not (1 <= qty <= MAX_QTY):
@@ -121,7 +131,12 @@ def place_order(con, user_id, market_id, side, price, qty, fee):
                     "VALUES (?,?,?,?,?,?)",
                     (market_id, my_price if side == "yes" else m["price"], n, order_id, m["id"], time.time()))
         fills.append({"qty": n, "price": my_price})
-    return {"order_id": order_id, "filled": qty - remaining, "resting": remaining, "fills": fills}
+    cancelled = remaining if time_in_force == "ioc" else 0
+    if cancelled:
+        con.execute("UPDATE orders SET remaining=0, status='cancelled' WHERE id=?", (order_id,))
+        remaining = 0
+    return {"order_id": order_id, "filled": qty - remaining - cancelled,
+            "resting": remaining, "cancelled": cancelled, "fills": fills}
 
 
 def cancel_order(con, user_id, order_id):
@@ -144,6 +159,24 @@ def resolve(con, market_id, outcome, evidence):
     market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
     if not market or market["status"] != "open":
         raise TradeError("Market is missing or already settled")
+    if outcome == "yes" and market["event_id"] is not None:
+        settled = con.execute(
+            "SELECT 1 FROM markets WHERE event_id=? AND id<>? AND status='resolved' "
+            "AND outcome='yes' LIMIT 1", (market["event_id"], market_id)).fetchone()
+        if settled:
+            raise TradeError("Another market in this event has already been settled")
+        siblings = con.execute(
+            "SELECT id FROM markets WHERE event_id=? AND id<>? AND status='open'",
+            (market["event_id"], market_id)).fetchall()
+    else:
+        siblings = []
+
+    _settle_market(con, market_id, outcome, evidence.strip())
+    for sibling in siblings:
+        _settle_market(con, sibling["id"], "no", evidence.strip())
+
+
+def _settle_market(con, market_id, outcome, evidence):
     con.execute("UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'", (market_id,))
     for p in con.execute("SELECT * FROM positions WHERE market_id=?", (market_id,)).fetchall():
         due = (p["yes"] + p["no"]) * 50 if outcome == "void" else p[outcome] * PAYOUT
@@ -151,7 +184,7 @@ def resolve(con, market_id, outcome, evidence):
         post(con, due, "settlement", user_id=p["user_id"], ref=f"market:{market_id}")
     con.execute("DELETE FROM positions WHERE market_id=?", (market_id,))
     con.execute("UPDATE markets SET status='resolved', outcome=?, evidence=? WHERE id=?",
-                (outcome, evidence.strip(), market_id))
+                (outcome, evidence, market_id))
 
 
 def book(con, market_id):
@@ -160,3 +193,127 @@ def book(con, market_id):
         "SELECT price, SUM(remaining) FROM orders WHERE market_id=? AND side=? AND status='open' "
         "GROUP BY price ORDER BY price DESC LIMIT 8", (market_id, side))]
         for side in ("yes", "no")}
+
+
+def quote_buy(con, market_id, side, amount, max_price, fee, user_id=None):
+    """Walk contra-side bids without changing the order book."""
+    if side not in ("yes", "no"):
+        raise TradeError("Side must be yes or no")
+    if amount < 100:
+        raise TradeError("Amount must be at least 100 RWF")
+    if not 1 <= max_price <= 99:
+        raise TradeError("Maximum price must be between 1 and 99 RWF")
+    market = con.execute("SELECT status, closes_at FROM markets WHERE id=?", (market_id,)).fetchone()
+    if not market or market["status"] != "open" or market["closes_at"] <= time.time():
+        raise TradeError("This market is closed to trading")
+    sql = ("SELECT price, SUM(remaining) AS qty FROM orders "
+           "WHERE market_id=? AND side=? AND status='open'")
+    args = [market_id, other(side)]
+    if user_id is not None:
+        sql += " AND user_id<>?"
+        args.append(user_id)
+    sql += " GROUP BY price ORDER BY price DESC"
+
+    budget_qty = amount // (max_price + fee)
+    remaining = budget_qty
+    contracts, cost, fee_total = 0, 0, 0
+    for bid, depth in con.execute(sql, args):
+        ask = PAYOUT - bid
+        if ask > max_price:
+            continue
+        qty = min(remaining, depth)
+        if not qty:
+            break
+        contracts += qty
+        remaining -= qty
+        cost += qty * ask
+        fee_total += qty * fee
+    gross = contracts * PAYOUT
+    return {
+        "market_id": market_id, "side": side, "amount": amount,
+        "max_price": max_price, "contracts": contracts,
+        "average_price": round(cost / contracts, 2) if contracts else None,
+        "estimated_cost": cost + fee_total, "max_cost": contracts * (max_price + fee),
+        "fee": fee_total, "payout": gross,
+        "profit": gross - cost - fee_total,
+    }
+
+
+def quote_cashout(con, user_id, market_id, side, qty, fee):
+    """Estimate sale proceeds from opposite-side bids, excluding the user's orders."""
+    if side not in ("yes", "no"):
+        raise TradeError("Side must be yes or no")
+    if not 1 <= qty <= MAX_QTY:
+        raise TradeError(f"Quantity must be between 1 and {MAX_QTY}")
+    market = con.execute("SELECT status, closes_at FROM markets WHERE id=?", (market_id,)).fetchone()
+    if not market or market["status"] != "open" or market["closes_at"] <= time.time():
+        raise TradeError("This market is closed to trading")
+    held = position(con, user_id, market_id)[side]
+    if qty > held:
+        raise TradeError("You cannot cash out more contracts than you hold")
+    rows = con.execute(
+        "SELECT price, SUM(remaining) AS qty FROM orders "
+        "WHERE market_id=? AND side=? AND status='open' AND user_id<>? "
+        "GROUP BY price ORDER BY price DESC", (market_id, side, user_id)).fetchall()
+    remaining, contracts, proceeds, fee_total = qty, 0, 0, 0
+    for bid, depth in rows:
+        filled = min(remaining, depth)
+        contracts += filled
+        remaining -= filled
+        proceeds += filled * max(0, bid - fee)
+        fee_total += filled * fee
+        if not remaining:
+            break
+    return {
+        "market_id": market_id, "side": side, "requested": qty,
+        "contracts": contracts, "average_price": round(proceeds / contracts, 2) if contracts else None,
+        "fee": fee_total, "receive": proceeds, "unfilled": qty - contracts,
+    }
+
+
+def refresh_liquidity(con, market_id, fee):
+    """Maintain bounded, funded house bids using the ordinary matching engine."""
+    enabled = con.execute("SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()[0]
+    config = con.execute("SELECT * FROM market_makers WHERE market_id=?", (market_id,)).fetchone()
+    if enabled != "1" or not config:
+        return
+    market = con.execute("SELECT status, closes_at FROM markets WHERE id=?", (market_id,)).fetchone()
+    if not market or market["status"] != "open" or market["closes_at"] <= time.time():
+        con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND status='open'",
+                    (config["user_id"], market_id))
+        return
+
+    bot_id = config["user_id"]
+    con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND status='open'",
+                (bot_id, market_id))
+    pos = position(con, bot_id, market_id)
+    yes_bid = config["fair_price"] - config["spread"] // 2
+    no_bid = PAYOUT - config["fair_price"] - (config["spread"] - config["spread"] // 2)
+    # Do not quote through the configured fair value at the price boundaries.
+    if not 1 <= yes_bid <= 99 or not 1 <= no_bid <= 99 or yes_bid + no_bid >= PAYOUT:
+        raise TradeError("Liquidity prices must leave a positive spread")
+    open_orders = con.execute(
+        "SELECT side, SUM(remaining) AS qty, SUM(remaining*(price+?)) AS reserved "
+        "FROM orders WHERE user_id=? AND market_id=? AND status='open' GROUP BY side",
+        (fee, bot_id, market_id)).fetchall()
+    pending = {r["side"]: r["qty"] for r in open_orders}
+    committed = sum(r["reserved"] for r in open_orders)
+    spend_left = config["max_loss"] - config["loss_used"] - committed
+    cash_left = con.execute("SELECT balance FROM users WHERE id=?", (bot_id,)).fetchone()[0]
+    cash_left -= reserved(con, bot_id, fee)
+
+    for side, price in (("yes", yes_bid), ("no", no_bid)):
+        pos = position(con, bot_id, market_id)
+        exposure = pos[side] + pending.get(side, 0)
+        qty = min(config["size"], config["inventory_cap"] - exposure)
+        affordable = min(spend_left, cash_left) // (price + fee)
+        qty = min(qty, affordable)
+        if qty <= 0:
+            continue
+        result = place_order(con, bot_id, market_id, side, price, qty, fee)
+        # Crossed user orders can consume part of this quote immediately.
+        spend_left -= qty * (price + fee)
+        cash_left = con.execute("SELECT balance FROM users WHERE id=?", (bot_id,)).fetchone()[0]
+        cash_left -= reserved(con, bot_id, fee)
+        if result["resting"]:
+            pending[side] = pending.get(side, 0) + result["resting"]

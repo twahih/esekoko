@@ -27,6 +27,9 @@ LAUNCH = [
     ("Sports", "Will Rayon Sports win the 2026-27 Rwanda Premier League?",
      "YES if Rayon Sports is officially declared champion of the 2026-27 season.",
      "FERWAFA / Rwanda Premier League", "2027-05-01"),
+    ("Sports", "Will another club win the 2026-27 Rwanda Premier League?",
+     "YES if a club other than APR FC or Rayon Sports is officially declared champion of the "
+     "2026-27 season.", "FERWAFA / Rwanda Premier League", "2027-05-01"),
     ("Weather & farming", "Will annual urban food inflation for January 2027 be below 35%?",
      "YES if NISR's annual change in urban food and non-alcoholic beverage prices for January 2027 is "
      "strictly below 35%.", "NISR Consumer Price Index", "2027-02-09"),
@@ -42,10 +45,11 @@ LAUNCH = [
 ]
 
 
-def insert(con, category, title, rules, source, closes_at):
+def insert(con, category, title, rules, source, closes_at, event_id=None):
     return con.execute(
-        "INSERT INTO markets (category, title, rules, source, closes_at, created) VALUES (?,?,?,?,?,?)",
-        (category, title, rules, source, closes_at, time.time())).lastrowid
+        "INSERT INTO markets (event_id, category, title, rules, source, closes_at, created) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (event_id, category, title, rules, source, closes_at, time.time())).lastrowid
 
 
 def markets(path):
@@ -55,4 +59,26 @@ def markets(path):
             for category, title, rules, source, day in LAUNCH:
                 closes = dt.datetime.fromisoformat(day).replace(hour=0, tzinfo=KIGALI).timestamp()
                 insert(con, category, title, rules + VOID, source, closes)
+        event_title = "Who wins the 2026-27 Rwanda Premier League?"
+        event = con.execute("SELECT id FROM events WHERE title=?", (event_title,)).fetchone()
+        if not event:
+            event_id = con.execute(
+                "INSERT INTO events (category, title, description, created) VALUES (?,?,?,?)",
+                ("Sports", event_title, "Mutually exclusive champion outcomes.", time.time())).lastrowid
+        else:
+            event_id = event["id"]
+        for title in (
+            "Will APR FC win the 2026-27 Rwanda Premier League?",
+            "Will Rayon Sports win the 2026-27 Rwanda Premier League?",
+            "Will another club win the 2026-27 Rwanda Premier League?",
+        ):
+            row = con.execute("SELECT id FROM markets WHERE title=?", (title,)).fetchone()
+            if not row:
+                values = next(item for item in LAUNCH if item[1] == title)
+                closes = dt.datetime.fromisoformat(values[4]).replace(hour=0, tzinfo=KIGALI).timestamp()
+                market_id = insert(con, values[0], values[1], values[2] + VOID,
+                                  values[3], closes, event_id)
+            else:
+                market_id = row["id"]
+                con.execute("UPDATE markets SET event_id=? WHERE id=?", (event_id, market_id))
     con.close()

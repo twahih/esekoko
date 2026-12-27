@@ -46,6 +46,23 @@ class Order(BaseModel):
     qty: int
 
 
+class Quote(BaseModel):
+    market_id: int
+    side: str
+    amount: int = Field(ge=100, le=5_000_000)
+    max_price: int = Field(ge=1, le=99)
+
+
+class QuickBet(Quote):
+    pass
+
+
+class Cashout(BaseModel):
+    market_id: int
+    side: str
+    qty: int = Field(ge=1, le=engine.MAX_QTY)
+
+
 class Amount(BaseModel):
     amount: int = Field(ge=100, le=5_000_000)
 
@@ -60,6 +77,26 @@ class NewMarket(BaseModel):
     rules: str = Field(min_length=20, max_length=2000)
     source: str = Field(min_length=3, max_length=200)
     closes_at: float
+    event_id: int | None = None
+
+
+class NewEvent(BaseModel):
+    category: str
+    title: str = Field(min_length=5, max_length=160)
+    description: str = Field(default="", max_length=1000)
+
+
+class LiquidityMarket(BaseModel):
+    market_id: int
+    fair_price: int = Field(ge=2, le=98)
+    spread: int = Field(ge=2, le=98)
+    size: int = Field(ge=1, le=10_000)
+    inventory_cap: int = Field(ge=1, le=100_000)
+    max_loss: int = Field(ge=1, le=100_000_000)
+
+
+class LiquiditySwitch(BaseModel):
+    enabled: bool
 
 
 class Resolution(BaseModel):
@@ -168,8 +205,11 @@ def create_app(settings=None):
         volume = con.execute("SELECT COALESCE(SUM(qty),0) FROM trades WHERE market_id=?",
                              (m["id"],)).fetchone()[0]
         status = "closed" if m["status"] == "open" and m["closes_at"] <= time.time() else m["status"]
-        return {**{k: m[k] for k in ("id", "category", "title", "rules", "source", "closes_at",
+        event = con.execute("SELECT title FROM events WHERE id=?", (m["event_id"],)).fetchone() \
+            if m["event_id"] is not None else None
+        return {**{k: m[k] for k in ("id", "event_id", "category", "title", "rules", "source", "closes_at",
                                      "outcome", "evidence")},
+                "event_title": event["title"] if event else None,
                 "status": status, "volume": volume, "last": last[0] if last else None,
                 # cheapest price available right now = 100 - best bid on the other side
                 "ask_yes": 100 - b["no"][0][0] if b["no"] else None,
@@ -179,6 +219,14 @@ def create_app(settings=None):
     def list_markets(con=Depends(conn)):
         rows = con.execute("SELECT * FROM markets ORDER BY status, closes_at").fetchall()
         return [market_view(con, m) for m in rows]
+
+    @app.get("/api/events")
+    def list_events(con=Depends(conn)):
+        events = con.execute("SELECT * FROM events ORDER BY id DESC").fetchall()
+        return [{**{k: event[k] for k in ("id", "category", "title", "description")},
+                 "markets": [market_view(con, market) for market in con.execute(
+                     "SELECT * FROM markets WHERE event_id=? ORDER BY id", (event["id"],)).fetchall()]}
+                for event in events]
 
     @app.get("/api/markets/{market_id}")
     def get_market(market_id: int, con=Depends(conn)):
@@ -286,13 +334,62 @@ def create_app(settings=None):
         return {"ok": True}
 
     # ---------- trading ----------
+    @app.post("/api/quote")
+    def quote(body: Quote, user=Depends(current), con=Depends(conn)):
+        return engine.quote_buy(con, body.market_id, body.side, body.amount,
+                                body.max_price, s.fee_per_contract, user["id"])
+
+    @app.post("/api/quote/cashout")
+    def cashout_quote(body: Cashout, user=Depends(current), con=Depends(conn)):
+        return engine.quote_cashout(con, user["id"], body.market_id, body.side,
+                                    body.qty, s.fee_per_contract)
+
     @app.post("/api/orders")
     def order(body: Order, user=Depends(current), con=Depends(conn)):
         with db.tx(con):
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             may_play(fresh)
-            return engine.place_order(con, user["id"], body.market_id, body.side, body.price,
-                                      body.qty, s.fee_per_contract)
+            result = engine.place_order(con, user["id"], body.market_id, body.side, body.price,
+                                        body.qty, s.fee_per_contract)
+            engine.refresh_liquidity(con, body.market_id, s.fee_per_contract)
+            return result
+
+    @app.post("/api/quick-bets")
+    def quick_bet(body: QuickBet, user=Depends(current), con=Depends(conn)):
+        with db.tx(con):
+            fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+            may_play(fresh)
+            quote = engine.quote_buy(con, body.market_id, body.side, body.amount,
+                                     body.max_price, s.fee_per_contract, user["id"])
+            if not quote["contracts"]:
+                raise engine.TradeError("No contracts are available at or below your maximum price")
+            result = engine.place_order(con, user["id"], body.market_id, body.side,
+                                        body.max_price, quote["contracts"], s.fee_per_contract, "ioc")
+            engine.refresh_liquidity(con, body.market_id, s.fee_per_contract)
+            filled = result["filled"]
+            cost = sum(fill["qty"] * fill["price"] for fill in result["fills"])
+            fee = filled * s.fee_per_contract
+            payout = filled * engine.PAYOUT
+            return {**result, "contracts": filled,
+                    "average_price": round(cost / filled, 2) if filled else None,
+                    "cost": cost + fee, "fee": fee, "payout": payout,
+                    "profit": payout - cost - fee}
+
+    @app.post("/api/positions/cashout")
+    def cashout(body: Cashout, user=Depends(current), con=Depends(conn)):
+        with db.tx(con):
+            fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+            may_play(fresh)
+            engine.quote_cashout(con, user["id"], body.market_id, body.side,
+                                 body.qty, s.fee_per_contract)
+            result = engine.place_order(con, user["id"], body.market_id, engine.other(body.side),
+                                        99, body.qty, s.fee_per_contract, "ioc")
+            filled = result["filled"]
+            received = sum(fill["qty"] * (engine.PAYOUT - fill["price"] -
+                                          s.fee_per_contract) for fill in result["fills"])
+            engine.refresh_liquidity(con, body.market_id, s.fee_per_contract)
+            return {**result, "side": body.side, "contracts": filled, "receive": received,
+                    "unfilled": body.qty - filled}
 
     @app.delete("/api/orders/{order_id}")
     def cancel(order_id: int, user=Depends(current), con=Depends(conn)):
@@ -402,7 +499,101 @@ def create_app(settings=None):
         if body.category not in seed.CATEGORIES or body.closes_at <= time.time():
             raise HTTPException(400, "Pick a valid category and a future closing time")
         with db.tx(con):
-            return {"id": seed.insert(con, body.category, body.title, body.rules, body.source, body.closes_at)}
+            if body.event_id is not None:
+                event = con.execute("SELECT category FROM events WHERE id=?", (body.event_id,)).fetchone()
+                if not event:
+                    raise HTTPException(400, "No such event")
+                if event["category"] != body.category:
+                    raise HTTPException(400, "Market and event categories must match")
+                if con.execute(
+                    "SELECT 1 FROM markets WHERE event_id=? AND status='resolved' LIMIT 1",
+                    (body.event_id,)).fetchone():
+                    raise HTTPException(400, "Cannot add a market to a settled event")
+            return {"id": seed.insert(con, body.category, body.title, body.rules, body.source,
+                                      body.closes_at, body.event_id)}
+
+    @app.post("/api/admin/events")
+    def new_event(body: NewEvent, user=Depends(admin), con=Depends(conn)):
+        if body.category not in seed.CATEGORIES:
+            raise HTTPException(400, "Pick a valid category")
+        with db.tx(con):
+            event_id = con.execute(
+                "INSERT INTO events (category, title, description, created) VALUES (?,?,?,?)",
+                (body.category, body.title, body.description.strip(), time.time())).lastrowid
+        return {"id": event_id}
+
+    def ensure_maker_user(con):
+        row = con.execute("SELECT id FROM users WHERE is_bot=1 LIMIT 1").fetchone()
+        if row:
+            return row["id"]
+        while True:
+            phone = "bot-" + secrets.token_hex(12)
+            if not con.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
+                break
+        return con.execute(
+            "INSERT INTO users (phone, name, pw_hash, deposit_limit, created, is_bot) "
+            "VALUES (?,?,?,?,?,1)",
+            (phone, "Isoko Liquidity Bot", hash_password(secrets.token_urlsafe(32)), 0, time.time())
+        ).lastrowid
+
+    @app.get("/api/admin/liquidity")
+    def liquidity_status(user=Depends(admin), con=Depends(conn)):
+        bot = con.execute("SELECT id, balance FROM users WHERE is_bot=1 LIMIT 1").fetchone()
+        enabled = con.execute("SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()[0]
+        configs = con.execute(
+            "SELECT mm.*, m.title FROM market_makers mm JOIN markets m ON m.id=mm.market_id "
+            "ORDER BY mm.market_id").fetchall()
+        return {"enabled": enabled == "1", "balance": bot["balance"] if bot else 0,
+                "markets": [dict(row) for row in configs]}
+
+    @app.post("/api/admin/liquidity/markets")
+    def configure_liquidity(body: LiquidityMarket, user=Depends(admin), con=Depends(conn)):
+        if s.mode == "real":
+            raise HTTPException(403, "The liquidity bot is disabled in real-money mode")
+        yes_bid = body.fair_price - body.spread // 2
+        no_bid = 100 - body.fair_price - (body.spread - body.spread // 2)
+        if not 1 <= yes_bid <= 99 or not 1 <= no_bid <= 99 or yes_bid + no_bid >= 100:
+            raise HTTPException(400, "Prices must leave a positive spread")
+        with db.tx(con):
+            market = con.execute("SELECT status FROM markets WHERE id=?", (body.market_id,)).fetchone()
+            if not market or market["status"] != "open":
+                raise HTTPException(400, "Choose an open market")
+            maker_id = ensure_maker_user(con)
+            con.execute(
+                "INSERT INTO market_makers (market_id, user_id, fair_price, spread, size, inventory_cap, max_loss) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(market_id) DO UPDATE SET "
+                "user_id=excluded.user_id, fair_price=excluded.fair_price, spread=excluded.spread, "
+                "size=excluded.size, inventory_cap=excluded.inventory_cap, max_loss=excluded.max_loss",
+                (body.market_id, maker_id, body.fair_price, body.spread, body.size,
+                 body.inventory_cap, body.max_loss))
+            required = con.execute(
+                "SELECT COALESCE(SUM(max_loss + inventory_cap * 100),0) FROM market_makers"
+            ).fetchone()[0]
+            balance = con.execute("SELECT balance FROM users WHERE id=?", (maker_id,)).fetchone()[0]
+            if balance < required:
+                db.post(con, required - balance, "liquidity-funding", user_id=maker_id,
+                        ref="play-mode-maker-bankroll")
+                db.post(con, -(required - balance), "liquidity-funding", account="external",
+                        ref="play-mode-maker-bankroll")
+            if con.execute("SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()[0] == "1":
+                engine.refresh_liquidity(con, body.market_id, s.fee_per_contract)
+        return {"ok": True}
+
+    @app.post("/api/admin/liquidity/kill")
+    def liquidity_kill(body: LiquiditySwitch, user=Depends(admin), con=Depends(conn)):
+        if body.enabled and s.mode == "real":
+            raise HTTPException(403, "The liquidity bot is disabled in real-money mode")
+        with db.tx(con):
+            con.execute("UPDATE meta SET value=? WHERE key='liquidity_bot_enabled'",
+                        ("1" if body.enabled else "0",))
+            bot = con.execute("SELECT id FROM users WHERE is_bot=1 LIMIT 1").fetchone()
+            if not body.enabled and bot:
+                con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND status='open'",
+                            (bot["id"],))
+            if body.enabled:
+                for row in con.execute("SELECT market_id FROM market_makers").fetchall():
+                    engine.refresh_liquidity(con, row["market_id"], s.fee_per_contract)
+        return {"enabled": body.enabled}
 
     @app.post("/api/admin/markets/{market_id}/close")
     def close_market(market_id: int, user=Depends(admin), con=Depends(conn)):

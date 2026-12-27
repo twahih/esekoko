@@ -18,18 +18,23 @@
 
 ## Phases
 
-### Phase 1 — Events, easy betting, and liquidity
+### Phase 1 — Events, easy betting, and liquidity — complete
 
-- Add grouped events and support mutually exclusive outcomes, including atomic
+- Added grouped events and support mutually exclusive outcomes, including atomic
   settlement of the other markets when one outcome wins.
-- Add a ledger-safe amount quote API that calculates filled contracts, average price,
+- Added a ledger-safe amount quote API that calculates filled contracts, average price,
   fees, payout, and profit from available book depth.
-- Add max-price, immediate-or-cancel quick orders; make sell/cash-out quote and execute
+- Added max-price, immediate-or-cancel quick orders; sell/cash-out quotes and execute
   the opposite-side trade without unexpectedly resting an order.
-- Keep existing limit orders available as advanced trading.
-- Add an opt-in, play-mode-only liquidity maker that uses funded house inventory and
+- Kept existing limit orders available as advanced trading.
+- Added an opt-in, play-mode-only liquidity maker that uses a funded house account and
   the regular order engine, with per-market risk bounds and a global kill switch.
-- Extend random-money-flow tests and add focused API and engine coverage.
+- Extended random-money-flow tests and added focused API and engine coverage for
+  quotes, IOC orders, cash-outs, event settlement, and maker fills.
+- Verified all 42 tests pass and clicked through sign-up, quick bet, and cash-out in a
+  desktop browser; checked the quick-bet ticket and 360px layout on mobile.
+- The maker risk cap conservatively tracks gross contract spend plus fees, not
+  mark-to-market or realized P&L.
 
 ### Phase 2 — Contract lifecycle and settlement
 

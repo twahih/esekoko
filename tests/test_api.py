@@ -108,3 +108,91 @@ def test_admin_cannot_settle_a_market_they_hold(app, tmp_path):
     make_admin(a, tmp_path, "250781111111")
     r = a.post(f"/api/admin/markets/{m}/resolve", json={"outcome": "yes", "evidence": "official figure"})
     assert r.status_code == 403
+
+
+def test_quote_quick_bet_and_cashout(app, tmp_path):
+    a, b = client(app, "0781111111"), client(app, "0782222222")
+    market = a.get("/api/markets").json()[0]["id"]
+    assert b.post("/api/orders", json={
+        "market_id": market, "side": "no", "price": 40, "qty": 10
+    }).status_code == 200
+
+    quote = a.post("/api/quote", json={
+        "market_id": market, "side": "yes", "amount": 500, "max_price": 60
+    }).json()
+    assert (quote["contracts"], quote["average_price"], quote["fee"]) == (8, 60, 8)
+    assert (quote["payout"], quote["profit"], quote["max_cost"]) == (800, 312, 488)
+
+    result = a.post("/api/quick-bets", json={
+        "market_id": market, "side": "yes", "amount": 500, "max_price": 60
+    }).json()
+    assert result["contracts"] == 8
+    assert result["resting"] == 0
+    assert result["cost"] == 488
+    assert a.get("/api/me").json()["orders"] == []
+
+    assert b.post("/api/orders", json={
+        "market_id": market, "side": "yes", "price": 40, "qty": 8
+    }).status_code == 200
+    quote = a.post("/api/quote/cashout", json={
+        "market_id": market, "side": "yes", "qty": 8
+    }).json()
+    assert (quote["contracts"], quote["receive"]) == (8, 312)
+    result = a.post("/api/positions/cashout", json={
+        "market_id": market, "side": "yes", "qty": 8
+    }).json()
+    assert (result["contracts"], result["receive"], result["unfilled"]) == (8, 312, 0)
+    assert a.get("/api/me").json()["balance"] == 49_824
+
+    con = db.connect(str(tmp_path / "api.db"))
+    assert con.execute("SELECT SUM(amount) FROM ledger").fetchone()[0] == 0
+    yes, no = con.execute("SELECT SUM(yes), SUM(no) FROM positions").fetchone()
+    assert (yes, no) == (0, 0)
+    con.close()
+
+
+def test_grouped_events_and_play_only_liquidity_bot(app, tmp_path):
+    user, boss = client(app, "0781111111"), client(app, "0783333333")
+    make_admin(boss, tmp_path, "250783333333")
+    events = user.get("/api/events").json()
+    league = next(event for event in events if "Premier League" in event["title"])
+    assert len(league["markets"]) == 3
+    market = user.get("/api/markets").json()[0]["id"]
+
+    configured = boss.post("/api/admin/liquidity/markets", json={
+        "market_id": market, "fair_price": 50, "spread": 10,
+        "size": 5, "inventory_cap": 20, "max_loss": 1_000,
+    })
+    assert configured.status_code == 200, configured.text
+    assert boss.post("/api/admin/liquidity/kill", json={"enabled": True}).json()["enabled"]
+    quote = user.post("/api/quote", json={
+        "market_id": market, "side": "yes", "amount": 1_000, "max_price": 60
+    }).json()
+    assert quote["contracts"] == 5
+    result = user.post("/api/quick-bets", json={
+        "market_id": market, "side": "yes", "amount": 1_000, "max_price": 60
+    }).json()
+    assert result["contracts"] == 5
+    status = boss.get("/api/admin/liquidity").json()
+    assert status["enabled"] is True
+    assert status["markets"][0]["loss_used"] > 0
+    assert boss.post("/api/admin/liquidity/kill", json={"enabled": False}).json()["enabled"] is False
+    assert boss.get("/api/admin/liquidity").json()["markets"][0]["loss_used"] > 0
+
+
+def test_settled_event_rejects_new_markets(app, tmp_path):
+    user, boss = client(app, "0781111111"), client(app, "0783333333")
+    make_admin(boss, tmp_path, "250783333333")
+    event = next(e for e in user.get("/api/events").json() if "Premier League" in e["title"])
+    market_id = event["markets"][0]["id"]
+    settled = boss.post(f"/api/admin/markets/{market_id}/resolve", json={
+        "outcome": "yes", "evidence": "Official final standings",
+    })
+    assert settled.status_code == 200
+    created = boss.post("/api/admin/markets", json={
+        "category": "Sports", "event_id": event["id"],
+        "title": "A late-added outcome in the same event",
+        "rules": "This should not be allowed after one outcome settles.",
+        "source": "Official league", "closes_at": 9_999_999_999,
+    })
+    assert created.status_code == 400

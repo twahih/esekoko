@@ -48,7 +48,7 @@ const price = (v) => (v == null ? "no offers" : `${v} RWF`);
 function card(m) {
   const tag = m.status === "resolved" ? `Settled: ${m.outcome.toUpperCase()}` : m.status === "closed" ? "Closed" : `Closes ${day(m.closes_at)}`;
   return `<a class="card" href="#/m/${m.id}">
-    <span class="mute">${esc(m.category)} · ${tag}</span><h3>${esc(m.title)}</h3>
+    <span class="mute">${esc(m.event_title || m.category)} · ${tag}</span><h3>${esc(m.title)}</h3>
     <div class="pair"><div class="chip yes">Yes · ${price(m.ask_yes)}</div><div class="chip no">No · ${price(m.ask_no)}</div></div>
     <span class="mute">${m.volume} contracts traded</span></a>`;
 }
@@ -80,7 +80,26 @@ async function market(id) {
   const ticket = m.status !== "open"
     ? `<b>${m.status === "resolved" ? "Settled: " + m.outcome.toUpperCase() : "Trading closed"}</b><p class="mute">${esc(m.evidence || "Waiting for the official result.")}</p>`
     : !me ? `<a href="#/login"><button class="primary">Sign in to trade</button></a>`
-    : `<form id="ticket">
+    : `<div class="trade-tabs">
+        <button type="button" class="on" data-trade-mode="quick">Quick bet</button>
+        <button type="button" data-trade-mode="advanced">Advanced · limit order</button>
+      </div>
+      <section id="quick-panel">
+        <div class="pair"><button type="button" class="yes ${side === "yes" ? "on" : ""}" data-s="yes">Buy Yes</button>
+        <button type="button" class="no ${side === "no" ? "on" : ""}" data-s="no">Buy No</button></div>
+        <div class="tabs amount-picks">
+          <button type="button" data-amount="500">RWF 500</button>
+          <button type="button" data-amount="1000">RWF 1,000</button>
+          <button type="button" data-amount="5000">RWF 5,000</button>
+        </div>
+        <label>Amount to spend<input id="bet-amount" type="number" min="100" max="5000000" step="100" value="500" required></label>
+        <label>Maximum price per contract<input id="bet-max-price" type="number" min="1" max="99"
+          value="${Math.min(99, (ask ?? 50) + 2)}" required></label>
+        <div id="quote-preview" class="quote-preview" aria-live="polite">Checking available prices…</div>
+        <button id="place-quick" class="primary" disabled>Confirm quick bet</button>
+        <p class="mute">Immediate-or-cancel: anything not filled now is cancelled. Maximum spend includes fees.</p>
+      </section>
+      <section id="advanced-panel" hidden><form id="ticket">
         <div class="pair"><button type="button" class="yes ${side === "yes" ? "on" : ""}" data-s="yes">Buy Yes</button>
         <button type="button" class="no ${side === "no" ? "on" : ""}" data-s="no">Buy No</button></div>
         <label>Price per contract (1–99)<input name="price" type="number" min="1" max="99" value="${ask ?? 50}" required></label>
@@ -88,7 +107,7 @@ async function market(id) {
         <p class="mute" id="cost"></p>
         <button class="primary">Place order</button>
         <p class="mute">You have ${rwf(me.available)} available.${held ? ` You hold ${held.yes} Yes and ${held.no} No. To sell, buy the other side.` : ""}</p>
-      </form>`;
+      </form></section>`;
   const adminBox = me?.is_admin && m.status !== "resolved"
     ? `<div class="card"><h2>Admin: settle</h2><form id="resolve">
         <select name="outcome"><option value="yes">Yes</option><option value="no">No</option><option value="void">Void</option></select>
@@ -111,11 +130,62 @@ async function market(id) {
     };
     form.oninput = update;
     update();
-    form.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { side = b.dataset.s; render(); }));
     onSubmit("#ticket", (f) => act(
       () => api("/orders", { market_id: m.id, side, price: +f.price, qty: +f.qty }),
       (r) => r.resting ? `${r.filled} filled, ${r.resting} waiting for a match` : `${r.filled} filled`));
   }
+  let quoteVersion = 0;
+  let latestQuote = null;
+  const refreshQuote = async () => {
+    const version = ++quoteVersion;
+    const amount = Number($("#bet-amount").value);
+    const maxPrice = Number($("#bet-max-price").value);
+    latestQuote = null;
+    $("#place-quick").disabled = true;
+    if (!Number.isInteger(amount) || amount < 100 || !Number.isInteger(maxPrice) ||
+        maxPrice < 1 || maxPrice > 99) {
+      $("#quote-preview").textContent = "Enter an amount and a maximum price to see a quote.";
+      return;
+    }
+    $("#quote-preview").textContent = "Checking available prices…";
+    try {
+      const q = await api("/quote", { market_id: m.id, side, amount, max_price: maxPrice });
+      if (version !== quoteVersion) return;
+      latestQuote = q;
+      $("#quote-preview").innerHTML = q.contracts
+        ? `<b>${q.contracts} ${side.toUpperCase()} contracts</b> · average ${price(q.average_price)}
+          <div>Fee: ${rwf(q.fee)} · estimated spend: ${rwf(q.estimated_cost)}</div>
+          <div>If right: ${rwf(q.payout)} payout · ${rwf(q.profit)} profit</div>`
+        : "No contracts are available at this maximum price.";
+      $("#place-quick").disabled = q.contracts === 0;
+    } catch (e) {
+      if (version === quoteVersion) $("#quote-preview").textContent = e.message;
+    }
+  };
+  if ($("#quick-panel")) {
+    $("#bet-amount").oninput = refreshQuote;
+    $("#bet-max-price").oninput = refreshQuote;
+    document.querySelectorAll("[data-amount]").forEach((b) => (b.onclick = () => {
+      $("#bet-amount").value = b.dataset.amount;
+      refreshQuote();
+    }));
+    document.querySelectorAll("[data-trade-mode]").forEach((b) => (b.onclick = () => {
+      const advanced = b.dataset.tradeMode === "advanced";
+      $("#quick-panel").hidden = advanced;
+      $("#advanced-panel").hidden = !advanced;
+      document.querySelectorAll("[data-trade-mode]").forEach((tab) => tab.classList.toggle("on", tab === b));
+    }));
+    $("#place-quick").onclick = () => {
+      if (!latestQuote?.contracts) return;
+      act(() => api("/quick-bets", {
+        market_id: m.id, side, amount: latestQuote.amount, max_price: latestQuote.max_price,
+      }), (r) => r.contracts
+        ? `${r.contracts} filled at ${price(r.average_price)} · spent ${rwf(r.cost)}`
+        : "No contracts were filled");
+    };
+    refreshQuote();
+  }
+  document.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { side = b.dataset.s; render(); }));
   onSubmit("#resolve", (f) => confirm(`Settle as ${f.outcome.toUpperCase()}?`) && act(() => api(`/admin/markets/${m.id}/resolve`, f), "Settled"));
   if ($("#halt")) $("#halt").onclick = () => act(() => api(`/admin/markets/${m.id}/close`, undefined, "POST"), "Trading halted");
 }
@@ -144,10 +214,19 @@ async function account() {
   if (!me) return auth();
   const rows = (list, fn, empty) => list.length ? `<table>${list.map(fn).join("")}</table>` : `<p class="mute">${empty}</p>`;
   const admin = me.is_admin ? await api("/admin/overview") : null;
+  const events = admin ? await api("/events") : [];
+  const markets = admin ? await api("/markets") : [];
+  const liquidity = admin ? await api("/admin/liquidity") : null;
   $("#view").innerHTML = `<h1>${esc(me.name)}</h1>
     <p><b>${rwf(me.available)}</b> available <span class="mute">of ${rwf(me.balance)}</span></p>
     <div class="cols"><div>
-      <h2>Positions</h2><div class="card">${rows(me.positions, (p) => `<tr><td><a href="#/m/${p.market_id}">${esc(p.title)}</a></td><td class="n">${p.yes ? p.yes + " Yes" : p.no + " No"}</td></tr>`, "Nothing yet.")}</div>
+      <h2>Positions</h2><div class="card">${rows(me.positions, (p) => {
+        const side = p.yes ? "yes" : "no";
+        const qty = p.yes || p.no;
+        return `<tr><td><a href="#/m/${p.market_id}">${esc(p.title)}</a></td>
+          <td class="n">${qty} ${side.toUpperCase()}</td>
+          <td class="n"><button data-cashout="${p.market_id}:${side}" data-qty="${qty}">Cash out</button></td></tr>`;
+      }, "Nothing yet.")}</div>
       <h2>Open orders</h2><div class="card">${rows(me.orders, (o) => `<tr><td><a href="#/m/${o.market_id}">${esc(o.title)}</a><br><span class="mute">${o.remaining} ${o.side.toUpperCase()} at ${o.price}</span></td><td class="n"><button data-cancel="${o.id}">Cancel</button></td></tr>`, "No open orders.")}</div>
       <h2>Activity</h2><div class="card">${rows(me.history, (h) => `<tr><td>${esc(h.kind)} <span class="mute">${day(h.created)}</span></td><td class="n">${h.amount > 0 ? "+" : ""}${h.amount.toLocaleString("en-US")}</td></tr>`, "No activity yet.")}</div>
     </div><div>
@@ -166,13 +245,35 @@ async function account() {
       ${admin ? `<h2>Admin</h2><div class="card"><p>Collateral held: ${rwf(admin.accounts.collateral)}<br>Fees earned: ${rwf(admin.accounts.fees)}<br>Pending payments: ${admin.pending_payments}</p>
         <button id="reconcile">Reconcile payments</button>
         ${rows(admin.kyc, (k) => `<tr><td>${esc(k.name)}<br><span class="mute">ID ends ${esc(k.nid_last4)}</span></td><td class="n"><button data-kyc="${k.id}/approve">Approve</button> <button data-kyc="${k.id}/reject">Reject</button></td></tr>`, "No ID checks waiting.")}
+        <h2>New event</h2><form id="newevent">
+          <select name="category"><option>Economy</option><option>Sports</option><option>Weather &amp; farming</option><option>Tech &amp; business</option></select>
+          <input name="title" placeholder="Event title" required minlength="5">
+          <textarea name="description" placeholder="Event description"></textarea>
+          <button>Create event</button></form>
         <h2>New market</h2><form id="newmarket">
           <select name="category"><option>Economy</option><option>Sports</option><option>Weather &amp; farming</option><option>Tech &amp; business</option></select>
+          <select name="event_id"><option value="">Standalone market</option>
+            ${events.map((event) => `<option value="${event.id}">${esc(event.title)}</option>`).join("")}
+          </select>
           <input name="title" placeholder="Yes/no question" required minlength="10">
           <textarea name="rules" placeholder="Exactly what counts as Yes" required minlength="20"></textarea>
           <input name="source" placeholder="Official source" required>
           <label>Closes<input name="closes_at" type="datetime-local" required></label>
           <button class="primary">Publish</button></form></div>` : ""}
+      ${admin ? `<h2>Liquidity bot</h2><div class="card">
+        <p>Play-money only · global switch is <b>${liquidity.enabled ? "ON" : "OFF"}</b> · bankroll ${rwf(liquidity.balance)}</p>
+        <button id="maker-switch" class="${liquidity.enabled ? "" : "primary"}">${liquidity.enabled ? "Kill switch: stop quotes" : "Enable configured quotes"}</button>
+        <form id="maker-config">
+          <label>Market<select name="market_id" required>${markets.filter((m) => m.status === "open")
+            .map((m) => `<option value="${m.id}">${esc(m.title)}</option>`).join("")}</select></label>
+          <label>Fair Yes price<input name="fair_price" type="number" min="2" max="98" value="50" required></label>
+          <label>Total spread<input name="spread" type="number" min="2" max="98" value="10" required></label>
+          <label>Size per side<input name="size" type="number" min="1" max="10000" value="5" required></label>
+          <label>Inventory cap per side<input name="inventory_cap" type="number" min="1" max="100000" value="100" required></label>
+          <label>Max gross spend risk cap (RWF)<input name="max_loss" type="number" min="1" value="10000" required></label>
+          <p class="mute">Conservatively counts cumulative contract cost and fees, not mark-to-market profit/loss.</p>
+          <button>Save market limits</button>
+        </form></div>` : ""}
       <p><button id="logout">Sign out</button></p>
     </div></div>`;
 
@@ -185,7 +286,30 @@ async function account() {
   onSubmit("#kyc", (f) => act(() => api("/kyc", f), (r) => `ID ${r.status}`));
   onSubmit("#limit", (f) => act(() => api("/limits/deposit", { amount: +f.amount }), "Limit lowered"));
   onSubmit("#exclude", (f) => confirm(`Block trading for ${f.days} days? You cannot undo this.`) && act(() => api("/limits/exclude", { days: +f.days }), "Trading blocked"));
-  onSubmit("#newmarket", (f) => act(() => api("/admin/markets", { ...f, closes_at: new Date(f.closes_at).getTime() / 1000 }), "Market published"));
+  onSubmit("#newmarket", (f) => act(() => api("/admin/markets", {
+    ...f, event_id: f.event_id ? Number(f.event_id) : null,
+    closes_at: new Date(f.closes_at).getTime() / 1000,
+  }), "Market published"));
+  onSubmit("#newevent", (f) => act(() => api("/admin/events", f), "Event created"));
+  onSubmit("#maker-config", (f) => act(() => api("/admin/liquidity/markets", {
+    market_id: +f.market_id, fair_price: +f.fair_price, spread: +f.spread,
+    size: +f.size, inventory_cap: +f.inventory_cap, max_loss: +f.max_loss,
+  }), "Liquidity settings saved"));
+  if ($("#maker-switch")) $("#maker-switch").onclick = () => act(
+    () => api("/admin/liquidity/kill", { enabled: !liquidity.enabled }),
+    liquidity.enabled ? "Liquidity bot stopped" : "Liquidity bot enabled");
+  document.querySelectorAll("[data-cashout]").forEach((b) => (b.onclick = async () => {
+    const [marketId, side] = b.dataset.cashout.split(":");
+    const qty = Number(b.dataset.qty);
+    try {
+      const quote = await api("/quote/cashout", { market_id: +marketId, side, qty });
+      if (!quote.contracts) return toast("No immediate buyers are available to cash out.");
+      const message = `Cash out ${quote.contracts} ${side.toUpperCase()} contracts for about ${rwf(quote.receive)}?`;
+      if (confirm(message)) act(
+        () => api("/positions/cashout", { market_id: +marketId, side, qty: quote.contracts }),
+        (result) => `Received ${rwf(result.receive)} for ${result.contracts} contracts`);
+    } catch (e) { toast(e.message); }
+  }));
   document.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = () => act(() => api(`/orders/${b.dataset.cancel}`, undefined, "DELETE"), "Order cancelled")));
   document.querySelectorAll("[data-refresh]").forEach((b) => (b.onclick = () => act(() => api(`/payments/${b.dataset.refresh}/refresh`, undefined, "POST"), (r) => `Payment ${r.status}`)));
   document.querySelectorAll("[data-kyc]").forEach((b) => (b.onclick = () => act(() => api(`/admin/kyc/${b.dataset.kyc}`, undefined, "POST"), "Done")));
