@@ -2292,9 +2292,20 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   Run history (Source #{selectedDataSourceRuns.sourceId})
                 </div>
                 {selectedDataSourceRuns.runs.map((run, index) => (
-                  <div key={index} className="mt-1 flex justify-between gap-3 text-[var(--muted)]">
-                    <span>{String(run.job_type)}</span>
-                    <span>{String(run.outcome)}</span>
+                  <div key={index} className="mt-2 grid gap-0.5 text-[var(--muted)]">
+                    <span className="font-bold text-[var(--text)]">
+                      {String(run.job_type)} · {String(run.outcome)}
+                    </span>
+                    <span>
+                      Start: {run.started ? new Date(Number(run.started) * 1000).toLocaleString() : '—'}
+                      {' · Duration: '}
+                      {run.started && run.ended
+                        ? `${Math.max(0, Number(run.ended) - Number(run.started)).toFixed(1)}s`
+                        : '—'}
+                      {' · Requests: '}{String(run.requests_used ?? 0)}
+                      {' · Records changed: '}{String(run.records_changed ?? 0)}
+                    </span>
+                    {run.error ? <span>Error: {String(run.error)}</span> : null}
                   </div>
                 ))}
               </div>

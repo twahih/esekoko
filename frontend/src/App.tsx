@@ -748,13 +748,15 @@ export default function App() {
               {/* Mobile primary CTA: Deposit / Balance when signed in */}
               {state.user.signedIn && (
                 <div className="flex items-center gap-2 md:hidden">
-                  <button
-                    type="button"
-                    onClick={() => setRoute({ view: 'wallet' })}
-                    className="hidden whitespace-nowrap px-1.5 text-xs font-extrabold tracking-[-0.01em] text-[var(--text)] sm:inline-flex"
-                  >
-                    {formatMoney(availableCash, locale)}
-                  </button>
+                  {!state.user.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setRoute({ view: 'wallet' })}
+                      className="hidden whitespace-nowrap px-1.5 text-xs font-extrabold tracking-[-0.01em] text-[var(--text)] sm:inline-flex"
+                    >
+                      {formatMoney(availableCash, locale)}
+                    </button>
+                  )}
                   {!state.user.isAdmin && (
                     <button
                       type="button"
@@ -814,13 +816,15 @@ export default function App() {
               {state.user.signedIn ? (
                 <>
                   <div className="hidden items-center gap-2 md:flex">
-                    <button
-                      type="button"
-                      onClick={() => setRoute({ view: 'wallet' })}
-                      className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
-                    >
-                      {formatMoney(availableCash, locale)}
-                    </button>
+                    {!state.user.isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setRoute({ view: 'wallet' })}
+                        className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
+                      >
+                        {formatMoney(availableCash, locale)}
+                      </button>
+                    )}
                     {!state.user.isAdmin && (
                       <button
                         type="button"
@@ -1283,11 +1287,12 @@ export default function App() {
                     ))}
                   </ul>
                 </div>
-                <div>
-                  <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
-                    {translate(locale, 'nav.portfolio')}
-                  </div>
-                  <ul className="mt-3 space-y-2 text-xs text-[var(--muted)]">
+                {!state.user.isAdmin && (
+                  <div>
+                    <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
+                      {translate(locale, 'nav.portfolio')}
+                    </div>
+                    <ul className="mt-3 space-y-2 text-xs text-[var(--muted)]">
                     <li>
                       <button
                         type="button"
@@ -1337,8 +1342,9 @@ export default function App() {
                         {translate(locale, 'nav.suggest')}
                       </button>
                     </li>
-                  </ul>
-                </div>
+                    </ul>
+                  </div>
+                )}
                 <div>
                   <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
                     {translate(locale, 'market.rules')}

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 import time
@@ -558,6 +559,7 @@ def create_app(settings=None):
                     connectors.process_due(con, s.connector_secret_key)
                     connectors.process_webhook_deliveries(
                         con, s.connector_secret_key)
+                process_data_source_jobs(con)
                 if time.time() >= next_backup:
                     backups.backup(s.db_path, s.backup_directory)
                     next_backup = time.time() + s.backup_interval_seconds
@@ -574,6 +576,67 @@ def create_app(settings=None):
         if len(q) >= limit:
             raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
         q.append(time.time())
+
+    def process_data_source_jobs(con):
+        now = time.time()
+        for source in con.execute(
+                "SELECT * FROM data_sources WHERE enabled=1").fetchall():
+            if source["source_key"] != "sportscore":
+                continue
+            job = con.execute(
+                "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='live' "
+                "ORDER BY next_run LIMIT 1", (source["id"],)).fetchone()
+            if not job:
+                con.execute(
+                    "INSERT INTO sync_jobs "
+                    "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
+                    "VALUES (?,?,?,?,NULL,NULL)",
+                    (source["id"], "live", 900, now + 900))
+                continue
+            if job["next_run"] > now:
+                continue
+            if job["lease_owner"] and (job["lease_expiry"] or 0) > now:
+                continue
+            owner = f"lifespan-{os.getpid()}"
+            with db.tx(con):
+                con.execute(
+                    "UPDATE sync_jobs SET lease_owner=?,lease_expiry=? "
+                    "WHERE id=?", (owner, now + 120, job["id"]))
+            started = time.time()
+            try:
+                payload = sportscore.live()
+                records = [
+                    r for r in sportscore.normalize_matches(payload)
+                    if any(m.get("url") == r["provider_ref"]
+                           and m.get("competition_slug") == "national-basketball-association"
+                           for m in payload.get("matches", []))
+                ]
+                interval = 60 if any(r["status"] == "live" for r in records) else 900
+                with db.tx(con):
+                    con.execute(
+                        "UPDATE sync_jobs SET schedule_seconds=?,next_run=?,"
+                        "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
+                        (interval, time.time() + interval, job["id"]))
+                    con.execute(
+                        "INSERT INTO sync_runs "
+                        "(source_id,job_type,started,ended,outcome,http_status,"
+                        "requests_used,records_changed) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (source["id"], "scheduled-live", started, time.time(),
+                         "success", 200, 1, len(records)))
+            except Exception as exc:
+                with db.tx(con):
+                    con.execute(
+                        "UPDATE sync_jobs SET next_run=?,lease_owner=NULL,"
+                        "lease_expiry=NULL WHERE id=?",
+                        (time.time() + 900, job["id"]))
+                    con.execute(
+                        "INSERT INTO sync_runs "
+                        "(source_id,job_type,started,ended,outcome,http_status,"
+                        "requests_used,error) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
+                        (source["id"], "scheduled-live", started, time.time(),
+                         "error", None, 1, str(exc)[:500]))
 
     def may_play(user, con):
         """Gate for anything that puts more money at risk."""
@@ -1543,6 +1606,12 @@ def create_app(settings=None):
             audit_admin(con, user["id"], "data-source-created", "data_source",
                         source_id, {"source_key": body.source_key,
                                     "enabled": body.enabled})
+            if body.enabled and body.source_key == "sportscore":
+                con.execute(
+                    "INSERT INTO sync_jobs "
+                    "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
+                    "VALUES (?,?,?,?,NULL,NULL)",
+                    (source_id, "live", 900, now + 900))
         return {"id": source_id}
 
     @app.post("/api/admin/data-sources/{source_id}/test")

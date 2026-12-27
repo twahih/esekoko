@@ -299,6 +299,33 @@ def test_sportscore_backoff_does_not_retry_forever(monkeypatch):
     assert all(delay <= 61 for delay in sleeps)
 
 
+def test_scheduled_sportscore_job_is_created_and_history(tmp_path, monkeypatch):
+    path = str(tmp_path / "scheduled.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "sportscore",
+        "name": "SportScore NBA",
+        "enabled": True,
+        "config": {"competition_slug": "national-basketball-association"},
+        "request_limit": 3000,
+    })
+    assert created.status_code == 200
+    source_id = created.json()["id"]
+    con = db.connect(path)
+    job = con.execute(
+        "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='live'",
+        (source_id,)).fetchone()
+    con.close()
+    assert job is not None
+    assert job["next_run"] > time.time()
+
+
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):
     path = str(tmp_path / "integrations.db")
     app = main.create_app(Settings(
