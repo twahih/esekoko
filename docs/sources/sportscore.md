@@ -99,20 +99,18 @@ For the SportScore NBA fixtures sync, one run uses 9 fixture requests
 (yesterday plus today and seven following dates), 1 live request and 1 standings
 request: 11 requests/run.
 
-Worst-case full NBA day budget used for review (conservative):
+Worst-case recalculation using real 27 December 2026 NBA fixture tip-offs:
 
-- Fixture sync: 9 requests/run x 4 runs/day = 36.
-- Live endpoint: 60 requests/hour x 6 hours = 360.
-- Final/detail refresh: 15 NBA games x 2 requests = 30.
-- Standings: 1.
-- Total: 427 requests/day.
+- Fixture window in provider data spans 24 hours, so one live scheduler window
+  cannot cover every tip-off in a 12-14 hour window.
+- 60-second live polling: 720 requests for 12 hours; 840 for 14 hours.
+- One retry for every live call: 1,440 (12h) or 1,680 (14h).
+- Three attempts for every live call: 2,160 (12h) or 2,520 (14h).
 
-This assumes 15 games, live polling for up to six hours, two detail requests
-per game at most, four fixture cycles and one standings call. It excludes
-manual-sync reserve and provider retries. The framework's conservative assumed
-public budget remains 1,000/day and stops at 80% (800); 427 is below that
-threshold, but the actual deployed limit/provider confirmation remains
-required before enabling scheduled sync.
+The framework assumes 1,000/day until provider confirmation and stops at 80%
+(800). A 14-hour successful window exceeds 800. Retry cases exceed 1,000.
+When 800 is reached, live sync returns 429, records `budget_exhausted`, pauses
+source health, makes no provider call, and leaves old records to age stale.
 
 ## Docker status
 

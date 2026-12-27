@@ -1604,6 +1604,85 @@ def create_app(settings=None):
                 (source_id, "manual", now, time.time(), "success", 200, 1, 0))
         return {"ok": True, "status": "Dummy sync completed"}
 
+    @app.post("/api/admin/data-sources/{source_id}/sync/live")
+    def sync_sportscore_live(source_id: int,
+                             user=Depends(admin_roles("owner")), con=Depends(conn)):
+        row = con.execute("SELECT * FROM data_sources WHERE id=?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such data source")
+        if row["source_key"] != "sportscore":
+            raise HTTPException(400, "Live sync is only available for SportScore")
+        today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+        used = row["requests_used_today"] if row["request_day"] == today else 0
+        if used >= 800:
+            now = time.time()
+            with db.tx(con):
+                con.execute(
+                    "UPDATE data_sources SET health='paused',last_error=?,updated=? WHERE id=?",
+                    ("Request budget exhausted; live sync stopped", now, source_id))
+                con.execute(
+                    "INSERT INTO sync_runs "
+                    "(source_id,job_type,started,ended,outcome,http_status,requests_used,error) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (source_id, "live", now, now, "budget_exhausted", 429, 0,
+                     "Request budget exhausted"))
+            raise HTTPException(429, "Source request budget exhausted; live sync stopped")
+        now = time.time()
+        started = now
+        try:
+            payload = sportscore.live()
+            records = [
+                record for record in sportscore.normalize_matches(payload)
+                if payload.get("matches") and any(
+                    match.get("url") == record["provider_ref"]
+                    and match.get("competition_slug") == "national-basketball-association"
+                    for match in payload["matches"]
+                )
+            ]
+            for record in records:
+                provider_ref = str(record["provider_ref"])
+                existing = con.execute(
+                    "SELECT id FROM games WHERE sport='basketball' "
+                    "AND league='national-basketball-association' AND provider_ref=?",
+                    (provider_ref,),).fetchone()
+                if existing:
+                    con.execute(
+                        "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
+                        "start_time=?,last_updated=?,freshness='fresh',updated=? WHERE id=?",
+                        (record["status"], record["status_text"], record["home_score"],
+                         record["away_score"], record["start_time"], now, now, existing["id"]))
+                else:
+                    con.execute(
+                        "INSERT INTO games "
+                        "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+                        "start_time,last_updated,freshness,updated) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        ("basketball", "national-basketball-association", provider_ref,
+                         record["status"], record["status_text"], record["home_score"],
+                         record["away_score"], record["start_time"], now, "fresh", now))
+        except Exception as exc:
+            with db.tx(con):
+                con.execute(
+                    "UPDATE data_sources SET health='error',last_error=?,updated=? WHERE id=?",
+                    (str(exc)[:500], now, source_id))
+                con.execute(
+                    "INSERT INTO sync_runs "
+                    "(source_id,job_type,started,ended,outcome,http_status,requests_used,error) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (source_id, "live", started, time.time(), "error", None, 1, str(exc)[:500]))
+            raise HTTPException(502, "SportScore live sync failed")
+        with db.tx(con):
+            con.execute(
+                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
+                "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                (now, used + 1, today, now, source_id))
+            con.execute(
+                "INSERT INTO sync_runs "
+                "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (source_id, "live", started, time.time(), "success", 200, 1, len(records)))
+        return {"ok": True, "requests_used": 1, "records_changed": len(records)}
+
     @app.get("/api/admin/data-sources/{source_id}/runs")
     def data_source_runs(source_id: int,
                          user=Depends(admin_roles("read_only")), con=Depends(conn)):

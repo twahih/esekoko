@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import time
+import datetime as dt
 from pathlib import Path
 
 import pytest
@@ -196,6 +197,84 @@ def test_sportscore_normalization_and_nba_api(tmp_path, monkeypatch):
     assert games.status_code == 200
     assert games.json()["attribution"]["text"] == "Powered by SportScore"
     assert "orlando-magic" in games.json()["games"][0]["provider_ref"]
+
+
+def test_sportscore_live_job_makes_one_live_request(tmp_path, monkeypatch):
+    path = str(tmp_path / "nba_live.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "sportscore",
+        "name": "SportScore NBA",
+        "enabled": True,
+        "config": {"competition_slug": "national-basketball-association"},
+    })
+    assert created.status_code == 200
+    source_id = created.json()["id"]
+
+    calls = {"live": 0}
+
+    def live():
+        calls["live"] += 1
+        return {
+            "matches": [{
+                "home": "Houston Rockets", "away": "Oklahoma City Thunder",
+                "home_score": "71", "away_score": "74", "status": "live",
+                "status_text": "3rd quarter", "time": "2026-12-27T20:30:00+00:00",
+                "url": "/basketball/match/houston-rockets-vs-oklahoma-city-thunder/",
+                "competition_slug": "national-basketball-association",
+                "home_slug": "houston-rockets", "away_slug": "oklahoma-city-thunder",
+            }]
+        }
+
+    monkeypatch.setattr(sportscore, "live", live)
+    monkeypatch.setattr(sportscore, "fixtures", lambda *args: (_ for _ in ()).throw(
+        AssertionError("fixtures must not be called")))
+    monkeypatch.setattr(sportscore, "standings", lambda *args: (_ for _ in ()).throw(
+        AssertionError("standings must not be called")))
+    monkeypatch.setattr(sportscore, "detail", lambda *args: (_ for _ in ()).throw(
+        AssertionError("detail must not be called")))
+
+    response = owner.post(f"/api/admin/data-sources/{source_id}/sync/live")
+    assert response.status_code == 200
+    assert calls == {"live": 1}
+    assert response.json()["requests_used"] == 1
+
+
+def test_sportscore_live_job_stops_when_budget_is_exhausted(tmp_path, monkeypatch):
+    path = str(tmp_path / "nba_budget.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "sportscore",
+        "name": "SportScore NBA",
+        "enabled": True,
+        "config": {"competition_slug": "national-basketball-association"},
+    })
+    source_id = created.json()["id"]
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    con = db.connect(path)
+    con.execute(
+        "UPDATE data_sources SET requests_used_today=800,request_day=? WHERE id=?",
+        (today, source_id))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(sportscore, "live", lambda: (_ for _ in ()).throw(
+        AssertionError("live request must not be made after budget exhaustion")))
+    response = owner.post(f"/api/admin/data-sources/{source_id}/sync/live")
+    assert response.status_code == 429
+    runs = owner.get(f"/api/admin/data-sources/{source_id}/runs").json()
+    assert runs[0]["outcome"] == "budget_exhausted"
 
 
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):

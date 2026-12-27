@@ -172,6 +172,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
     health: string;
     last_success: number | null;
     last_error: string | null;
+    requests_used_today: number;
   }>>([]);
   const [dataSourceRegistry, setDataSourceRegistry] = useState<Record<string, {
     name: string;
@@ -2084,6 +2085,9 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       <div className="font-bold text-[var(--text)]">{source.name}</div>
                       <div className="text-[var(--muted)]">
                         {source.source_key} · {source.health}
+                      </div>
+                      <div className="text-[var(--muted)]">
+                        Requests used today: {source.requests_used_today}
                       </div>
                     </div>
                     <div className="flex gap-2">

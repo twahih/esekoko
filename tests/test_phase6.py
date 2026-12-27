@@ -163,6 +163,37 @@ def test_admin_actions_require_totp_session(tmp_path):
     assert client.get("/api/admin/me").status_code == 200
 
 
+def test_password_reset_token_cannot_take_over_another_account(tmp_path):
+    path = str(tmp_path / "reset-isolation.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", expose_demo_codes=1, csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    for phone, name in (("0781111001", "Account A"), ("0781111002", "Account B")):
+        assert client.post("/api/register", json={
+            "phone": phone, "name": name, "password": "password1", "adult": True,
+        }).status_code == 200
+    con = db.connect(path)
+    before_b = con.execute(
+        "SELECT pw_hash FROM users WHERE phone='250781111002'").fetchone()["pw_hash"]
+    con.close()
+
+    requested = client.post("/api/password-reset/request", json={"phone": "0781111001"})
+    assert requested.status_code == 200
+    token = requested.json()["token"]
+    confirmed = client.post("/api/password-reset/confirm", json={
+        "token": token, "password": "replacement-password",
+    })
+    assert confirmed.status_code == 200
+
+    con = db.connect(path)
+    after_b = con.execute(
+        "SELECT pw_hash FROM users WHERE phone='250781111002'").fetchone()["pw_hash"]
+    con.close()
+    assert after_b == before_b
+
+
 def test_backup_and_restore_round_trip(tmp_path):
     source = tmp_path / "source.db"
     backup_dir = tmp_path / "backups"
