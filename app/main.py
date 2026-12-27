@@ -66,6 +66,7 @@ class AdminLogin(BaseModel):
 
 class TotpEnable(BaseModel):
     code: str = Field(min_length=6, max_length=6)
+    replace: bool = False
 
 
 class RoleAssignment(BaseModel):
@@ -470,8 +471,6 @@ def create_app(settings=None):
         def dependency(user=Depends(current)):
             if not user["is_admin"]:
                 raise HTTPException(403, "Admins only")
-            if user["totp_enabled"]:
-                raise HTTPException(409, "TOTP is already enabled")
             return user
         return dependency
 
@@ -1027,11 +1026,25 @@ def create_app(settings=None):
     def totp_enable(body: TotpEnable, user=Depends(admin_totp_bootstrap()),
                     con=Depends(conn)):
         if user["totp_enabled"]:
-            raise HTTPException(409, "TOTP is already enabled")
+            if not body.replace:
+                return {"ok": True, "already_enabled": True}
+            if not user["totp_secret"] or not verify_totp(user["totp_secret"], body.code):
+                raise HTTPException(401, "Current TOTP code required to replace secret")
+            secret = totp_secret()
+            with db.tx(con):
+                con.execute("UPDATE users SET totp_secret=? WHERE id=?", (secret, user["id"]))
+            uri = ("otpauth://totp/Esekoko:"
+                   f"{user['phone']}?secret={secret}&issuer=Esekoko")
+            return {"ok": True, "replacement_required": True,
+                    "secret": secret, "uri": uri}
         if not user["totp_secret"] or not verify_totp(user["totp_secret"], body.code):
             raise HTTPException(401, "Wrong TOTP code")
         with db.tx(con):
             con.execute("UPDATE users SET totp_enabled=1 WHERE id=?", (user["id"],))
+            con.execute(
+                "UPDATE sessions SET admin_2fa_verified=1 "
+                "WHERE user_id=? AND expires>?",
+                (user["id"], time.time()))
             audit_admin(con, user["id"], "totp-enabled", "admin", user["id"],
                         {"role": user["admin_role"]})
         return {"ok": True}

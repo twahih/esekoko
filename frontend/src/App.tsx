@@ -684,17 +684,19 @@ export default function App() {
                   >
                     {translate(locale, 'nav.suggest')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setRoute({ view: 'portfolio' })}
-                    className={`whitespace-nowrap text-sm font-bold transition-colors ${
-                      effectiveRoute.view === 'portfolio'
-                        ? 'text-[var(--text)]'
-                        : 'text-[var(--muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {translate(locale, 'nav.portfolio')}
-                  </button>
+                  {!state.user.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setRoute({ view: 'portfolio' })}
+                      className={`whitespace-nowrap text-sm font-bold transition-colors ${
+                        effectiveRoute.view === 'portfolio'
+                          ? 'text-[var(--text)]'
+                          : 'text-[var(--muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {translate(locale, 'nav.portfolio')}
+                    </button>
+                  )}
                   {state.user.isAdmin && (
                     <button
                       type="button"

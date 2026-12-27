@@ -960,11 +960,13 @@ export class MockAdapter implements ExchangeApiAdapter {
     });
   }
 
-  async adminTotpEnable(code: string) {
+  async adminTotpEnable(code: string, replace = false) {
     const err = this.requireAdmin();
     if (err) return this.fail(err, 403);
     if (!/^\d{6}$/.test(code.trim())) return this.fail('Enter a 6-digit authenticator code', 400);
     const u = this.getState().user;
+    if (replace) return this.ok({ ok: true, replacement_required: true,
+      secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/Esekoko/mock?secret=JBSWY3DPEHPK3PXP&issuer=Esekoko' });
     this.ops.adminTotpEnabledByUser[u.id] = true;
     this.appendAdminAudit('totp-enabled', 'admin', numericIdFromString(u.id, 1));
     return this.ok({ ok: true });

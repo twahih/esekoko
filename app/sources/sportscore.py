@@ -26,7 +26,7 @@ def _get(url: str, timeout: float = 12.0, retries: int = 3):
                 retry_after = float(response.headers.get("Retry-After", 1))
                 if attempt == retries - 1:
                     response.raise_for_status()
-                time.sleep(retry_after + random.random())
+                time.sleep(min(retry_after, 60) + random.random())
                 continue
             if response.status_code >= 500:
                 if attempt == retries - 1:

@@ -182,6 +182,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
     name: string;
     schema: Array<{ key: string; label: string; type: string; required?: boolean }>;
   }>>({});
+  const developmentMode = import.meta.env.DEV;
   const [newDataSourceLabel, setNewDataSourceLabel] = useState('Framework check');
   const [newDataSourceToken, setNewDataSourceToken] = useState('');
   const [sportScoreSlug, setSportScoreSlug] = useState('national-basketball-association');
@@ -443,6 +444,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               void services.core.adminTotpEnable(totpCode).then((res) => {
                 if (res.ok) {
                   setTotpEnabled(true);
+                  window.location.reload();
                   onNotify('TOTP enabled.');
                 } else onNotify(res.error ?? 'Could not enable TOTP');
               });
@@ -2096,7 +2098,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               <div className="text-sm font-extrabold text-[var(--text)]">
                 Data sources
               </div>
-              {dataSourceRegistry.dummy && (
+              {developmentMode && dataSourceRegistry.dummy && (
                 <div className="flex items-center gap-2">
                   <input
                     aria-label="Dummy source label"

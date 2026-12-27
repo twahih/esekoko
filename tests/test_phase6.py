@@ -293,6 +293,37 @@ def test_admin_account_has_no_wallet_positions_or_trading(tmp_path):
     assert client.post("/api/deposit", json={"amount": 100}).status_code == 403
 
 
+def test_replacing_enabled_totp_requires_current_code(tmp_path):
+    path = str(tmp_path / "totp-replace.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    client.post("/api/register", json={
+        "phone": "0781111001", "name": "Admin",
+        "password": "password1", "adult": True,
+    })
+    con = db.connect(path)
+    secret = main.totp_secret()
+    con.execute(
+        "UPDATE users SET is_admin=1,admin_role='owner',totp_secret=?,totp_enabled=1 "
+        "WHERE phone='250781111001'", (secret,))
+    con.commit()
+    con.close()
+    login = client.post("/api/admin/login", json={
+        "phone": "0781111001", "password": "password1",
+        "totp_code": main.totp_code(secret),
+    })
+    assert login.status_code == 200
+    assert client.post("/api/admin/totp/enable", json={
+        "code": "000000", "replace": True,
+    }).status_code in (401, 409)
+    assert client.post("/api/admin/totp/enable", json={
+        "code": main.totp_code(secret), "replace": True,
+    }).status_code == 200
+
+
 def test_password_reset_token_cannot_take_over_another_account(tmp_path):
     path = str(tmp_path / "reset-isolation.db")
     app = main.create_app(Settings(

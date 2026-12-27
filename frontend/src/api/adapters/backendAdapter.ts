@@ -661,9 +661,10 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
-  async adminTotpEnable(code: string) {
+  async adminTotpEnable(code: string, replace = false) {
     try {
-      return ok(await this.http.post<{ ok: boolean }>('/api/admin/totp/enable', { code }));
+      return ok(await this.http.post<{ ok: boolean; replacement_required?: boolean; secret?: string; uri?: string }>(
+        '/api/admin/totp/enable', { code, replace }));
     } catch (err) {
       return wrapError(err);
     }

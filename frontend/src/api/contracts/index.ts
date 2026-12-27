@@ -699,7 +699,12 @@ export interface ExchangeApiAdapter {
   }): Promise<ApiResult<{ ok: boolean; role: AdminRole; totp_setup_required?: boolean }>>;
   getAdminMe(): Promise<ApiResult<BackendAdminAccount>>;
   adminTotpSetup(): Promise<ApiResult<{ secret: string; uri: string }>>;
-  adminTotpEnable(code: string): Promise<ApiResult<{ ok: boolean }>>;
+  adminTotpEnable(code: string, replace?: boolean): Promise<ApiResult<{
+    ok: boolean;
+    replacement_required?: boolean;
+    secret?: string;
+    uri?: string;
+  }>>;
   adminOverview(): Promise<ApiResult<BackendAdminOverview>>;
   adminDashboard(): Promise<ApiResult<BackendAdminDashboard>>;
   adminDecideKyc(

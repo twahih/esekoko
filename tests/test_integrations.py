@@ -277,6 +277,28 @@ def test_sportscore_live_job_stops_when_budget_is_exhausted(tmp_path, monkeypatc
     assert runs[0]["outcome"] == "budget_exhausted"
 
 
+def test_sportscore_backoff_does_not_retry_forever(monkeypatch):
+    import app.sources.sportscore as sportscore
+
+    sleeps = []
+    monkeypatch.setattr(sportscore.time, "sleep", sleeps.append)
+
+    class Response:
+        status_code = 429
+        headers = {"Retry-After": "120"}
+
+        def raise_for_status(self):
+            raise RuntimeError("429")
+
+    monkeypatch.setattr(sportscore.httpx, "get", lambda *args, **kwargs: Response())
+    try:
+        sportscore._get("https://sportscore.com/api/v1/basketball/live/", retries=3)
+    except Exception:
+        pass
+    assert len(sleeps) == 2
+    assert all(delay <= 61 for delay in sleeps)
+
+
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):
     path = str(tmp_path / "integrations.db")
     app = main.create_app(Settings(
