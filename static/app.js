@@ -1,0 +1,209 @@
+"use strict";
+const $ = (q) => document.querySelector(q);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const rwf = (n) => `RWF ${Number(n).toLocaleString("en-US")}`;
+const day = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Africa/Kigali" });
+let cfg, me, category = "All", side = "yes";
+
+async function api(path, body, method) {
+  const res = await fetch("/api" + path, {
+    method: method || (body ? "POST" : "GET"),
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = data.detail;
+    throw new Error(typeof d === "string" ? d : d ? `${d[0].loc.at(-1)}: ${d[0].msg}` : "Something went wrong");
+  }
+  return data;
+}
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "show";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.className = ""), 3500);
+}
+
+// Run an action, report problems, then redraw.
+async function act(fn, done) {
+  try {
+    const out = await fn();
+    if (done) toast(typeof done === "function" ? done(out) : done);
+    await render();
+  } catch (e) { toast(e.message); }
+}
+
+function onSubmit(selector, handler) {
+  $(selector)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    handler(Object.fromEntries(new FormData(e.target)), e.target);
+  });
+}
+
+const price = (v) => (v == null ? "no offers" : `${v} RWF`);
+
+function card(m) {
+  const tag = m.status === "resolved" ? `Settled: ${m.outcome.toUpperCase()}` : m.status === "closed" ? "Closed" : `Closes ${day(m.closes_at)}`;
+  return `<a class="card" href="#/m/${m.id}">
+    <span class="mute">${esc(m.category)} · ${tag}</span><h3>${esc(m.title)}</h3>
+    <div class="pair"><div class="chip yes">Yes · ${price(m.ask_yes)}</div><div class="chip no">No · ${price(m.ask_no)}</div></div>
+    <span class="mute">${m.volume} contracts traded</span></a>`;
+}
+
+async function home() {
+  const all = await api("/markets");
+  const cats = ["All", "Economy", "Sports", "Weather & farming", "Tech & business"];
+  $("#view").innerHTML = `<h1>What happens next in Rwanda?</h1>
+    <p class="mute">Each contract pays ${rwf(100)} if you are right and nothing if you are wrong.</p>
+    <div class="tabs">${cats.map((c) => `<button data-c="${esc(c)}" class="${c === category ? "on" : ""}">${esc(c)}</button>`).join("")}</div>
+    <div class="grid">${all.filter((m) => category === "All" || m.category === category).map(card).join("")}</div>`;
+  document.querySelectorAll("[data-c]").forEach((b) => (b.onclick = () => { category = b.dataset.c; render(); }));
+}
+
+function chart(history) {
+  if (history.length < 2) return `<p class="mute">The price chart appears after the first trades.</p>`;
+  const pts = history.map((p, i) => `${(i / (history.length - 1)) * 600},${100 - p[1]}`).join(" ");
+  return `<svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" aria-label="Yes price over time">
+    <line x1="0" x2="600" y1="50" y2="50" stroke="var(--line)"/>
+    <polyline points="${pts}" fill="none" stroke="var(--brand)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+    <p class="mute">Yes price, last trade ${history.at(-1)[1]} RWF</p>`;
+}
+
+async function market(id) {
+  const m = await api(`/markets/${id}`);
+  const ask = side === "yes" ? m.ask_yes : m.ask_no;
+  const held = me?.positions.find((p) => p.market_id === m.id);
+  const levels = (s) => m.book[s].map(([p, q]) => `<tr><td class="${s}">${s.toUpperCase()} bid ${p}</td><td class="n">${q}</td></tr>`).join("");
+  const ticket = m.status !== "open"
+    ? `<b>${m.status === "resolved" ? "Settled: " + m.outcome.toUpperCase() : "Trading closed"}</b><p class="mute">${esc(m.evidence || "Waiting for the official result.")}</p>`
+    : !me ? `<a href="#/login"><button class="primary">Sign in to trade</button></a>`
+    : `<form id="ticket">
+        <div class="pair"><button type="button" class="yes ${side === "yes" ? "on" : ""}" data-s="yes">Buy Yes</button>
+        <button type="button" class="no ${side === "no" ? "on" : ""}" data-s="no">Buy No</button></div>
+        <label>Price per contract (1–99)<input name="price" type="number" min="1" max="99" value="${ask ?? 50}" required></label>
+        <label>Contracts<input name="qty" type="number" min="1" max="10000" value="10" required></label>
+        <p class="mute" id="cost"></p>
+        <button class="primary">Place order</button>
+        <p class="mute">You have ${rwf(me.available)} available.${held ? ` You hold ${held.yes} Yes and ${held.no} No. To sell, buy the other side.` : ""}</p>
+      </form>`;
+  const adminBox = me?.is_admin && m.status !== "resolved"
+    ? `<div class="card"><h2>Admin: settle</h2><form id="resolve">
+        <select name="outcome"><option value="yes">Yes</option><option value="no">No</option><option value="void">Void</option></select>
+        <textarea name="evidence" placeholder="Official figure, publication date and link" required minlength="10"></textarea>
+        <button class="primary">Settle (cannot be undone)</button></form>
+        <button id="halt">Halt trading now</button></div>` : "";
+  $("#view").innerHTML = `<span class="mute">${esc(m.category)} · closes ${day(m.closes_at)} · ${m.volume} traded</span>
+    <h1>${esc(m.title)}</h1>
+    <div class="cols"><div>
+      <div class="card">${chart(m.history)}</div>
+      <h2>Order book</h2><div class="card"><table>${levels("yes") + levels("no") || "<tr><td>No open orders yet. Yours will be the first.</td></tr>"}</table></div>
+      <h2>How this settles</h2><div class="card"><p>${esc(m.rules)}</p><p class="mute">Source: ${esc(m.source)}</p></div>
+    </div><div><div class="card">${ticket}</div>${adminBox}</div></div>`;
+
+  const form = $("#ticket");
+  if (form) {
+    const update = () => {
+      const p = +form.price.value, q = +form.qty.value;
+      $("#cost").textContent = `Cost up to ${rwf(q * (p + cfg.fee))} (fee included). Pays ${rwf(q * 100)} if ${side.toUpperCase()}.`;
+    };
+    form.oninput = update;
+    update();
+    form.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => { side = b.dataset.s; render(); }));
+    onSubmit("#ticket", (f) => act(
+      () => api("/orders", { market_id: m.id, side, price: +f.price, qty: +f.qty }),
+      (r) => r.resting ? `${r.filled} filled, ${r.resting} waiting for a match` : `${r.filled} filled`));
+  }
+  onSubmit("#resolve", (f) => confirm(`Settle as ${f.outcome.toUpperCase()}?`) && act(() => api(`/admin/markets/${m.id}/resolve`, f), "Settled"));
+  if ($("#halt")) $("#halt").onclick = () => act(() => api(`/admin/markets/${m.id}/close`, undefined, "POST"), "Trading halted");
+}
+
+function auth() {
+  $("#view").innerHTML = `<div class="narrow">
+    <div class="card"><h2>Sign in</h2><form id="login">
+      <input name="phone" placeholder="Phone, e.g. 0781234567" inputmode="tel" required>
+      <input name="password" type="password" placeholder="Password" required>
+      <button class="primary">Sign in</button></form></div>
+    <div class="card"><h2>Create account</h2><form id="register">
+      <input name="name" placeholder="Full name" required minlength="2">
+      <input name="phone" placeholder="Phone, e.g. 0781234567" inputmode="tel" required>
+      <input name="password" type="password" placeholder="Password (8+ characters)" required minlength="8">
+      <label><input name="adult" type="checkbox" required>I am 18 or older</label><br>
+      <button class="primary">Create account</button></form></div></div>`;
+  const go = (path) => (f) => act(async () => {
+    await api(path, path === "/register" ? { ...f, adult: f.adult === "on" } : f);
+    location.hash = "#/";
+  });
+  onSubmit("#login", go("/login"));
+  onSubmit("#register", go("/register"));
+}
+
+async function account() {
+  if (!me) return auth();
+  const rows = (list, fn, empty) => list.length ? `<table>${list.map(fn).join("")}</table>` : `<p class="mute">${empty}</p>`;
+  const admin = me.is_admin ? await api("/admin/overview") : null;
+  $("#view").innerHTML = `<h1>${esc(me.name)}</h1>
+    <p><b>${rwf(me.available)}</b> available <span class="mute">of ${rwf(me.balance)}</span></p>
+    <div class="cols"><div>
+      <h2>Positions</h2><div class="card">${rows(me.positions, (p) => `<tr><td><a href="#/m/${p.market_id}">${esc(p.title)}</a></td><td class="n">${p.yes ? p.yes + " Yes" : p.no + " No"}</td></tr>`, "Nothing yet.")}</div>
+      <h2>Open orders</h2><div class="card">${rows(me.orders, (o) => `<tr><td><a href="#/m/${o.market_id}">${esc(o.title)}</a><br><span class="mute">${o.remaining} ${o.side.toUpperCase()} at ${o.price}</span></td><td class="n"><button data-cancel="${o.id}">Cancel</button></td></tr>`, "No open orders.")}</div>
+      <h2>Activity</h2><div class="card">${rows(me.history, (h) => `<tr><td>${esc(h.kind)} <span class="mute">${day(h.created)}</span></td><td class="n">${h.amount > 0 ? "+" : ""}${h.amount.toLocaleString("en-US")}</td></tr>`, "No activity yet.")}</div>
+    </div><div>
+      <h2>Mobile money</h2><div class="card"><form id="money">
+        <input name="amount" type="number" min="100" placeholder="Amount in RWF" required>
+        <div class="pair"><button class="primary" value="deposit">Deposit</button><button value="withdraw">Withdraw</button></div></form>
+        ${rows(me.payments.filter((p) => p.status === "pending"), (p) => `<tr><td>${p.direction} ${rwf(p.amount)}</td><td class="n"><button data-refresh="${p.id}">Check</button></td></tr>`, "No payments waiting.")}</div>
+      <h2>Identity</h2><div class="card">${me.kyc_status === "none" ? `<form id="kyc">
+        <input name="national_id" placeholder="16-digit national ID" inputmode="numeric" required>
+        <label>Birth date<input name="birth_date" type="date" required></label>
+        <button class="primary">Verify</button></form>` : `<p>Status: <b>${esc(me.kyc_status)}</b></p>`}</div>
+      <h2>Stay in control</h2><div class="card">
+        <form id="limit"><label>Daily deposit limit (now ${rwf(me.deposit_limit)})<input name="amount" type="number" min="100" placeholder="Lower limit" required></label><button>Lower limit</button></form>
+        <form id="exclude"><label>Take a break (days)<input name="days" type="number" min="1" max="3650" required></label><button>Block my trading</button></form>
+        ${me.excluded_until * 1000 > Date.now() ? `<p>Blocked until ${day(me.excluded_until)}.</p>` : ""}</div>
+      ${admin ? `<h2>Admin</h2><div class="card"><p>Collateral held: ${rwf(admin.accounts.collateral)}<br>Fees earned: ${rwf(admin.accounts.fees)}<br>Pending payments: ${admin.pending_payments}</p>
+        <button id="reconcile">Reconcile payments</button>
+        ${rows(admin.kyc, (k) => `<tr><td>${esc(k.name)}<br><span class="mute">ID ends ${esc(k.nid_last4)}</span></td><td class="n"><button data-kyc="${k.id}/approve">Approve</button> <button data-kyc="${k.id}/reject">Reject</button></td></tr>`, "No ID checks waiting.")}
+        <h2>New market</h2><form id="newmarket">
+          <select name="category"><option>Economy</option><option>Sports</option><option>Weather &amp; farming</option><option>Tech &amp; business</option></select>
+          <input name="title" placeholder="Yes/no question" required minlength="10">
+          <textarea name="rules" placeholder="Exactly what counts as Yes" required minlength="20"></textarea>
+          <input name="source" placeholder="Official source" required>
+          <label>Closes<input name="closes_at" type="datetime-local" required></label>
+          <button class="primary">Publish</button></form></div>` : ""}
+      <p><button id="logout">Sign out</button></p>
+    </div></div>`;
+
+  $("#money").onsubmit = (e) => {
+    e.preventDefault();
+    const kind = e.submitter.value;
+    const amount = +new FormData(e.target).get("amount");
+    act(() => api("/" + kind, { amount }), (r) => `Payment ${r.status}`);
+  };
+  onSubmit("#kyc", (f) => act(() => api("/kyc", f), (r) => `ID ${r.status}`));
+  onSubmit("#limit", (f) => act(() => api("/limits/deposit", { amount: +f.amount }), "Limit lowered"));
+  onSubmit("#exclude", (f) => confirm(`Block trading for ${f.days} days? You cannot undo this.`) && act(() => api("/limits/exclude", { days: +f.days }), "Trading blocked"));
+  onSubmit("#newmarket", (f) => act(() => api("/admin/markets", { ...f, closes_at: new Date(f.closes_at).getTime() / 1000 }), "Market published"));
+  document.querySelectorAll("[data-cancel]").forEach((b) => (b.onclick = () => act(() => api(`/orders/${b.dataset.cancel}`, undefined, "DELETE"), "Order cancelled")));
+  document.querySelectorAll("[data-refresh]").forEach((b) => (b.onclick = () => act(() => api(`/payments/${b.dataset.refresh}/refresh`, undefined, "POST"), (r) => `Payment ${r.status}`)));
+  document.querySelectorAll("[data-kyc]").forEach((b) => (b.onclick = () => act(() => api(`/admin/kyc/${b.dataset.kyc}`, undefined, "POST"), "Done")));
+  if ($("#reconcile")) $("#reconcile").onclick = () => act(() => api("/admin/reconcile", undefined, "POST"), "Checked");
+  $("#logout").onclick = () => act(async () => { await api("/logout", undefined, "POST"); location.hash = "#/"; });
+}
+
+async function render() {
+  cfg = cfg || (await api("/config"));
+  me = await api("/me").catch(() => null);
+  $("#banner").textContent = cfg.mode === "play" ? "Play money. Nothing here has cash value." : `Licence ${cfg.licence}`;
+  $("#nav").innerHTML = `<a href="#/">Markets</a>` + (me ? `<a href="#/account">${rwf(me.available)}</a>` : `<a href="#/login">Sign in</a>`);
+  const [, page, id] = location.hash.split("/");
+  if (page === "m") await market(id);
+  else if (page === "account") await account();
+  else if (page === "login") auth();
+  else await home();
+}
+
+window.onhashchange = () => { window.scrollTo(0, 0); render().catch((e) => toast(e.message)); };
+render().catch((e) => toast(e.message));

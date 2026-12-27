@@ -1,0 +1,92 @@
+# Isoko production-quality play-money demo plan
+
+## Verified starting point
+
+- The project is a FastAPI application with SQLite, a double-entry-style ledger,
+  binary-order matching, collateral reservation, fake and MTN MoMo payment adapters,
+  seeded markets, and a vanilla JavaScript/CSS/HTML client.
+- `python -m pytest` passes: 37 tests on the initial checkout.
+- Trading tests cover matching, netting, cancellation, settlement, random order flows,
+  non-negative balances, ledger balance, and collateral equality.
+- The current product is materially smaller than the requested demo: markets are
+  standalone, orders are limit-only, settlement is a one-admin action, and the UI and
+  admin controls are minimal.
+- The existing `isoko.db` is in `play` mode. A SQLite-consistent pre-work backup is
+  saved as `isoko.db.pre-work.bak`; runtime databases and backups are excluded from git.
+- The workspace did not have a git repository. Git history will be started before
+  implementation, then updated after each completed phase.
+
+## Phases
+
+### Phase 1 — Events, easy betting, and liquidity
+
+- Add grouped events and support mutually exclusive outcomes, including atomic
+  settlement of the other markets when one outcome wins.
+- Add a ledger-safe amount quote API that calculates filled contracts, average price,
+  fees, payout, and profit from available book depth.
+- Add max-price, immediate-or-cancel quick orders; make sell/cash-out quote and execute
+  the opposite-side trade without unexpectedly resting an order.
+- Keep existing limit orders available as advanced trading.
+- Add an opt-in, play-mode-only liquidity maker that uses funded house inventory and
+  the regular order engine, with per-market risk bounds and a global kill switch.
+- Extend random-money-flow tests and add focused API and engine coverage.
+
+### Phase 2 — Contract lifecycle and settlement
+
+- Add versioned market rules, lifecycle transitions, close-time enforcement, event
+  audit history, and append-only clarifications.
+- Add determination evidence, two-person approval, conflict-of-interest checks,
+  configurable disputes, idempotent settlement, overdue-market alerts, and
+  reasoned post-settlement adjustment workflows.
+- Preserve existing data and keep settlement and all ledger movements atomic.
+- Add tests for every transition and settlement/permission boundary.
+
+### Phase 3 — User interface
+
+- Replace the vanilla client with the requested Vite, React, TypeScript, Tailwind,
+  shadcn/ui, and TanStack Query app.
+- Build mobile-first market discovery, event details, quotes, portfolio, wallet,
+  onboarding, responsible-play controls, notifications, and loading/error states.
+- Add live price updates, accessible light/dark themes, English/Kinyarwanda/French
+  translation files, and a persistent play-money indicator.
+- Verify desktop and phone layouts in a browser.
+
+### Phase 4 — Admin portal
+
+- Introduce server-enforced admin roles, separate admin access, and TOTP.
+- Build market management, resolution, user, finance, risk, liquidity, settings,
+  and append-only audit workflows.
+- Cover role permissions and high-risk actions with API tests; verify the admin UI.
+
+### Phase 5 — Integrations
+
+- Introduce a backend connector registry and schema-driven configuration UI.
+- Implement manual and generic HTTP JSON data sources as proposal-only integrations,
+  plus fake/MoMo payments, SMS, identity review, signed webhooks, and scoped partner
+  API keys as appropriate.
+- Encrypt connector secrets and reject private/local URL destinations, including
+  redirect destinations. Verify provider behavior against actual documentation;
+  clearly mark unverified integrations.
+
+### Phase 6 — Demo and production readiness
+
+- Add data-preserving versioned migrations, phone verification, password reset, CSRF,
+  rate limiting, security headers, structured logs, health checks, and scheduled
+  backups with a restore test.
+- Add Docker Compose, HTTPS reverse proxy, `.env.example`, deployment guidance, demo
+  seed/reset commands, a five-minute walkthrough, and draft legal pages.
+- Run all tests, validate a clean-machine demo flow, and report what remains fake,
+  unverified, or blocked before real-money use.
+
+## Execution and acceptance
+
+- Work in phase order. Before closing each implementation phase, run the full test
+  suite and exercise the relevant desktop and phone flows in a browser, inspect the
+  screenshots, update this plan and `docs/DECISIONS.md`, and commit the phase.
+- Preserve the real-mode startup safeguards and the database's immutable play/real
+  mode separation.
+- Never bypass ledger transactions for money movement; verify zero-sum ledger,
+  ledger-to-balance equality, non-negative balances, order coverage, and collateral
+  invariants for new money paths.
+- Do not invent provider endpoints. Mark inaccessible or unverified provider
+  integrations as such.

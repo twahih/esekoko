@@ -1,0 +1,162 @@
+"""Order book, collateral and settlement for binary contracts.
+
+A contract pays 100 RWF if its side (YES or NO) wins. Every order is a BUY of
+YES or of NO. Two orders match when their prices add up to at least 100: the
+pair is fully funded, so the exchange never takes the other side. Selling YES
+is buying NO; holding one of each is netted at once and pays back 100 RWF.
+
+Guarantee: a user's balance always covers everything their open orders could
+cost (`reserved`), so fills can never push a balance below zero.
+
+Every function here must be called inside `db.tx`.
+"""
+import time
+
+from .db import post
+
+PAYOUT = 100
+MAX_QTY = 10_000
+MAX_OPEN_ORDERS = 100
+
+
+class TradeError(Exception):
+    pass
+
+
+def other(side):
+    return "no" if side == "yes" else "yes"
+
+
+def position(con, user_id, market_id):
+    row = con.execute("SELECT yes, no FROM positions WHERE user_id=? AND market_id=?",
+                      (user_id, market_id)).fetchone()
+    return {"yes": row["yes"], "no": row["no"]} if row else {"yes": 0, "no": 0}
+
+
+def reserved(con, user_id, fee):
+    """Cash locked by open orders.
+
+    Contracts that would close an opposite holding need no cash (netting returns
+    100, more than they cost). The highest-priced orders fill first, so they use
+    that cover first; every contract beyond it locks its limit price.
+    """
+    rows = con.execute(
+        "SELECT market_id, side, price, remaining FROM orders WHERE user_id=? AND status='open' "
+        "ORDER BY market_id, side, price DESC, id", (user_id,)).fetchall()
+    total, cover = 0, {}
+    for o in rows:
+        key = (o["market_id"], o["side"])
+        if key not in cover:
+            cover[key] = position(con, user_id, o["market_id"])[other(o["side"])]
+        closing = min(cover[key], o["remaining"])
+        cover[key] -= closing
+        total += (o["remaining"] - closing) * (o["price"] + fee)
+    return total
+
+
+def _take(con, user_id, market_id, side, price, qty, fee, ref):
+    """Charge one side of a fill, update the position and net any YES/NO pairs."""
+    pos = position(con, user_id, market_id)
+    pos[side] += qty
+    pairs = min(pos["yes"], pos["no"])
+    pos = {s: n - pairs for s, n in pos.items()}
+    con.execute("INSERT INTO positions (user_id, market_id, yes, no) VALUES (?,?,?,?) "
+                "ON CONFLICT(user_id, market_id) DO UPDATE SET yes=excluded.yes, no=excluded.no",
+                (user_id, market_id, pos["yes"], pos["no"]))
+    cost, back, charge = price * qty, pairs * PAYOUT, fee * qty
+    post(con, cost, "trade", account="collateral", ref=ref)
+    post(con, -back, "netting", account="collateral", ref=ref)
+    post(con, charge, "fee", account="fees", ref=ref)
+    # One balance update, so netting proceeds can pay for the trade that creates them.
+    con.execute("UPDATE users SET balance = balance + ? WHERE id=?", (back - cost - charge, user_id))
+    for amount, kind in ((-cost, "trade"), (back, "netting"), (-charge, "fee")):
+        if amount:
+            con.execute("INSERT INTO ledger (user_id, account, amount, kind, ref, created) "
+                        "VALUES (?,'user',?,?,?,?)", (user_id, amount, kind, ref, time.time()))
+
+
+def place_order(con, user_id, market_id, side, price, qty, fee):
+    if side not in ("yes", "no"):
+        raise TradeError("Side must be yes or no")
+    if not (1 <= price <= 99):
+        raise TradeError("Price must be between 1 and 99 RWF")
+    if not (1 <= qty <= MAX_QTY):
+        raise TradeError(f"Quantity must be between 1 and {MAX_QTY}")
+    market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+    if not market or market["status"] != "open" or market["closes_at"] <= time.time():
+        raise TradeError("This market is closed to trading")
+    open_count = con.execute("SELECT COUNT(*) FROM orders WHERE user_id=? AND status='open'",
+                             (user_id,)).fetchone()[0]
+    if open_count >= MAX_OPEN_ORDERS:
+        raise TradeError("Too many open orders; cancel some first")
+
+    # No self-trading: cancel the user's own orders that this one would cross.
+    con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND side=? "
+                "AND status='open' AND price >= ?", (user_id, market_id, other(side), PAYOUT - price))
+
+    order_id = con.execute(
+        "INSERT INTO orders (user_id, market_id, side, price, qty, remaining, created) "
+        "VALUES (?,?,?,?,?,?,?)", (user_id, market_id, side, price, qty, qty, time.time())).lastrowid
+    balance = con.execute("SELECT balance FROM users WHERE id=?", (user_id,)).fetchone()[0]
+    if reserved(con, user_id, fee) > balance:
+        raise TradeError("Not enough available balance")  # rolls back the whole transaction
+
+    remaining, fills = qty, []
+    makers = con.execute(
+        "SELECT * FROM orders WHERE market_id=? AND side=? AND status='open' AND price >= ? "
+        "ORDER BY price DESC, id", (market_id, other(side), PAYOUT - price)).fetchall()
+    for m in makers:
+        if not remaining:
+            break
+        n = min(remaining, m["remaining"])
+        remaining -= n
+        my_price = PAYOUT - m["price"]  # the resting order sets the price
+        for oid, left in ((m["id"], m["remaining"] - n), (order_id, remaining)):
+            con.execute("UPDATE orders SET remaining=?, status=? WHERE id=?",
+                        (left, "open" if left else "filled", oid))
+        ref = f"order:{order_id}"
+        _take(con, m["user_id"], market_id, m["side"], m["price"], n, fee, ref)
+        _take(con, user_id, market_id, side, my_price, n, fee, ref)
+        con.execute("INSERT INTO trades (market_id, yes_price, qty, taker_order, maker_order, created) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (market_id, my_price if side == "yes" else m["price"], n, order_id, m["id"], time.time()))
+        fills.append({"qty": n, "price": my_price})
+    return {"order_id": order_id, "filled": qty - remaining, "resting": remaining, "fills": fills}
+
+
+def cancel_order(con, user_id, order_id):
+    cur = con.execute("UPDATE orders SET status='cancelled' WHERE id=? AND user_id=? AND status='open'",
+                      (order_id, user_id))
+    if cur.rowcount != 1:
+        raise TradeError("No open order to cancel")
+
+
+def cancel_all(con, user_id):
+    con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND status='open'", (user_id,))
+
+
+def resolve(con, market_id, outcome, evidence):
+    """Settle once. 'void' pays 50 RWF to every contract on either side."""
+    if outcome not in ("yes", "no", "void"):
+        raise TradeError("Outcome must be yes, no or void")
+    if not evidence.strip():
+        raise TradeError("Record the source that settles this market")
+    market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+    if not market or market["status"] != "open":
+        raise TradeError("Market is missing or already settled")
+    con.execute("UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'", (market_id,))
+    for p in con.execute("SELECT * FROM positions WHERE market_id=?", (market_id,)).fetchall():
+        due = (p["yes"] + p["no"]) * 50 if outcome == "void" else p[outcome] * PAYOUT
+        post(con, -due, "settlement", account="collateral", ref=f"market:{market_id}")
+        post(con, due, "settlement", user_id=p["user_id"], ref=f"market:{market_id}")
+    con.execute("DELETE FROM positions WHERE market_id=?", (market_id,))
+    con.execute("UPDATE markets SET status='resolved', outcome=?, evidence=? WHERE id=?",
+                (outcome, evidence.strip(), market_id))
+
+
+def book(con, market_id):
+    """Resting bids per side, best first: {'yes': [[price, qty]], 'no': [...]}"""
+    return {side: [[r[0], r[1]] for r in con.execute(
+        "SELECT price, SUM(remaining) FROM orders WHERE market_id=? AND side=? AND status='open' "
+        "GROUP BY price ORDER BY price DESC LIMIT 8", (market_id, side))]
+        for side in ("yes", "no")}
