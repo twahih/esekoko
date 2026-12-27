@@ -16,12 +16,22 @@ def make_client(app, phone, name="Test"):
     return client
 
 
-def make_admin(path, phone, role):
+def make_admin(path, phone, role, client=None):
     con = db.connect(path)
+    secret = main.totp_secret()
     con.execute(
-        "UPDATE users SET is_admin=1,admin_role=? WHERE phone=?",
-        (role, phone))
+        "UPDATE users SET is_admin=1,admin_role=?,totp_secret=?,totp_enabled=1 "
+        "WHERE phone=?",
+        (role, secret, phone))
+    con.commit()
     con.close()
+    if client is not None:
+        login = client.post("/api/admin/login", json={
+            "phone": phone, "password": "password1",
+            "totp_code": main.totp_code(secret),
+        })
+        assert login.status_code == 200
+    return secret
 
 
 def market_body():
@@ -57,12 +67,24 @@ def test_admin_totp_login_and_role_permissions(tmp_path):
     finance = make_client(app, "0781111005", "Finance")
     read_only = make_client(app, "0781111006", "Read only")
 
-    make_admin(path, "250781111001", "owner")
-    make_admin(path, "250781111002", "market_creator")
-    make_admin(path, "250781111003", "resolver")
-    make_admin(path, "250781111004", "support")
-    make_admin(path, "250781111005", "finance")
-    make_admin(path, "250781111006", "read_only")
+    owner_secret = make_admin(path, "250781111001", "owner")
+    creator_secret = make_admin(path, "250781111002", "market_creator")
+    resolver_secret = make_admin(path, "250781111003", "resolver")
+    support_secret = make_admin(path, "250781111004", "support")
+    finance_secret = make_admin(path, "250781111005", "finance")
+    read_only_secret = make_admin(path, "250781111006", "read_only")
+    for client, phone, password, secret in (
+        (owner, "0781111001", "password1", owner_secret),
+        (creator, "0781111002", "password1", creator_secret),
+        (resolver, "0781111003", "password1", resolver_secret),
+        (support, "0781111004", "password1", support_secret),
+        (finance, "0781111005", "password1", finance_secret),
+        (read_only, "0781111006", "password1", read_only_secret),
+    ):
+        assert client.post("/api/admin/login", json={
+            "phone": phone, "password": password,
+            "totp_code": main.totp_code(secret),
+        }).status_code == 200
 
     assert creator.post("/api/admin/markets", json=market_body()).status_code == 200
     assert resolver.post("/api/admin/markets", json=market_body()).status_code == 403
@@ -80,13 +102,7 @@ def test_admin_totp_login_and_role_permissions(tmp_path):
     }).status_code == 200
     assert creator.post("/api/admin/markets", json=market_body()).status_code == 403
 
-    setup = owner.post("/api/admin/totp/setup")
-    assert setup.status_code == 200
-    secret = setup.json()["secret"]
-    assert owner.post("/api/admin/totp/enable", json={
-        "code": main.totp_code(secret),
-    }).status_code == 200
-
+    assert owner.get("/api/admin/me").status_code == 200
     assert owner.post("/api/logout").status_code == 200
     assert owner.post("/api/admin/login", json={
         "phone": "0781111001", "password": "password1",
@@ -96,7 +112,7 @@ def test_admin_totp_login_and_role_permissions(tmp_path):
     }).status_code == 401
     assert owner.post("/api/admin/login", json={
         "phone": "0781111001", "password": "password1",
-        "totp_code": main.totp_code(secret),
+        "totp_code": main.totp_code(owner_secret),
     }).status_code == 200
     assert owner.post("/api/login", json={
         "phone": "0781111001", "password": "password1",
@@ -111,9 +127,9 @@ def test_admin_dashboard_user_controls_risk_and_emergency_stop(tmp_path):
     read_only = make_client(app, "0781111003", "Read only")
     trader = make_client(app, "0781111004", "Trader")
 
-    make_admin(path, "250781111001", "owner")
-    make_admin(path, "250781111002", "support")
-    make_admin(path, "250781111003", "read_only")
+    make_admin(path, "250781111001", "owner", owner)
+    make_admin(path, "250781111002", "support", support)
+    make_admin(path, "250781111003", "read_only", read_only)
 
     dashboard = read_only.get("/api/admin/dashboard")
     assert dashboard.status_code == 200
@@ -151,7 +167,7 @@ def test_market_creator_can_edit_clone_and_import(tmp_path):
     path = str(tmp_path / "markets.db")
     app = main.create_app(Settings(db_path=path, mode="play", csrf_required=0))
     creator = make_client(app, "0781111001", "Creator")
-    make_admin(path, "250781111001", "market_creator")
+    make_admin(path, "250781111001", "market_creator", creator)
 
     body = market_body()
     created = creator.post("/api/admin/markets", json=body)

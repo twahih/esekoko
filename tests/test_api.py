@@ -26,8 +26,16 @@ def client(app, phone):
 
 def make_admin(app_client, tmp_path, phone):
     con = db.connect(str(tmp_path / "api.db"))
-    con.execute("UPDATE users SET is_admin=1 WHERE phone=?", (phone,))
+    secret = main.totp_secret()
+    con.execute(
+        "UPDATE users SET is_admin=1,totp_secret=?,totp_enabled=1 WHERE phone=?",
+        (secret, phone))
+    con.commit()
     con.close()
+    login = app_client.post("/api/admin/login", json={
+        "phone": phone, "password": "password1", "totp_code": main.totp_code(secret),
+    })
+    assert login.status_code == 200
 
 
 def test_api_errors_include_stable_codes(app):

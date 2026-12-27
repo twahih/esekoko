@@ -1,11 +1,13 @@
 import json
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import connectors, db, main
+from app.sources import sportscore
 from app.config import Settings
 
 
@@ -27,11 +29,26 @@ def make_owner(app, path, phone="0781111001"):
     response = client.post("/api/register", json={
         "phone": phone, "name": "Owner", "password": "password1", "adult": True,
     })
-    assert response.status_code == 200
     con = db.connect(path)
-    con.execute("UPDATE users SET is_admin=1,admin_role='owner' WHERE phone=?", (
-        "250781111001",))
+    row = con.execute("SELECT totp_secret,totp_enabled FROM users WHERE phone=?", (
+        "250781111001",)).fetchone()
+    if response.status_code == 200:
+        secret = main.totp_secret()
+        con.execute(
+            "UPDATE users SET is_admin=1,admin_role='owner',totp_secret=?,totp_enabled=1 "
+            "WHERE phone=?", (secret, "250781111001"))
+        con.commit()
+    else:
+        assert response.status_code in (400, 409, 403)
+        secret = row["totp_secret"]
+        con.execute("UPDATE users SET is_admin=1,admin_role='owner' WHERE phone=?", (
+            "250781111001",))
+        con.commit()
     con.close()
+    login = client.post("/api/admin/login", json={
+        "phone": phone, "password": "password1", "totp_code": main.totp_code(secret),
+    })
+    assert login.status_code == 200
     return client
 
 
@@ -118,6 +135,21 @@ def test_reusable_data_source_framework_dummy(tmp_path):
     runs = owner.get(f"/api/admin/data-sources/{source_id}/runs").json()
     assert [run["job_type"] for run in runs] == ["manual", "test"]
 
+    listed = owner.get("/api/admin/data-sources").json()
+    instance = next(row for row in listed["instances"] if row["id"] == source_id)
+    assert instance["requests_used_today"] == 2
+
+    restarted = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    restarted_owner = make_owner(restarted, path)
+    listed = restarted_owner.get("/api/admin/data-sources").json()
+    instance = next(row for row in listed["instances"] if row["id"] == source_id)
+    assert instance["requests_used_today"] == 2
+
 
 def test_data_source_routes_require_admin(tmp_path):
     path = str(tmp_path / "data_sources_permissions.db")
@@ -133,6 +165,37 @@ def test_data_source_routes_require_admin(tmp_path):
         "password": "password1", "adult": True,
     })
     assert client.get("/api/admin/data-sources").status_code in (401, 403)
+
+
+def test_sportscore_normalization_and_nba_api(tmp_path, monkeypatch):
+    fixture_path = Path(__file__).parent / "fixtures" / "sportscore" / "fixtures.json"
+    fixtures = json.loads(fixture_path.read_text(encoding="utf-8"))
+    records = sportscore.normalize_matches(fixtures)
+    assert records
+    assert records[0]["home"] and records[0]["away"]
+
+    path = str(tmp_path / "nba.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    con = db.connect(path)
+    con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,home_score,away_score,start_time,"
+        "last_updated,freshness,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association",
+         "orlando-magic-vs-toronto-raptors", "finished", "Finished",
+         "94", "84", "2026-12-27T00:00:00+00:00", time.time(), "fresh", time.time()))
+    con.commit()
+    con.close()
+    client = TestClient(app)
+    games = client.get("/api/nba/games")
+    assert games.status_code == 200
+    assert games.json()["attribution"]["text"] == "Powered by SportScore"
+    assert "orlando-magic" in games.json()["games"][0]["provider_ref"]
 
 
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):

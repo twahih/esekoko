@@ -19,6 +19,25 @@ REGISTRY = {
         "request_limits": {"requests_per_day": 1000, "burst": 10},
         "default_refresh_seconds": 3600,
     },
+    "sportscore": {
+        "key": "sportscore",
+        "name": "SportScore Basketball",
+        "version": "1",
+        "category": "sports",
+        "capabilities": ["fixtures", "live", "detail", "standings"],
+        "schema": [
+            {"key": "competition_slug", "label": "Competition slug", "type": "text",
+             "required": True},
+        ],
+        "secret_fields": [],
+        "attribution": {
+            "text": "Powered by SportScore",
+            "link": "https://sportscore.com/",
+            "required": True,
+        },
+        "request_limits": {"requests_per_day": 1000, "burst": 10},
+        "default_refresh_seconds": 21600,
+    },
 }
 
 

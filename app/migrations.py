@@ -137,6 +137,33 @@ def data_source_framework(con):
             con.execute(statement)
 
 
+@migration(3, "admin-2fa-session")
+def admin_2fa_session(con):
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(sessions)").fetchall()}
+    if "admin_2fa_verified" not in columns:
+        con.execute(
+            "ALTER TABLE sessions ADD COLUMN admin_2fa_verified "
+            "INTEGER NOT NULL DEFAULT 0")
+
+
+@migration(4, "nba-source-cache")
+def nba_source_cache(con):
+    additions = {
+        "provider_id": "TEXT",
+        "provider_ref": "TEXT",
+        "status_text": "TEXT",
+        "venue": "TEXT",
+        "periods_json": "TEXT",
+        "box_score_json": "TEXT",
+        "last_updated": "REAL",
+        "freshness": "TEXT",
+    }
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(games)").fetchall()}
+    for name, declaration in additions.items():
+        if name not in columns:
+            con.execute(f"ALTER TABLE games ADD COLUMN {name} {declaration}")
+
+
 def run(con):
     con.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations "

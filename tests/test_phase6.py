@@ -10,6 +10,7 @@ def make_app(tmp_path, csrf_required=0):
     path = str(tmp_path / "phase6.db")
     app = main.create_app(Settings(
         db_path=path, mode="play", csrf_required=csrf_required,
+        expose_demo_codes=1,
         connector_secret_key="test-secret-key-with-at-least-32-chars",
     ))
     return app, path
@@ -39,7 +40,7 @@ def test_csrf_headers_health_and_request_id(tmp_path):
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "healthy"
-    assert health.json()["database"]["schema_version"] == 2
+    assert health.json()["database"]["schema_version"] == 4
 
 
 def test_phone_verification_and_password_reset(tmp_path):
@@ -103,7 +104,63 @@ def test_versioned_migration_preserves_existing_user(tmp_path):
     con.close()
     assert user["balance"] == 50000
     assert user["phone_verified"] == 0
-    assert version == 2
+    assert version == 4
+
+
+def test_demo_codes_are_disabled_by_default_and_admins_cannot_reset(tmp_path):
+    path = str(tmp_path / "security.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", expose_demo_codes=0,
+        csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    client.post("/api/register", json={
+        "phone": "0781111001", "name": "Demo User",
+        "password": "password1", "adult": True,
+    })
+    start = client.post("/api/phone-verification/start")
+    assert start.status_code == 503
+    reset = client.post("/api/password-reset/request", json={"phone": "0781111001"})
+    assert reset.status_code in (200, 503)
+
+    con = db.connect(path)
+    con.execute("UPDATE users SET is_admin=1,totp_secret=?,totp_enabled=1 WHERE phone=?",
+                (main.totp_secret(), "250781111001"))
+    con.commit()
+    con.close()
+    reset = client.post("/api/password-reset/request", json={"phone": "0781111001"})
+    assert reset.status_code == 200
+    assert "token" not in reset.json()
+
+
+def test_admin_actions_require_totp_session(tmp_path):
+    path = str(tmp_path / "totp.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", expose_demo_codes=1,
+        csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    client.post("/api/register", json={
+        "phone": "0781111001", "name": "Admin",
+        "password": "password1", "adult": True,
+    })
+    con = db.connect(path)
+    secret = main.totp_secret()
+    con.execute(
+        "UPDATE users SET is_admin=1,admin_role='owner',totp_secret=?,totp_enabled=1 WHERE phone=?",
+        (secret, "250781111001"))
+    con.commit()
+    con.close()
+
+    assert client.get("/api/admin/me").status_code == 403
+    login = client.post("/api/admin/login", json={
+        "phone": "0781111001", "password": "password1",
+        "totp_code": main.totp_code(secret),
+    })
+    assert login.status_code == 200
+    assert client.get("/api/admin/me").status_code == 200
 
 
 def test_backup_and_restore_round_trip(tmp_path):

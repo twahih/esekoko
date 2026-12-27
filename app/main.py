@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import backups, branding, connectors, db, engine, lifecycle, payments, seed, sources
+from .sources import sportscore
 from .config import Settings
 from .logging import configure_logging
 
@@ -443,7 +444,8 @@ def create_app(settings=None):
     def current(request: Request, con=Depends(conn)):
         token = request.cookies.get("session", "")
         user = con.execute(
-            "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?",
+            "SELECT u.*,s.admin_2fa_verified FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.token_hash=? AND s.expires>?",
             (sha(token), time.time())).fetchone()
         if not user:
             raise HTTPException(401, "Please sign in")
@@ -453,6 +455,10 @@ def create_app(settings=None):
         def dependency(user=Depends(current)):
             if not user["is_admin"]:
                 raise HTTPException(403, "Admins only")
+            if not user["totp_enabled"] or not user["totp_secret"]:
+                raise HTTPException(403, "TOTP setup is required for every admin account")
+            if not user["admin_2fa_verified"]:
+                raise HTTPException(403, "TOTP verification is required for admin actions")
             role = user["admin_role"] or "owner"
             if role != "owner" and role not in roles:
                 raise HTTPException(403, "Your admin role cannot perform this action")
@@ -586,9 +592,12 @@ def create_app(settings=None):
         if current + qty > limit["position_limit"]:
             raise HTTPException(403, "This trade exceeds your per-market position limit")
 
-    def start_session(con, response, user_id):
+    def start_session(con, response, user_id, admin_2fa=False):
         token = secrets.token_urlsafe(32)
-        con.execute("INSERT INTO sessions VALUES (?,?,?)", (sha(token), user_id, time.time() + 7 * 86400))
+        con.execute(
+            "INSERT INTO sessions "
+            "(token_hash,user_id,expires,admin_2fa_verified) VALUES (?,?,?,?)",
+            (sha(token), user_id, time.time() + 7 * 86400, int(admin_2fa)))
         response.set_cookie("session", token, httponly=True, samesite="strict",
                             secure=bool(s.cookie_secure), max_age=7 * 86400)
 
@@ -616,6 +625,77 @@ def create_app(settings=None):
                 },
             },
         }
+
+    @app.get("/api/nba/games")
+    def nba_games(date: str = ""):
+        con = db.connect(s.db_path)
+        try:
+            rows = con.execute(
+                "SELECT * FROM games WHERE sport='basketball' ORDER BY start_time,id").fetchall()
+            games = []
+            now = time.time()
+            for row in rows:
+                start = row["start_time"]
+                if date and (not start or str(start)[:10] != date):
+                    continue
+                age = now - (row["last_updated"] or 0)
+                freshness = "unavailable" if not row["last_updated"] else (
+                    "stale" if age > 900 else "fresh")
+                games.append({
+                    "id": row["id"], "provider_id": row["provider_id"],
+                    "provider_ref": row["provider_ref"], "status": row["status"],
+                    "status_text": row["status_text"], "start_time": start,
+                    "home_score": row["home_score"], "away_score": row["away_score"],
+                    "venue": row["venue"], "last_updated": row["last_updated"],
+                    "freshness": freshness,
+                })
+            return {"games": games,
+                    "last_updated": max([row["last_updated"] or 0 for row in rows] or [0]),
+                    "attribution": sportscore.ATTRIBUTION}
+        finally:
+            con.close()
+
+    @app.get("/api/nba/games/{game_id}")
+    def nba_game(game_id: int):
+        con = db.connect(s.db_path)
+        try:
+            row = con.execute(
+                "SELECT * FROM games WHERE id=? AND sport='basketball'", (game_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "No such NBA game")
+            age = time.time() - (row["last_updated"] or 0)
+            freshness = "unavailable" if not row["last_updated"] else (
+                "stale" if age > 900 else "fresh")
+            return {
+                "id": row["id"], "provider_id": row["provider_id"],
+                "provider_ref": row["provider_ref"], "status": row["status"],
+                "status_text": row["status_text"], "start_time": row["start_time"],
+                "home_score": row["home_score"], "away_score": row["away_score"],
+                "venue": row["venue"],
+                "periods": json.loads(row["periods_json"]) if row["periods_json"] else None,
+                "box_score": json.loads(row["box_score_json"]) if row["box_score_json"] else None,
+                "last_updated": row["last_updated"], "freshness": freshness,
+                "attribution": sportscore.ATTRIBUTION,
+            }
+        finally:
+            con.close()
+
+    @app.get("/api/nba/standings")
+    def nba_standings():
+        con = db.connect(s.db_path)
+        try:
+            row = con.execute(
+                "SELECT * FROM standings WHERE sport='basketball' "
+                "ORDER BY updated DESC LIMIT 1").fetchone()
+            if not row:
+                return {"tables": [], "last_updated": None, "freshness": "unavailable",
+                        "attribution": sportscore.ATTRIBUTION}
+            age = time.time() - row["updated"]
+            return {"tables": json.loads(row["payload"]), "last_updated": row["updated"],
+                    "freshness": "stale" if age > 86400 else "fresh",
+                    "attribution": sportscore.ATTRIBUTION}
+        finally:
+            con.close()
 
     @app.get("/api/health")
     def health(con=Depends(conn)):
@@ -820,8 +900,12 @@ def create_app(settings=None):
 
     @app.post("/api/phone-verification/start")
     def start_phone_verification(user=Depends(current), con=Depends(conn)):
+        if user["is_admin"]:
+            raise HTTPException(403, "Admin accounts cannot use demo phone verification")
         if s.mode != "play":
             raise HTTPException(503, "Real SMS verification is not configured")
+        if not s.expose_demo_codes:
+            raise HTTPException(503, "Demo codes are disabled")
         code = "123456"
         with db.tx(con):
             con.execute(
@@ -832,6 +916,8 @@ def create_app(settings=None):
 
     @app.post("/api/phone-verification/verify")
     def verify_phone(body: PhoneVerification, user=Depends(current), con=Depends(conn)):
+        if user["is_admin"]:
+            raise HTTPException(403, "Admin accounts cannot use demo phone verification")
         fresh = con.execute(
             "SELECT verification_code_hash,verification_expires FROM users WHERE id=?",
             (user["id"],)).fetchone()
@@ -850,11 +936,15 @@ def create_app(settings=None):
                               con=Depends(conn)):
         phone = normalise_phone(body.phone)
         throttle(("password-reset", phone), limit=5, window=3600)
-        user = con.execute("SELECT id FROM users WHERE phone=?", (phone,)).fetchone()
+        user = con.execute("SELECT id,is_admin FROM users WHERE phone=?", (phone,)).fetchone()
         if not user:
+            return {"ok": True}
+        if user["is_admin"]:
             return {"ok": True}
         if s.mode != "play":
             raise HTTPException(503, "Real password-reset SMS is not configured")
+        if not s.expose_demo_codes:
+            raise HTTPException(503, "Demo codes are disabled")
         token = secrets.token_urlsafe(24)
         with db.tx(con):
             con.execute(
@@ -865,9 +955,11 @@ def create_app(settings=None):
     @app.post("/api/password-reset/confirm")
     def password_reset_confirm(body: PasswordResetConfirm, con=Depends(conn)):
         user = con.execute(
-            "SELECT id,password_reset_token_hash,password_reset_expires "
+            "SELECT id,is_admin,password_reset_token_hash,password_reset_expires "
             "FROM users WHERE password_reset_token_hash=?",
             (sha(body.token),)).fetchone()
+        if user and user["is_admin"]:
+            raise HTTPException(403, "Admin accounts cannot use password reset")
         if (not user or not user["password_reset_expires"]
                 or user["password_reset_expires"] <= time.time()):
             raise HTTPException(409, "Reset token is missing or expired")
@@ -888,12 +980,13 @@ def create_app(settings=None):
         if (not user or not user["is_admin"]
                 or not check_password(body.password, user["pw_hash"])):
             raise HTTPException(401, "Wrong number or password")
-        if user["totp_enabled"]:
-            if not body.totp_code:
-                raise HTTPException(401, "TOTP code required")
-            if not verify_totp(user["totp_secret"], body.totp_code):
-                raise HTTPException(401, "Wrong TOTP code")
-        start_session(con, response, user["id"])
+        if not user["totp_enabled"] or not user["totp_secret"]:
+            raise HTTPException(403, "TOTP setup is required for every admin account")
+        if not body.totp_code:
+            raise HTTPException(401, "TOTP code required")
+        if not verify_totp(user["totp_secret"], body.totp_code):
+            raise HTTPException(401, "Wrong TOTP code")
+        start_session(con, response, user["id"], admin_2fa=True)
         return {"ok": True, "role": user["admin_role"]}
 
     @app.get("/api/admin/me")
@@ -1408,15 +1501,20 @@ def create_app(settings=None):
         if row["source_key"] != "dummy":
             raise HTTPException(501, "Provider is not implemented")
         now = time.time()
+        today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+        used = row["requests_used_today"] if row["request_day"] == today else 0
+        if used >= 800:
+            raise HTTPException(429, "Source request budget at 80% reserve threshold")
         with db.tx(con):
             con.execute(
-                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,updated=? "
-                "WHERE id=?", (now, now, source_id))
+                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
+                "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                (now, used + 1, today, now, source_id))
             con.execute(
                 "INSERT INTO sync_runs "
                 "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
                 "VALUES (?,?,?,?,?,?,?,?)",
-                (source_id, "test", now, time.time(), "success", 200, 0, 0))
+                (source_id, "test", now, time.time(), "success", 200, 1, 0))
         return {"ok": True, "status": "Dummy source is ready"}
 
     @app.post("/api/admin/data-sources/{source_id}/sync")
@@ -1425,18 +1523,85 @@ def create_app(settings=None):
         row = con.execute("SELECT * FROM data_sources WHERE id=?", (source_id,)).fetchone()
         if not row:
             raise HTTPException(404, "No such data source")
+        if row["source_key"] == "sportscore":
+            config = connectors.decrypt_config(row["config_encrypted"], s.connector_secret_key)
+            competition_slug = config.get("competition_slug") or "national-basketball-association"
+            now = time.time()
+            records_changed = 0
+            requests_used = 0
+            try:
+                for offset in range(-1, 8):
+                    day = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=offset)).strftime("%Y-%m-%d")
+                    payload = sportscore.fixtures(day, competition_slug)
+                    requests_used += 1
+                    records = sportscore.normalize_matches(payload)
+                    for record in records:
+                        provider_ref = str(record["provider_ref"])
+                        existing = con.execute(
+                            "SELECT id FROM games WHERE sport='basketball' AND league=? AND provider_ref=?",
+                            (competition_slug, provider_ref)).fetchone()
+                        if existing:
+                            con.execute(
+                                "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
+                                "start_time=?,last_updated=?,freshness='fresh' WHERE id=?",
+                                (record["status"], record["status_text"], record["home_score"],
+                                 record["away_score"], record["start_time"], now, existing["id"]))
+                        else:
+                            con.execute(
+                                "INSERT INTO games "
+                                "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+                                "start_time,last_updated,freshness,updated) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                ("basketball", competition_slug, provider_ref, record["status"],
+                                 record["status_text"], record["home_score"], record["away_score"],
+                                 record["start_time"], now, "fresh", now))
+                        records_changed += 1
+                sportscore.live()
+                requests_used += 1
+                standings_payload = sportscore.standings(competition_slug)
+                con.execute(
+                    "INSERT INTO standings (sport,league,payload,updated) VALUES (?,?,?,?)",
+                    ("basketball", competition_slug,
+                     json.dumps(standings_payload, separators=(",", ":")), now))
+                requests_used += 1
+            except Exception as exc:
+                with db.tx(con):
+                    con.execute(
+                        "UPDATE data_sources SET health='error',last_error=?,updated=? WHERE id=?",
+                        (str(exc)[:500], now, source_id))
+                raise HTTPException(502, "SportScore synchronization failed")
+            today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+            used = row["requests_used_today"] if row["request_day"] == today else 0
+            with db.tx(con):
+                con.execute(
+                    "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
+                    "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                    (now, used + requests_used, today, now, source_id))
+                con.execute(
+                    "INSERT INTO sync_runs "
+                    "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (source_id, "manual", now, time.time(), "success", 200,
+                     requests_used, records_changed))
+            return {"ok": True, "status": "SportScore sync completed",
+                    "requests_used": requests_used, "records_changed": records_changed}
         if row["source_key"] != "dummy":
             raise HTTPException(501, "Provider is not implemented")
         now = time.time()
+        today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+        used = row["requests_used_today"] if row["request_day"] == today else 0
+        if used >= 800:
+            raise HTTPException(429, "Source request budget at 80% reserve threshold")
         with db.tx(con):
             con.execute(
-                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,updated=? "
-                "WHERE id=?", (now, now, source_id))
+                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
+                "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                (now, used + 1, today, now, source_id))
             con.execute(
                 "INSERT INTO sync_runs "
                 "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
                 "VALUES (?,?,?,?,?,?,?,?)",
-                (source_id, "manual", now, time.time(), "success", 200, 0, 0))
+                (source_id, "manual", now, time.time(), "success", 200, 1, 0))
         return {"ok": True, "status": "Dummy sync completed"}
 
     @app.get("/api/admin/data-sources/{source_id}/runs")

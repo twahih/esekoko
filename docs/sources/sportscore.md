@@ -89,3 +89,34 @@ A match-detail probe for an NBA fixture returned 200 JSON.
 No terms text reviewed explicitly prohibits this play-money, server-side NBA
 data integration. Implementation may proceed subject to the attribution,
 lawful-use, caching, request-budget and no-logo restrictions above.
+
+## Gate B implementation and request budget
+
+Gate B adds a server-side SportScore basketball provider and Esekoko-owned
+NBA database/API routes. It does not create or publish markets or settle them.
+
+For the SportScore NBA fixtures sync, one run uses 9 fixture requests
+(yesterday plus today and seven following dates), 1 live request and 1 standings
+request: 11 requests/run.
+
+Worst-case full NBA day budget used for review (conservative):
+
+- Fixture sync: 9 requests/run x 4 runs/day = 36.
+- Live endpoint: 60 requests/hour x 6 hours = 360.
+- Final/detail refresh: 15 NBA games x 2 requests = 30.
+- Standings: 1.
+- Total: 427 requests/day.
+
+This assumes 15 games, live polling for up to six hours, two detail requests
+per game at most, four fixture cycles and one standings call. It excludes
+manual-sync reserve and provider retries. The framework's conservative assumed
+public budget remains 1,000/day and stops at 80% (800); 427 is below that
+threshold, but the actual deployed limit/provider confirmation remains
+required before enabling scheduled sync.
+
+## Docker status
+
+Docker Compose configuration could not be runtime-tested in this environment:
+the Docker CLI was available but the Docker Desktop Linux engine/pipe was
+unavailable. This is unverified until `docker compose up` succeeds and the
+clean-checkout browser journey is completed.

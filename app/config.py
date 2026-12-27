@@ -24,6 +24,7 @@ class Settings:
     csrf_required: int = _env("CSRF_REQUIRED", 1)
     backup_directory: str = _env("BACKUP_DIRECTORY", "backups")
     backup_interval_seconds: int = _env("BACKUP_INTERVAL_SECONDS", 86400)
+    expose_demo_codes: int = _env("EXPOSE_DEMO_CODES", 0)
 
     momo_base_url: str = _env("MOMO_BASE_URL", "https://sandbox.momodeveloper.mtn.com")
     momo_target: str = _env("MOMO_TARGET_ENVIRONMENT", "sandbox")

@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS users (
   deposit_limit INTEGER NOT NULL, excluded_until REAL NOT NULL DEFAULT 0,
   created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
-  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL,
+  admin_2fa_verified INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',

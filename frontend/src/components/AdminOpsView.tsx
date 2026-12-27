@@ -177,6 +177,12 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
     name: string;
     schema: Array<{ key: string; label: string; type: string; required?: boolean }>;
   }>>({});
+  const [newDataSourceLabel, setNewDataSourceLabel] = useState('Framework check');
+  const [newDataSourceToken, setNewDataSourceToken] = useState('');
+  const [selectedDataSourceRuns, setSelectedDataSourceRuns] = useState<{
+    sourceId: number;
+    runs: Array<Record<string, unknown>>;
+  } | null>(null);
   const [connectorProposals, setConnectorProposals] = useState<BackendConnectorProposal[]>([]);
   const [selectedConnectorRuns, setSelectedConnectorRuns] = useState<{
     connectorId: number;
@@ -2028,26 +2034,42 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                 Data sources
               </div>
               {dataSourceRegistry.dummy && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await services.http.post('/api/admin/data-sources', {
-                        source_key: 'dummy',
-                        name: 'Dummy source',
-                        enabled: true,
-                        config: { label: 'Framework check', api_token: 'demo-only' },
-                      });
-                      await loadIntegrations();
-                      onNotify('Dummy data source created.');
-                    } catch (error) {
-                      onNotify(error instanceof Error ? error.message : 'Could not create data source.');
-                    }
-                  }}
-                  className="h-8 rounded-[6px] bg-[var(--primary)] px-3 text-[11px] font-bold text-[var(--on-primary)]"
-                >
-                  Add dummy
-                </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    aria-label="Dummy source label"
+                    value={newDataSourceLabel}
+                    onChange={(event) => setNewDataSourceLabel(event.target.value)}
+                    className="h-8 w-32 rounded-[6px] border border-[var(--line)] bg-[var(--field)] px-2 text-[11px]"
+                  />
+                  <input
+                    aria-label="Dummy source secret"
+                    type="password"
+                    value={newDataSourceToken}
+                    onChange={(event) => setNewDataSourceToken(event.target.value)}
+                    placeholder="Demo secret"
+                    className="h-8 w-28 rounded-[6px] border border-[var(--line)] bg-[var(--field)] px-2 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await services.http.post('/api/admin/data-sources', {
+                          source_key: 'dummy',
+                          name: 'Dummy source',
+                          enabled: true,
+                          config: { label: newDataSourceLabel, api_token: newDataSourceToken },
+                        });
+                        await loadIntegrations();
+                        onNotify('Dummy data source created.');
+                      } catch (error) {
+                        onNotify(error instanceof Error ? error.message : 'Could not create data source.');
+                      }
+                    }}
+                    className="h-8 rounded-[6px] bg-[var(--primary)] px-3 text-[11px] font-bold text-[var(--on-primary)]"
+                  >
+                    Add dummy
+                  </button>
+                </div>
               )}
             </div>
             {dataSources.length === 0 ? (
@@ -2095,7 +2117,36 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       >
                         Sync now
                       </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const runs = await services.http.get<Array<Record<string, unknown>>>(
+                              `/api/admin/data-sources/${source.id}/runs`
+                            );
+                            setSelectedDataSourceRuns({ sourceId: source.id, runs });
+                          } catch (error) {
+                            onNotify(error instanceof Error ? error.message : 'Could not load run history.');
+                          }
+                        }}
+                        className="h-7 rounded-[6px] border border-[var(--line)] px-2.5 text-[11px] font-bold"
+                      >
+                        Runs
+                      </button>
                     </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {selectedDataSourceRuns && (
+              <div className="border-t border-[var(--line)] bg-[var(--surface-subtle)] px-5 py-3 text-[11px]">
+                <div className="font-bold text-[var(--text)]">
+                  Run history (Source #{selectedDataSourceRuns.sourceId})
+                </div>
+                {selectedDataSourceRuns.runs.map((run, index) => (
+                  <div key={index} className="mt-1 flex justify-between gap-3 text-[var(--muted)]">
+                    <span>{String(run.job_type)}</span>
+                    <span>{String(run.outcome)}</span>
                   </div>
                 ))}
               </div>
