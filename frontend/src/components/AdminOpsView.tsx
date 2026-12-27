@@ -162,6 +162,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   // Integrations, Webhooks, API Keys & 2FA
   const [totpSecret, setTotpSecret] = useState<{ secret: string; uri: string } | null>(null);
   const [totpCode, setTotpCode] = useState('');
+  const [totpEnabled, setTotpEnabled] = useState<boolean | null>(null);
   const [connectorRegistry, setConnectorRegistry] = useState<BackendConnectorDefinition[]>([]);
   const [connectors, setConnectors] = useState<BackendConnectorInstance[]>([]);
   const [dataSources, setDataSources] = useState<Array<{
@@ -301,8 +302,15 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   }, [services, state.user.signedIn, state.user.isAdmin, newConnType]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    if (!state.user.signedIn || !state.user.isAdmin) return;
+    void services.core.getAdminMe().then((res) => {
+      if (res.ok && res.data) setTotpEnabled(res.data.totp_enabled);
+    });
+  }, [services, state.user.signedIn, state.user.isAdmin]);
+
+  useEffect(() => {
+    if (totpEnabled === true) void loadAll();
+  }, [loadAll, totpEnabled]);
 
   useEffect(() => {
     if (selectedMarketId !== null) void loadGovernance(selectedMarketId);
@@ -406,6 +414,58 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   ];
 
   const selectedMarket = markets.find((m) => m.id === selectedMarketId) ?? null;
+
+  if (totpEnabled === false) {
+    return (
+      <div className="mx-auto max-w-xl rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-8">
+        <h1 className="heading-tight text-2xl text-[var(--text)]">Set up admin TOTP</h1>
+        <p className="mt-2 text-sm text-[var(--muted)]">
+          This admin cannot access exchange operations until TOTP is enabled.
+        </p>
+        {!totpSecret ? (
+          <button
+            type="button"
+            onClick={() => {
+              void services.core.adminTotpSetup().then((res) => {
+                if (res.ok && res.data) setTotpSecret(res.data);
+                else onNotify(res.error ?? 'TOTP setup failed');
+              });
+            }}
+            className="mt-5 h-9 rounded-[8px] bg-[var(--primary)] px-4 text-xs font-bold text-[var(--on-primary)]"
+          >
+            Generate TOTP secret
+          </button>
+        ) : (
+          <form
+            className="mt-5 space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void services.core.adminTotpEnable(totpCode).then((res) => {
+                if (res.ok) {
+                  setTotpEnabled(true);
+                  onNotify('TOTP enabled.');
+                } else onNotify(res.error ?? 'Could not enable TOTP');
+              });
+            }}
+          >
+            <div className="break-all rounded-[8px] bg-[var(--field)] p-3 text-xs">
+              Secret: {totpSecret.secret}
+            </div>
+            <input
+              value={totpCode}
+              onChange={(event) => setTotpCode(event.target.value)}
+              placeholder="6-digit TOTP code"
+              inputMode="numeric"
+              className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm"
+            />
+            <button className="h-9 rounded-[8px] bg-[var(--primary)] px-4 text-xs font-bold text-[var(--on-primary)]">
+              Enable TOTP
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
 
   return (
     <motion.div

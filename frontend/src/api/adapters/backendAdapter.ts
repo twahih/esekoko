@@ -634,7 +634,7 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async adminLogin(input: { phone: string; password: string; totpCode?: string }) {
     try {
       return ok(
-        await this.http.post<{ ok: boolean; role: AdminRole }>('/api/admin/login', {
+        await this.http.post<{ ok: boolean; role: AdminRole; totp_setup_required?: boolean }>('/api/admin/login', {
           phone: input.phone,
           password: input.password,
           totp_code: input.totpCode,

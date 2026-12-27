@@ -696,7 +696,7 @@ export interface ExchangeApiAdapter {
     phone: string;
     password: string;
     totpCode?: string;
-  }): Promise<ApiResult<{ ok: boolean; role: AdminRole }>>;
+  }): Promise<ApiResult<{ ok: boolean; role: AdminRole; totp_setup_required?: boolean }>>;
   getAdminMe(): Promise<ApiResult<BackendAdminAccount>>;
   adminTotpSetup(): Promise<ApiResult<{ secret: string; uri: string }>>;
   adminTotpEnable(code: string): Promise<ApiResult<{ ok: boolean }>>;
