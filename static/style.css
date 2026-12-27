@@ -1,14 +1,13 @@
-:root{--bg:#f5f6f3;--card:#fff;--ink:#14201b;--mute:#66736d;--line:#e1e5df;--brand:#0b6b4f;--yes:#0b7a53;--yesbg:#e3f3ec;--no:#b23a48;--nobg:#fae8ea}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1513;--card:#18201d;--ink:#e8eee9;--mute:#93a29a;--line:#2a3531;--brand:#35b38a;--yes:#4cd3a2;--yesbg:#14322a;--no:#ff8b97;--nobg:#3a1d22}}
+:root{--card:var(--surface);--ink:var(--text);--mute:var(--muted);--brand:var(--primary);--yesbg:var(--yes-bg);--nobg:var(--no-bg);--banner-text:var(--on-primary)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
 a{color:inherit;text-decoration:none}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;max-width:1040px;margin:auto}
-.logo{font-size:24px;font-weight:800;letter-spacing:-1px}.logo span{color:var(--brand)}
+.logo{display:block;min-width:110px}.logo img{display:block;width:138px;height:auto}
 nav{display:flex;gap:14px;align-items:center;font-weight:600}
 main{max-width:1040px;margin:auto;padding:0 16px 32px}
 footer{text-align:center;color:var(--mute);padding:20px;font-size:13px}
-#banner{background:var(--brand);color:#fff;text-align:center;font-size:13px;padding:6px 16px}
+#banner{background:var(--brand);color:var(--banner-text);text-align:center;font-size:13px;padding:6px 16px}
 h1{font-size:24px;line-height:1.25;margin:8px 0}h2{font-size:16px;margin:24px 0 8px}
 .mute{color:var(--mute);font-size:13px}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
@@ -39,6 +38,10 @@ svg{width:100%;height:140px}
 .trade-tabs button{flex:1}
 .amount-picks{padding:8px 0;margin:0;flex-wrap:wrap}
 .amount-picks button{flex:1}
+.locale-tab-list{display:flex;gap:6px;overflow-x:auto;margin:10px 0}
+.locale-tab-list button{flex:1;white-space:nowrap}
+.locale-tab-list button[aria-selected=true]{background:var(--brand);border-color:var(--brand);color:#fff}
+[data-locale-panel][hidden]{display:none}
 .quote-preview{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px;margin:10px 0;min-height:72px}
 .quote-preview div{color:var(--mute);font-size:13px;margin-top:3px}
 button:disabled{cursor:not-allowed;opacity:.55}

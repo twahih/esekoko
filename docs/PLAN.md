@@ -61,15 +61,31 @@
   migration. Browser validation exercised the two-admin proposal/approval/dispute
   flow at desktop and 360px phone width.
 
-### Phase 3 — User interface
+### Phase 3 — User interface — complete
 
-- Replace the vanilla client with the requested Vite, React, TypeScript, Tailwind,
-  shadcn/ui, and TanStack Query app.
-- Build mobile-first market discovery, event details, quotes, portfolio, wallet,
-  onboarding, responsible-play controls, notifications, and loading/error states.
-- Add live price updates, accessible light/dark themes, English/Kinyarwanda/French
-  translation files, and a persistent play-money indicator.
-- Verify desktop and phone layouts in a browser.
+- Complete: built the branded Vite, React, TypeScript, Tailwind, and TanStack Query
+  client shell with the Esekoko logo, tokens, Schibsted Grotesk, locale/theme
+  switchers, persistent play-money label, icons, and web manifest.
+- Added API-backed home and event pages, actual market prices, outcomes, chart,
+  collapsible order book, rules/source, lifecycle timeline, activity, desktop ticket,
+  and mobile quick/advanced bet sheet.
+- Added portfolio, wallet, sign-up/sign-in, responsible-play limits/self-exclusion,
+  disputes, notifications, and account/logout flows.
+- Added live server-sent market snapshots and stable API error codes translated by
+  the client.
+- Added localized event/market titles, rules and clarifications in the database,
+  preserving migrations, publish validation, and reviewed-status CSV export/import.
+- Added RW/EN/FR UI strings and lifecycle labels. New Kinyarwanda and French copy is
+  marked for fluent-speaker review.
+- Preserved the existing static client at `/legacy`. The React client is served at
+  `/`; unknown `/api` paths return JSON rather than falling through to the SPA.
+- Browser validation covered 360px phone and desktop layouts, all three locales,
+  both themes, home/event/bet-sheet/portfolio, and the legacy admin language tabs.
+  The isolated two-admin walkthrough exercised quick bet, cash-out, limit order,
+  propose, approve, dispute, background expiry, and payout. No horizontal overflow
+  was observed in the checked layouts.
+- The full suite now passes 76 tests. The React production build, legacy JavaScript
+  syntax check, and translation CLI help check also pass.
 
 ### Phase 4 — Admin portal
 
@@ -102,7 +118,8 @@
 
 - Work in phase order. Before closing each implementation phase, run the full test
   suite and exercise the relevant desktop and phone flows in a browser, inspect the
-  screenshots, update this plan and `docs/DECISIONS.md`, and commit the phase.
+  screenshots, update this plan and `docs/DECISIONS.md`, and commit the phase. Phase 3
+  is complete and ready to commit; Phase 4 must remain separate.
 - Preserve the real-mode startup safeguards and the database's immutable play/real
   mode separation.
 - Never bypass ledger transactions for money movement; verify zero-sum ledger,

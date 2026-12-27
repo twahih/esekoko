@@ -1,13 +1,21 @@
 """Launch markets. Figures quoted in the rules were checked on 22 December 2026."""
 import datetime as dt
+import json
 import time
+from pathlib import Path
 
 from . import db
 
 CATEGORIES = ("Economy", "Sports", "Weather & farming", "Tech & business")
 KIGALI = dt.timezone(dt.timedelta(hours=2))
+LOCALE_DIRECTORY = Path(__file__).resolve().parent.parent / "esekoko-brand" / "locales"
 
 VOID = " If the source publishes nothing that settles this by 60 days after closing, the market is void."
+
+with (LOCALE_DIRECTORY / "market-titles.json").open(encoding="utf-8") as file:
+    MARKET_TITLES = {row["en"]: row for row in json.load(file) if "en" in row}
+with (LOCALE_DIRECTORY / "market-rules.json").open(encoding="utf-8") as file:
+    MARKET_RULES = {row["en_title"]: row for row in json.load(file) if "en_title" in row}
 
 LAUNCH = [
     ("Economy", "Will urban inflation for December 2026 be above 21.5%?",
@@ -49,19 +57,36 @@ def insert(con, category, title, rules, source, closes_at, event_id=None, *,
            status="open", open_at=0, expected_publication_at=None,
            latest_determination_at=None, delay_policy="Follow the published market rules.",
            revision_policy="Use the first official publication unless the rules say otherwise.",
-           cancellation_policy="Void if the event is cancelled and the rules do not define another outcome."):
+           cancellation_policy="Void if the event is cancelled and the rules do not define another outcome.",
+           title_translations=None, rule_translations=None):
     created = time.time()
     latest_determination_at = latest_determination_at or closes_at + 60 * 86400
+    title_translations = title_translations if title_translations is not None else (
+        MARKET_TITLES.get(title, {"rw": title, "en": title, "fr": title}))
+    rule_translations = rule_translations if rule_translations is not None else (
+        MARKET_RULES.get(title, {"rw": rules, "en": rules, "fr": rules}))
+    localized_title = {locale: title_translations.get(locale, title) for locale in db.LOCALES}
+    localized_rules = {locale: rule_translations.get(locale, rules) for locale in db.LOCALES}
     market_id = con.execute(
-        "INSERT INTO markets (event_id, category, title, rules, source, closes_at, created, status, "
+        "INSERT INTO markets (event_id, category, title, title_rw, title_en, title_fr, "
+        "rules, rules_rw, rules_en, rules_fr, source, closes_at, created, status, "
         "open_at, expected_publication_at, latest_determination_at, delay_policy, revision_policy, "
-        "cancellation_policy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (event_id, category, title, rules, source, closes_at, created, status, open_at,
+        "cancellation_policy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (event_id, category, title, localized_title["rw"], localized_title["en"],
+         localized_title["fr"], rules, localized_rules["rw"], localized_rules["en"],
+         localized_rules["fr"], source, closes_at, created, status, open_at,
          expected_publication_at, latest_determination_at, delay_policy, revision_policy,
          cancellation_policy)).lastrowid
     con.execute(
         "INSERT INTO market_audit (market_id, action, from_status, to_status, details, created) "
         "VALUES (?,'created',NULL,?,'{}',?)", (market_id, status, created))
+    for content_type in ("title", "rules"):
+        for locale in db.LOCALES:
+            con.execute(
+                "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
+                "VALUES (?,?,?,?)",
+                (locale, f"market.{market_id}.{content_type}", int(locale == "en"), created),
+            )
     return market_id
 
 
@@ -75,10 +100,24 @@ def markets(path):
         event_title = "Who wins the 2026-27 Rwanda Premier League?"
         event = con.execute("SELECT id FROM events WHERE title=?", (event_title,)).fetchone()
         if not event:
+            event_description = "Mutually exclusive champion outcomes."
+            translations = MARKET_TITLES.get(event_title, {})
             event_id = con.execute(
-                "INSERT INTO events (category, title, description, mutually_exclusive, created) "
-                "VALUES (?,?,?,1,?)",
-                ("Sports", event_title, "Mutually exclusive champion outcomes.", time.time())).lastrowid
+                "INSERT INTO events (category,title,title_rw,title_en,title_fr,description,"
+                "description_rw,description_en,description_fr,mutually_exclusive,created) "
+                "VALUES (?,?,?,?,?,?,?,?,?,1,?)",
+                ("Sports", event_title, translations.get("rw", event_title), event_title,
+                 translations.get("fr", event_title), event_description,
+                 "Ibisubizo by'iri soko bisobanura ibizaba kuri shampiyona.",
+                 event_description,
+                 "Les résultats de ce marché portent sur le championnat.", time.time())).lastrowid
+            for content_type in ("title", "description"):
+                for locale in db.LOCALES:
+                    con.execute(
+                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?)",
+                        (locale, f"event.{event_id}.{content_type}", int(locale == "en"), time.time()),
+                    )
         else:
             event_id = event["id"]
             con.execute("UPDATE events SET mutually_exclusive=1 WHERE id=?", (event_id,))

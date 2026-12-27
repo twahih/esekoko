@@ -3,6 +3,7 @@ import asyncio
 import datetime as dt
 import hashlib
 import hmac
+import json
 import logging
 import re
 import secrets
@@ -14,14 +15,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, engine, lifecycle, payments, seed
+from . import branding, db, engine, lifecycle, payments, seed
 from .config import Settings
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 log = logging.getLogger("isoko")
 
 
@@ -78,6 +82,12 @@ class NewMarket(BaseModel):
     category: str
     title: str = Field(min_length=10, max_length=160)
     rules: str = Field(min_length=20, max_length=2000)
+    title_rw: str = Field(default="", max_length=160)
+    title_en: str = Field(default="", max_length=160)
+    title_fr: str = Field(default="", max_length=160)
+    rules_rw: str = Field(default="", max_length=2000)
+    rules_en: str = Field(default="", max_length=2000)
+    rules_fr: str = Field(default="", max_length=2000)
     source: str = Field(min_length=3, max_length=200)
     closes_at: float
     event_id: int | None = None
@@ -105,6 +115,9 @@ class DeterminationProposal(BaseModel):
 
 class Clarification(BaseModel):
     text: str = Field(min_length=5, max_length=2000)
+    text_rw: str = Field(default="", max_length=2000)
+    text_en: str = Field(default="", max_length=2000)
+    text_fr: str = Field(default="", max_length=2000)
 
 
 class Dispute(BaseModel):
@@ -129,7 +142,13 @@ class Adjustment(BaseModel):
 class NewEvent(BaseModel):
     category: str
     title: str = Field(min_length=5, max_length=160)
+    title_rw: str = Field(default="", max_length=160)
+    title_en: str = Field(default="", max_length=160)
+    title_fr: str = Field(default="", max_length=160)
     description: str = Field(default="", max_length=1000)
+    description_rw: str = Field(default="", max_length=1000)
+    description_en: str = Field(default="", max_length=1000)
+    description_fr: str = Field(default="", max_length=1000)
     mutually_exclusive: bool = False
 
 
@@ -190,13 +209,52 @@ def create_app(settings=None):
             except asyncio.CancelledError:
                 pass
 
-    app = FastAPI(title="Isoko", docs_url=None if s.mode == "real" else "/docs",
+    app = FastAPI(title=branding.BRAND["name"], docs_url=None if s.mode == "real" else "/docs",
                   redoc_url=None, lifespan=lifespan)
     attempts = defaultdict(deque)
 
+    def error_code(status_code):
+        return {
+            401: "auth_required",
+            403: "permission_denied",
+            404: "not_found",
+            409: "conflict",
+            422: "invalid_request",
+            429: "rate_limited",
+        }.get(status_code, "server_error" if status_code >= 500 else "request_failed")
+
+    @app.exception_handler(HTTPException)
+    def http_error(request, exc):
+        return JSONResponse(
+            {"detail": exc.detail, "code": error_code(exc.status_code)},
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    def validation_error(request, exc):
+        return JSONResponse(
+            {"detail": jsonable_encoder(exc.errors()), "code": "invalid_request"},
+            status_code=422,
+        )
+
     @app.exception_handler(engine.TradeError)
     def trade_error(request, exc):
-        return JSONResponse({"detail": str(exc)}, status_code=400)
+        return JSONResponse(
+            {"detail": str(exc), "code": "trade_error"},
+            status_code=400,
+        )
+
+    @app.exception_handler(Exception)
+    def unexpected_error(request, exc):
+        log.error(
+            "Unhandled API error",
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return JSONResponse(
+            {"detail": "Internal server error", "code": "server_error"},
+            status_code=500,
+        )
 
     @app.middleware("http")
     async def security_headers(request, call_next):
@@ -294,7 +352,20 @@ def create_app(settings=None):
     # ---------- public ----------
     @app.get("/api/config")
     def config():
-        return {"mode": s.mode, "fee": s.fee_per_contract, "licence": s.licence_reference}
+        return {
+            "mode": s.mode,
+            "fee": s.fee_per_contract,
+            "licence": s.licence_reference,
+            "brand": {
+                "name": branding.BRAND["name"],
+                "default_locale": branding.BRAND["defaultLocale"],
+                "locales": branding.BRAND["locales"],
+                "logo": {
+                    "light": "/brand-logo/lockup-light.svg",
+                    "dark": "/brand-logo/lockup-dark.svg",
+                },
+            },
+        }
 
     def market_view(con, m):
         b = engine.book(con, m["id"])
@@ -303,15 +374,19 @@ def create_app(settings=None):
         volume = con.execute("SELECT COALESCE(SUM(qty),0) FROM trades WHERE market_id=?",
                              (m["id"],)).fetchone()[0]
         status = "closed" if m["status"] == "open" and m["closes_at"] <= time.time() else m["status"]
-        event = con.execute("SELECT title, mutually_exclusive FROM events WHERE id=?",
+        event = con.execute("SELECT title,title_rw,title_en,title_fr,mutually_exclusive FROM events WHERE id=?",
                             (m["event_id"],)).fetchone() \
             if m["event_id"] is not None else None
         return {**{k: m[k] for k in (
-                    "id", "event_id", "category", "title", "rules", "source", "closes_at",
+                    "id", "event_id", "category", "title", "title_rw", "title_en", "title_fr",
+                    "rules", "rules_rw", "rules_en", "rules_fr", "source", "closes_at",
                     "open_at", "expected_publication_at", "latest_determination_at",
                     "delay_policy", "revision_policy", "cancellation_policy", "void_due",
                     "outcome", "evidence")},
                 "event_title": event["title"] if event else None,
+                "event_title_rw": event["title_rw"] if event else None,
+                "event_title_en": event["title_en"] if event else None,
+                "event_title_fr": event["title_fr"] if event else None,
                 "event_mutually_exclusive": bool(event["mutually_exclusive"]) if event else False,
                 "status": status, "volume": volume, "last": last[0] if last else None,
                 # cheapest price available right now = 100 - best bid on the other side
@@ -328,12 +403,34 @@ def create_app(settings=None):
     def list_events(con=Depends(conn)):
         lifecycle_tick(con)
         events = con.execute("SELECT * FROM events ORDER BY id DESC").fetchall()
-        return [{**{k: event[k] for k in ("id", "category", "title", "description")},
+        return [{**{k: event[k] for k in (
+                    "id", "category", "title", "title_rw", "title_en", "title_fr",
+                    "description", "description_rw", "description_en", "description_fr")},
                  "mutually_exclusive": bool(event["mutually_exclusive"]),
                  "markets": [market_view(con, market) for market in con.execute(
                      "SELECT * FROM markets WHERE event_id=? AND status<>'draft' ORDER BY id",
                      (event["id"],)).fetchall()]}
                 for event in events]
+
+    @app.get("/api/markets/stream")
+    async def market_stream():
+        async def snapshots():
+            while True:
+                connection = db.connect(s.db_path)
+                try:
+                    rows = connection.execute(
+                        "SELECT * FROM markets WHERE status<>'draft' ORDER BY id").fetchall()
+                    payload = json.dumps([market_view(connection, row) for row in rows])
+                finally:
+                    connection.close()
+                yield f"event: markets\ndata: {payload}\n\n"
+                await asyncio.sleep(5)
+
+        return StreamingResponse(
+            snapshots(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/api/markets/{market_id}")
     def get_market(market_id: int, request: Request, con=Depends(conn)):
@@ -354,6 +451,25 @@ def create_app(settings=None):
             "LEFT JOIN users a ON a.id=d.approver_id "
             "WHERE d.market_id=? ORDER BY d.id DESC LIMIT 1",
             (market_id,)).fetchone()
+        _, _, market_ids = market_scope(con, market_id)
+        viewer_has_traded = bool(
+            viewer and not is_admin and has_traded(con, viewer["id"], market_ids)
+        )
+        viewer_disputed = bool(
+            viewer and not is_admin and con.execute(
+                "SELECT 1 FROM disputes WHERE market_id=? AND user_id=? LIMIT 1",
+                (market_id, viewer["id"]),
+            ).fetchone()
+        )
+        can_dispute = bool(
+            viewer_has_traded
+            and not viewer_disputed
+            and determination
+            and determination["status"] in ("approved", "disputed")
+            and determination["dispute_until"] is not None
+            and determination["dispute_until"] > time.time()
+            and m["status"] in ("determined", "disputed")
+        )
         disputes_sql = (
             "SELECT d.*, u.name AS user_name FROM disputes d JOIN users u ON u.id=d.user_id "
             "WHERE d.market_id=?"
@@ -383,6 +499,9 @@ def create_app(settings=None):
         return {**market_view(con, m), "book": engine.book(con, market_id),
                 "history": [[r["created"], r["yes_price"]] for r in reversed(history)],
                 "determination": dict(determination) if determination else None,
+                "viewer_has_traded": viewer_has_traded,
+                "viewer_disputed": viewer_disputed,
+                "can_dispute": can_dispute,
                 "disputes": [dict(r) for r in con.execute(disputes_sql, disputes_args).fetchall()],
                 "adjustments": [dict(r) for r in con.execute(
                     adjustments_sql, adjustments_args).fetchall()],
@@ -433,10 +552,12 @@ def create_app(settings=None):
     def me(user=Depends(current), con=Depends(conn)):
         uid = user["id"]
         positions = con.execute(
-            "SELECT p.*, m.title FROM positions p JOIN markets m ON m.id=p.market_id "
+            "SELECT p.*, m.title,m.title_rw,m.title_en,m.title_fr,m.status,m.outcome,m.evidence "
+            "FROM positions p JOIN markets m ON m.id=p.market_id "
             "WHERE p.user_id=? AND (p.yes>0 OR p.no>0)", (uid,)).fetchall()
         orders = con.execute(
-            "SELECT o.id, o.market_id, o.side, o.price, o.remaining, m.title FROM orders o "
+            "SELECT o.id,o.market_id,o.side,o.price,o.remaining,m.title,m.title_rw,m.title_en,m.title_fr "
+            "FROM orders o "
             "JOIN markets m ON m.id=o.market_id WHERE o.user_id=? AND o.status='open' ORDER BY o.id DESC",
             (uid,)).fetchall()
         history = con.execute("SELECT amount, kind, created FROM ledger WHERE user_id=? AND account='user' "
@@ -448,6 +569,160 @@ def create_app(settings=None):
                 "available": user["balance"] - engine.reserved(con, uid, s.fee_per_contract),
                 "positions": [dict(r) for r in positions], "orders": [dict(r) for r in orders],
                 "history": [dict(r) for r in history], "payments": [dict(r) for r in pending]}
+
+    @app.get("/api/portfolio")
+    def portfolio(user=Depends(current), con=Depends(conn)):
+        lifecycle_tick(con)
+        uid = user["id"]
+        position_rows = con.execute(
+            "SELECT p.*,m.* FROM positions p JOIN markets m ON m.id=p.market_id "
+            "WHERE p.user_id=? AND (p.yes>0 OR p.no>0) ORDER BY m.closes_at",
+            (uid,),
+        ).fetchall()
+        positions = []
+        marked_value = 0
+        for row in position_rows:
+            market = market_view(con, row)
+            chance = market["last"]
+            if chance is None:
+                if market["ask_yes"] is not None and market["ask_no"] is not None:
+                    chance = round((market["ask_yes"] + 100 - market["ask_no"]) / 2)
+                else:
+                    chance = market["ask_yes"] or (
+                        100 - market["ask_no"] if market["ask_no"] is not None else 50
+                    )
+            mark_value = row["yes"] * chance + row["no"] * (100 - chance)
+            marked_value += mark_value
+            cashout = None
+            if row["status"] == "open" and row["closes_at"] > time.time():
+                side = "yes" if row["yes"] else "no"
+                quantity = row[side]
+                cashout = engine.quote_cashout(
+                    con, uid, row["market_id"], side, quantity, s.fee_per_contract
+                )
+            positions.append({
+                **market,
+                "yes": row["yes"],
+                "no": row["no"],
+                "chance": chance,
+                "mark_value": mark_value,
+                "cashout": cashout,
+            })
+
+        flow_rows = con.execute(
+            "SELECT o.market_id,SUM(l.amount) AS amount FROM ledger l "
+            "JOIN orders o ON l.ref='order:' || o.id "
+            "WHERE l.user_id=? AND l.account='user' AND l.kind IN ('trade','netting','fee') "
+            "GROUP BY o.market_id "
+            "UNION ALL "
+            "SELECT CAST(substr(l.ref,8) AS INTEGER),SUM(l.amount) FROM ledger l "
+            "WHERE l.user_id=? AND l.account='user' AND l.kind='settlement' "
+            "AND l.ref LIKE 'market:%' GROUP BY l.ref",
+            (uid, uid),
+        ).fetchall()
+        market_flows = {}
+        for row in flow_rows:
+            market_flows[row[0]] = market_flows.get(row[0], 0) + row[1]
+        settled_rows = con.execute(
+            "SELECT m.* FROM markets m WHERE m.status IN ('settled','voided') AND EXISTS ("
+            "SELECT 1 FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
+            "WHERE o.user_id=? AND o.market_id=m.id) ORDER BY m.id DESC",
+            (uid,),
+        ).fetchall()
+        settled = []
+        for row in settled_rows:
+            determination = con.execute(
+                "SELECT outcome,observed_value,source_url,evidence_copy,approved_at "
+                "FROM determinations WHERE market_id=? AND status IN ('approved','disputed','settled') "
+                "ORDER BY id DESC LIMIT 1",
+                (row["id"],),
+            ).fetchone()
+            settled.append({
+                **market_view(con, row),
+                "profit_loss": market_flows.get(row["id"], 0),
+                "determination": dict(determination) if determination else None,
+            })
+        orders = con.execute(
+            "SELECT o.id,o.market_id,o.side,o.price,o.remaining,o.created,"
+            "m.title,m.title_rw,m.title_en,m.title_fr,m.status AS market_status "
+            "FROM orders o JOIN markets m ON m.id=o.market_id "
+            "WHERE o.user_id=? AND o.status='open' ORDER BY o.id DESC",
+            (uid,),
+        ).fetchall()
+        profit_loss = sum(market_flows.values()) + marked_value
+        return {
+            "balance": user["balance"],
+            "available": user["balance"] - engine.reserved(con, uid, s.fee_per_contract),
+            "value": user["balance"] + marked_value,
+            "profit_loss": profit_loss,
+            "positions": positions,
+            "orders": [dict(row) for row in orders],
+            "settled": settled,
+        }
+
+    @app.get("/api/notifications")
+    def notifications(user=Depends(current), con=Depends(conn)):
+        lifecycle_tick(con)
+        uid = user["id"]
+        fills = con.execute(
+            "SELECT t.id,t.market_id,t.qty,t.yes_price,t.created,m.title,m.title_rw,m.title_en,m.title_fr "
+            "FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
+            "JOIN markets m ON m.id=t.market_id WHERE o.user_id=? "
+            "GROUP BY t.id ORDER BY t.id DESC LIMIT 20",
+            (uid,),
+        ).fetchall()
+        items = [{
+            "id": f"fill:{row['id']}",
+            "type": "filled",
+            "market_id": row["market_id"],
+            "title": row["title"],
+            "title_rw": row["title_rw"],
+            "title_en": row["title_en"],
+            "title_fr": row["title_fr"],
+            "quantity": row["qty"],
+            "price": row["yes_price"],
+            "created": row["created"],
+        } for row in fills]
+        now = time.time()
+        closing = con.execute(
+            "SELECT m.id,m.title,m.title_rw,m.title_en,m.title_fr,m.closes_at FROM markets m "
+            "WHERE m.status='open' AND m.closes_at>? AND m.closes_at<=? AND EXISTS ("
+            "SELECT 1 FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
+            "WHERE o.user_id=? AND o.market_id=m.id) ORDER BY m.closes_at",
+            (now, now + 86400, uid),
+        ).fetchall()
+        items.extend({
+            "id": f"closing:{row['id']}",
+            "type": "closing_soon",
+            "market_id": row["id"],
+            "title": row["title"],
+            "title_rw": row["title_rw"],
+            "title_en": row["title_en"],
+            "title_fr": row["title_fr"],
+            "created": row["closes_at"],
+        } for row in closing)
+        settled = con.execute(
+            "SELECT m.id,m.title,m.title_rw,m.title_en,m.title_fr,m.outcome,m.evidence,m.status,m.closes_at "
+            "FROM markets m WHERE m.status IN ('settled','voided') AND EXISTS ("
+            "SELECT 1 FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
+            "WHERE o.user_id=? AND o.market_id=m.id) ORDER BY m.id DESC LIMIT 20",
+            (uid,),
+        ).fetchall()
+        items.extend({
+            "id": f"settled:{row['id']}",
+            "type": "settled",
+            "market_id": row["id"],
+            "title": row["title"],
+            "title_rw": row["title_rw"],
+            "title_en": row["title_en"],
+            "title_fr": row["title_fr"],
+            "outcome": row["outcome"],
+            "evidence": row["evidence"],
+            "status": row["status"],
+            "created": row["closes_at"],
+        } for row in settled)
+        items.sort(key=lambda item: item["created"], reverse=True)
+        return items
 
     @app.post("/api/kyc")
     def kyc(body: Kyc, user=Depends(current), con=Depends(conn)):
@@ -672,12 +947,23 @@ def create_app(settings=None):
                     (body.event_id,)).fetchone():
                     raise HTTPException(400, "Cannot add a market to a settled event")
             market_id = seed.insert(
-                con, body.category, body.title, body.rules.strip(), body.source.strip(),
+                con, body.category, body.title_en.strip() or body.title.strip(),
+                body.rules_en.strip() or body.rules.strip(), body.source.strip(),
                 body.closes_at, body.event_id, status="draft", open_at=body.opens_at,
                 expected_publication_at=body.expected_publication_at,
                 latest_determination_at=body.latest_determination_at,
                 delay_policy=body.delay_policy.strip(), revision_policy=body.revision_policy.strip(),
-                cancellation_policy=body.cancellation_policy.strip())
+                cancellation_policy=body.cancellation_policy.strip(),
+                title_translations={
+                    "rw": body.title_rw.strip(),
+                    "en": body.title_en.strip() or body.title.strip(),
+                    "fr": body.title_fr.strip(),
+                },
+                rule_translations={
+                    "rw": body.rules_rw.strip(),
+                    "en": body.rules_en.strip() or body.rules.strip(),
+                    "fr": body.rules_fr.strip(),
+                })
             return {"id": market_id, "status": "draft"}
 
     @app.post("/api/admin/events")
@@ -686,10 +972,21 @@ def create_app(settings=None):
             raise HTTPException(400, "Pick a valid category")
         with db.tx(con):
             event_id = con.execute(
-                "INSERT INTO events (category, title, description, mutually_exclusive, created) "
-                "VALUES (?,?,?,?,?)",
-                (body.category, body.title, body.description.strip(),
-                 int(body.mutually_exclusive), time.time())).lastrowid
+                "INSERT INTO events (category,title,title_rw,title_en,title_fr,description,"
+                "description_rw,description_en,description_fr,mutually_exclusive,created) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (body.category, body.title_en.strip() or body.title.strip(),
+                 body.title_rw.strip(), body.title_en.strip() or body.title.strip(),
+                 body.title_fr.strip(), body.description_en.strip() or body.description.strip(),
+                 body.description_rw.strip(), body.description_en.strip() or body.description.strip(),
+                 body.description_fr.strip(), int(body.mutually_exclusive), time.time())).lastrowid
+            for content_type in ("title", "description"):
+                for locale in db.LOCALES:
+                    con.execute(
+                        "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?)",
+                        (locale, f"event.{event_id}.{content_type}", int(locale == "en"), time.time()),
+                    )
         return {"id": event_id}
 
     @app.get("/api/admin/markets")
@@ -710,6 +1007,17 @@ def create_app(settings=None):
                 raise HTTPException(404, "No such market")
             if market["status"] != "draft":
                 raise HTTPException(409, "Only a draft market can be scheduled")
+            if not all(market[f"title_{locale}"].strip()
+                       and market[f"rules_{locale}"].strip() for locale in db.LOCALES):
+                raise HTTPException(400, "Complete the market title and rules in all three languages")
+            if market["event_id"] is not None:
+                event = con.execute("SELECT * FROM events WHERE id=?", (market["event_id"],)).fetchone()
+                if not event or not all(event[f"title_{locale}"].strip() for locale in db.LOCALES):
+                    raise HTTPException(400, "Complete the event title in all three languages")
+                if event["description_en"].strip() and not all(
+                    event[f"description_{locale}"].strip() for locale in db.LOCALES
+                ):
+                    raise HTTPException(400, "Complete the event description in all three languages")
             if (market["expected_publication_at"] is not None
                     and market["expected_publication_at"] < body.closes_at):
                 raise HTTPException(400, "Market must close before the expected result publication")
@@ -784,10 +1092,16 @@ def create_app(settings=None):
                 raise HTTPException(404, "No such market")
             if market["status"] in lifecycle.FINAL_STATES:
                 raise HTTPException(409, "Settled market rules cannot be changed")
+            if not all((body.text_rw.strip(), body.text_en.strip() or body.text.strip(),
+                        body.text_fr.strip())):
+                raise HTTPException(400, "Complete the clarification in all three languages")
             now = time.time()
             clarification_id = con.execute(
-                "INSERT INTO market_clarifications (market_id, author_id, text, created) "
-                "VALUES (?,?,?,?)", (market_id, user["id"], body.text.strip(), now)).lastrowid
+                "INSERT INTO market_clarifications (market_id,author_id,text,text_rw,text_en,text_fr,created) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (market_id, user["id"], body.text_en.strip() or body.text.strip(),
+                 body.text_rw.strip(), body.text_en.strip() or body.text.strip(),
+                 body.text_fr.strip(), now)).lastrowid
             lifecycle.audit(con, market_id, "clarification-added", market["status"],
                             market["status"], user["id"], {"clarification_id": clarification_id})
         return {"id": clarification_id}
@@ -911,8 +1225,8 @@ def create_app(settings=None):
     @app.post("/api/markets/{market_id}/disputes")
     def file_dispute(market_id: int, body: Dispute,
                      user=Depends(current), con=Depends(conn)):
+        lifecycle_tick(con)
         with db.tx(con):
-            lifecycle.process_due(con, s.dispute_window_seconds)
             market, event, market_ids = market_scope(con, market_id)
             if market["status"] not in ("determined", "disputed"):
                 raise HTTPException(409, "There is no determination open for dispute")
@@ -926,9 +1240,9 @@ def create_app(settings=None):
             if not traded:
                 raise HTTPException(403, "Only users who traded this market/event can dispute")
             if con.execute(
-                    "SELECT 1 FROM disputes WHERE determination_id=? AND user_id=? LIMIT 1",
-                    (determination["id"], user["id"])).fetchone():
-                raise HTTPException(409, "You have already disputed this determination")
+                    "SELECT 1 FROM disputes WHERE market_id=? AND user_id=? LIMIT 1",
+                    (market_id, user["id"])).fetchone():
+                raise HTTPException(409, "You have already disputed this market")
             dispute_id = con.execute(
                 "INSERT INTO disputes (market_id,determination_id,user_id,reason,created) "
                 "VALUES (?,?,?,?,?)",
@@ -950,6 +1264,7 @@ def create_app(settings=None):
                        user=Depends(admin), con=Depends(conn)):
         if body.action not in ("dismiss", "uphold"):
             raise HTTPException(400, "Action must be dismiss or uphold")
+        lifecycle_tick(con)
         with db.tx(con):
             dispute = con.execute(
                 "SELECT * FROM disputes WHERE id=? AND market_id=? AND status='open'",
@@ -978,13 +1293,13 @@ def create_app(settings=None):
                     "SELECT 1 FROM disputes WHERE determination_id=? AND status='open' LIMIT 1",
                     (determination["id"],)).fetchone()
                 if not remaining:
-                    deadline = now + s.dispute_window_seconds
                     con.execute(
-                        "UPDATE determinations SET status='approved', dispute_until=? WHERE id=?",
-                        (deadline, determination["id"]))
+                        "UPDATE determinations SET status='approved' WHERE id=?",
+                        (determination["id"],))
                     lifecycle.transition(con, market_id, "disputed", "determined",
                                          "dispute-dismissed", user["id"],
-                                         {"reason": body.reason.strip(), "dispute_until": deadline})
+                                         {"reason": body.reason.strip(),
+                                          "dispute_until": determination["dispute_until"]})
                 else:
                     lifecycle.audit(con, market_id, "dispute-dismissed", "disputed", "disputed",
                                     user["id"], {"reason": body.reason.strip(),
@@ -1056,7 +1371,8 @@ def create_app(settings=None):
         return con.execute(
             "INSERT INTO users (phone, name, pw_hash, deposit_limit, created, is_bot) "
             "VALUES (?,?,?,?,?,1)",
-            (phone, "Isoko Liquidity Bot", hash_password(secrets.token_urlsafe(32)), 0, time.time())
+            (phone, f"{branding.BRAND['name']} Liquidity Bot",
+             hash_password(secrets.token_urlsafe(32)), 0, time.time())
         ).lastrowid
 
     @app.get("/api/admin/liquidity")
@@ -1127,10 +1443,39 @@ def create_app(settings=None):
                     engine.refresh_liquidity(con, row["market_id"], s.fee_per_contract)
         return {"enabled": body.enabled}
 
+    app.mount("/brand-logo", StaticFiles(directory=branding.BRAND_LOGO_DIRECTORY),
+              name="brand-logo")
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/brand-assets/tokens.css")
+    def brand_tokens():
+        return FileResponse(branding.BRAND_DIRECTORY / "tokens.css", media_type="text/css")
+
+    @app.get("/legacy", include_in_schema=False)
+    @app.get("/legacy/{legacy_path:path}", include_in_schema=False)
+    def legacy_client(legacy_path=""):
+        return FileResponse(STATIC / "index.html")
 
     @app.get("/")
     def index():
-        return FileResponse(STATIC / "index.html")
+        index_file = FRONTEND_DIST / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(503, "The Esekoko web client has not been built")
+        return FileResponse(index_file)
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend_client(path: str):
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        dist_root = FRONTEND_DIST.resolve()
+        candidate = (dist_root / path).resolve()
+        if dist_root not in candidate.parents and candidate != dist_root:
+            raise HTTPException(404, "Not found")
+        if candidate.is_file():
+            return FileResponse(candidate)
+        index_file = dist_root / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(503, "The Esekoko web client has not been built")
+        return FileResponse(index_file)
 
     return app

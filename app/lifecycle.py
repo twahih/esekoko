@@ -93,10 +93,24 @@ def process_due(con, dispute_window_seconds, now=None):
 
     due = con.execute(
         "SELECT d.id, d.market_id, d.outcome, d.source_url, d.observed_value, d.evidence_copy "
+        ", d.status AS determination_status, m.status AS market_status "
         "FROM determinations d JOIN markets m ON m.id=d.market_id "
-        "WHERE d.status='approved' AND m.status='determined' AND d.dispute_until<=?",
+        "WHERE d.status IN ('approved','disputed') "
+        "AND m.status IN ('determined','disputed') AND d.dispute_until<=?",
         (now,)).fetchall()
     for determination in due:
+        if determination["market_status"] == "disputed":
+            expired = con.execute(
+                "UPDATE disputes SET status='expired', resolved_at=? "
+                "WHERE determination_id=? AND status='open'",
+                (now, determination["id"])).rowcount
+            con.execute("UPDATE determinations SET status='approved' WHERE id=?",
+                        (determination["id"],))
+            transition(con, determination["market_id"], "disputed", "determined",
+                       "dispute-window-expired", details={
+                           "determination_id": determination["id"],
+                           "expired_disputes": expired,
+                       })
         evidence = (f"Observed: {determination['observed_value']}\n"
                     f"Source: {determination['source_url']}\n"
                     f"Evidence copy: {determination['evidence_copy']}")

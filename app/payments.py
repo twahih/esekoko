@@ -9,6 +9,8 @@ import os
 
 import httpx
 
+from .branding import BRAND
+
 
 class Fake:
     def start(self, direction, reference, amount, phone):
@@ -42,7 +44,7 @@ class MoMo:
                        headers={**self._headers(product), "X-Reference-Id": reference},
                        json={"amount": str(amount), "currency": self.s.momo_currency,
                              "externalId": reference, party: {"partyIdType": "MSISDN", "partyId": phone},
-                             "payerMessage": "Isoko", "payeeNote": "Isoko"})
+                             "payerMessage": BRAND["name"], "payeeNote": BRAND["name"]})
         r.raise_for_status()
 
     def status(self, direction, reference):

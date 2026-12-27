@@ -43,5 +43,21 @@
     "en": "Will RDB report higher registered investment for 2026 than for 2025?",
     "fr": "Le RDB annoncera-t-il plus d'investissements enregistrés en 2026 qu'en 2025 ?",
     "rw": "Ese RDB izatangaza ko ishoramari ryanditswe mu 2026 riruta irya 2025?"
+  },
+  {
+    "en": "Will another club win the 2026-27 Rwanda Premier League?",
+    "fr": "Un autre club remportera-t-il la Premier League du Rwanda 2026-27 ?",
+    "rw": "Ese indi kipe izatwara shampiyona y'u Rwanda ya 2026-27?",
+    "_meta": {
+      "needsReview": ["rw", "fr"]
+    }
+  },
+  {
+    "en": "Who wins the 2026-27 Rwanda Premier League?",
+    "fr": "Qui remportera la Premier League du Rwanda 2026-27 ?",
+    "rw": "Ni iyihe kipe izatwara shampiyona y'u Rwanda ya 2026-27?",
+    "_meta": {
+      "needsReview": ["rw", "fr"]
+    }
   }
 ]

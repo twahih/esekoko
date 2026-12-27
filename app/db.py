@@ -1,7 +1,9 @@
 """SQLite storage. All money is integer RWF. All writes go through `tx`."""
+import json
 import sqlite3
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -16,11 +18,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '', mutually_exclusive INTEGER NOT NULL DEFAULT 0
+  description TEXT NOT NULL DEFAULT '',
+  title_rw TEXT, title_en TEXT, title_fr TEXT,
+  description_rw TEXT, description_en TEXT, description_fr TEXT,
+  mutually_exclusive INTEGER NOT NULL DEFAULT 0
     CHECK (mutually_exclusive IN (0,1)), created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS markets (
   id INTEGER PRIMARY KEY, event_id INTEGER, category TEXT NOT NULL, title TEXT NOT NULL,
+  title_rw TEXT, title_en TEXT, title_fr TEXT,
   rules TEXT NOT NULL, source TEXT NOT NULL, closes_at REAL NOT NULL,
+  rules_rw TEXT, rules_en TEXT, rules_fr TEXT,
   status TEXT NOT NULL DEFAULT 'open', outcome TEXT, evidence TEXT,
   created REAL NOT NULL, open_at REAL NOT NULL DEFAULT 0,
   expected_publication_at REAL, latest_determination_at REAL,
@@ -76,7 +83,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_one_open_dispute_per_user
   ON disputes (determination_id, user_id) WHERE status='open';
 CREATE TABLE IF NOT EXISTS market_clarifications (
   id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, author_id INTEGER NOT NULL,
-  text TEXT NOT NULL, created REAL NOT NULL);
+  text TEXT NOT NULL, text_rw TEXT, text_en TEXT, text_fr TEXT, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS translation_reviews (
+  locale TEXT NOT NULL CHECK (locale IN ('rw','en','fr')),
+  content_key TEXT NOT NULL, reviewed INTEGER NOT NULL CHECK (reviewed IN (0,1)),
+  updated REAL NOT NULL, PRIMARY KEY (locale, content_key));
 CREATE TABLE IF NOT EXISTS market_audit (
   id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, actor_id INTEGER,
   action TEXT NOT NULL, from_status TEXT, to_status TEXT, details TEXT NOT NULL,
@@ -92,6 +103,24 @@ CREATE TABLE IF NOT EXISTS settlement_adjustments (
   proposer_id INTEGER NOT NULL, approver_id INTEGER,
   status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL, approved_at REAL);
 """
+
+LOCALES = ("rw", "en", "fr")
+
+
+def _localized_seed_content():
+    locale_directory = Path(__file__).resolve().parent.parent / "esekoko-brand" / "locales"
+    title_file = locale_directory / "market-titles.json"
+    rules_file = locale_directory / "market-rules.json"
+    titles = {}
+    rules = {}
+    if title_file.exists():
+        with title_file.open(encoding="utf-8") as file:
+            titles = {row["en"]: row for row in json.load(file) if isinstance(row, dict) and "en" in row}
+    if rules_file.exists():
+        with rules_file.open(encoding="utf-8") as file:
+            rules = {row["en_title"]: row for row in json.load(file)
+                     if isinstance(row, dict) and "en_title" in row}
+    return titles, rules
 
 
 def connect(path):
@@ -117,6 +146,24 @@ def tx(con):
 def init(path, mode):
     con = connect(path)
     con.executescript(SCHEMA)
+    column_additions = {
+        "events": {
+            "title_rw": "TEXT", "title_en": "TEXT", "title_fr": "TEXT",
+            "description_rw": "TEXT", "description_en": "TEXT", "description_fr": "TEXT",
+        },
+        "markets": {
+            "title_rw": "TEXT", "title_en": "TEXT", "title_fr": "TEXT",
+            "rules_rw": "TEXT", "rules_en": "TEXT", "rules_fr": "TEXT",
+        },
+        "market_clarifications": {
+            "text_rw": "TEXT", "text_en": "TEXT", "text_fr": "TEXT",
+        },
+    }
+    for table, additions_for_table in column_additions.items():
+        columns = {row["name"] for row in con.execute(f"PRAGMA table_info({table})")}
+        for name, declaration in additions_for_table.items():
+            if name not in columns:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
     market_columns = {row["name"] for row in con.execute("PRAGMA table_info(markets)")}
     if "event_id" not in market_columns:
         con.execute("ALTER TABLE markets ADD COLUMN event_id INTEGER REFERENCES events(id)")
@@ -139,6 +186,83 @@ def init(path, mode):
     if "mutually_exclusive" not in event_columns:
         con.execute("ALTER TABLE events ADD COLUMN mutually_exclusive INTEGER NOT NULL DEFAULT 0")
     with tx(con):
+        localized_titles, localized_rules = _localized_seed_content()
+        for row in con.execute("SELECT * FROM events").fetchall():
+            title_translation = localized_titles.get(row["title"], {})
+            description_translation = {
+                "rw": "Ibisubizo by'iri soko bisobanura ibizaba kuri shampiyona.",
+                "en": row["description"],
+                "fr": "Les résultats de ce marché portent sur le championnat.",
+            } if row["description"] == "Mutually exclusive champion outcomes." else {}
+            translated = {}
+            for locale in LOCALES:
+                title_value = title_translation.get(locale) or row["title"]
+                description_value = description_translation.get(locale) or row["description"]
+                translated[f"title_{locale}"] = (
+                    row[f"title_{locale}"] if row[f"title_{locale}"] is not None
+                    else title_value if row["title_en"] is None else ""
+                )
+                translated[f"description_{locale}"] = (
+                    row[f"description_{locale}"] if row[f"description_{locale}"] is not None
+                    else description_value if row["description_en"] is None else ""
+                )
+            con.execute(
+                "UPDATE events SET title_rw=?,title_en=?,title_fr=?,description_rw=?,"
+                "description_en=?,description_fr=? WHERE id=?",
+                (translated["title_rw"], translated["title_en"], translated["title_fr"],
+                 translated["description_rw"], translated["description_en"],
+                 translated["description_fr"], row["id"]),
+            )
+        for row in con.execute("SELECT * FROM markets").fetchall():
+            title_translation = localized_titles.get(row["title"], {})
+            rule_translation = localized_rules.get(row["title"], {})
+            for locale in LOCALES:
+                title_value = (
+                    row[f"title_{locale}"] if row[f"title_{locale}"] is not None
+                    else title_translation.get(locale) or row["title"] if row["title_en"] is None
+                    else ""
+                )
+                rule_value = (
+                    row[f"rules_{locale}"] if row[f"rules_{locale}"] is not None
+                    else rule_translation.get(locale) or row["rules"] if row["rules_en"] is None
+                    else ""
+                )
+                con.execute(
+                    f"UPDATE markets SET title_{locale}=?,rules_{locale}=? WHERE id=?",
+                    (title_value, rule_value, row["id"]),
+                )
+                for content_type in ("title", "rules"):
+                    content_key = f"market.{row['id']}.{content_type}"
+                    reviewed = int(locale == "en")
+                    con.execute(
+                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?)",
+                        (locale, content_key, reviewed, time.time()),
+                    )
+        for row in con.execute("SELECT * FROM market_clarifications").fetchall():
+            for locale in LOCALES:
+                value = (
+                    row[f"text_{locale}"] if row[f"text_{locale}"] is not None
+                    else row["text"] if row["text_en"] is None else ""
+                )
+                con.execute(
+                    f"UPDATE market_clarifications SET text_{locale}=? WHERE id=?",
+                    (value, row["id"]),
+                )
+                con.execute(
+                    "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
+                    "VALUES (?,?,?,?)",
+                    (locale, f"clarification.{row['id']}.text", int(locale == "en"), time.time()),
+                )
+        for row in con.execute("SELECT * FROM events").fetchall():
+            for content_type in ("title", "description"):
+                content_key = f"event.{row['id']}.{content_type}"
+                for locale in LOCALES:
+                    con.execute(
+                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?)",
+                        (locale, content_key, int(locale == "en"), time.time()),
+                    )
         con.execute("INSERT OR IGNORE INTO system_accounts VALUES ('collateral', 0), ('fees', 0)")
         con.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?)", (mode,))
         con.execute("INSERT OR IGNORE INTO meta VALUES ('liquidity_bot_enabled', '0')")

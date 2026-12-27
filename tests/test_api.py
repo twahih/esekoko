@@ -1,5 +1,6 @@
 import sqlite3
 import time
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,6 +25,43 @@ def make_admin(app_client, tmp_path, phone):
     con = db.connect(str(tmp_path / "api.db"))
     con.execute("UPDATE users SET is_admin=1 WHERE phone=?", (phone,))
     con.close()
+
+
+def test_api_errors_include_stable_codes(app):
+    anonymous = TestClient(app)
+    assert anonymous.get("/api/me").json()["code"] == "auth_required"
+    assert anonymous.get("/api/markets/999999").json()["code"] == "not_found"
+    invalid = anonymous.post("/api/register", json={"phone": "bad"})
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "invalid_request"
+
+
+def test_react_client_is_served_at_root_and_legacy_is_preserved(app, tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<main>Esekoko React</main>", encoding="utf-8")
+    (dist / "assets" / "client.js").write_text("export const app = true;", encoding="utf-8")
+    monkeypatch.setattr(main, "FRONTEND_DIST", dist)
+    browser = TestClient(app)
+
+    assert "Esekoko React" in browser.get("/").text
+    assert "Esekoko React" in browser.get("/events/42").text
+    assert browser.get("/assets/client.js").text == "export const app = true;"
+    assert 'id="view"' in browser.get("/legacy").text
+    missing_api = browser.get("/api/missing")
+    assert missing_api.status_code == 404
+    assert missing_api.json()["code"] == "not_found"
+
+
+def test_seed_content_is_available_in_all_locales(app):
+    user = client(app, "0781111111")
+    events = user.get("/api/events").json()
+    league = next(event for event in events if "Premier League" in event["title"])
+    market = league["markets"][0]
+    detail = user.get(f"/api/markets/{market['id']}").json()
+    assert all(league[f"title_{locale}"] for locale in ("rw", "en", "fr"))
+    assert all(market[f"title_{locale}"] for locale in ("rw", "en", "fr"))
+    assert all(detail[f"rules_{locale}"] for locale in ("rw", "en", "fr"))
 
 
 def test_full_journey(app, tmp_path):
@@ -53,6 +91,7 @@ def test_full_journey(app, tmp_path):
     approved = resolver.post(
         f"/api/admin/markets/{m}/determinations/{determination_id}/approve")
     assert approved.status_code == 200, approved.text
+    fixed_deadline = approved.json()["dispute_until"]
     dispute = a.post(f"/api/markets/{m}/disputes",
                      json={"reason": "The source appears to show a different value"})
     assert dispute.status_code == 200
@@ -73,7 +112,14 @@ def test_full_journey(app, tmp_path):
     assert boss.post(f"/api/admin/markets/{m}/disputes/2", json={
         "action": "dismiss", "reason": "The cited source confirms the proposed value",
     }).status_code == 200
+    assert a.get(f"/api/markets/{m}").json()["status"] == "determined"
+    assert a.post(f"/api/markets/{m}/disputes", json={
+        "reason": "A second dispute cannot reset or extend the window",
+    }).status_code == 409
     con = db.connect(str(tmp_path / "api.db"))
+    assert con.execute(
+        "SELECT dispute_until FROM determinations WHERE id=?", (determination_id,)
+    ).fetchone()[0] == fixed_deadline
     with db.tx(con):
         con.execute("UPDATE determinations SET dispute_until=? WHERE id=?",
                     (0, determination_id))
@@ -81,11 +127,58 @@ def test_full_journey(app, tmp_path):
     assert a.get(f"/api/markets/{m}").json()["status"] == "settled"
     assert a.get("/api/me").json()["balance"] == 50_390
     assert a.get("/api/me").json()["balance"] == 50_390
+    portfolio = a.get("/api/portfolio").json()
+    assert portfolio["settled"][0]["profit_loss"] == 390
+    assert portfolio["settled"][0]["determination"]["observed_value"] == "Published result"
+    assert any(item["type"] == "settled" for item in a.get("/api/notifications").json())
     final_markets = a.get("/api/events").json()
     league = next(e for e in final_markets if e["id"] == event["id"])
     assert [(market["status"], market["outcome"]) for market in league["markets"]] == [
         ("settled", "yes"), ("settled", "no"), ("settled", "no"),
     ]
+
+
+def test_dispute_is_once_per_market_across_determinations(app, tmp_path):
+    a, b, boss, resolver = (
+        client(app, "0781111111"), client(app, "0782222222"),
+        client(app, "0783333333"), client(app, "0784444444"))
+    make_admin(boss, tmp_path, "250783333333")
+    make_admin(resolver, tmp_path, "250784444444")
+    market = a.get("/api/markets").json()[0]["id"]
+    assert a.post("/api/orders", json={
+        "market_id": market, "side": "yes", "price": 60, "qty": 1,
+    }).status_code == 200
+    assert b.post("/api/orders", json={
+        "market_id": market, "side": "no", "price": 40, "qty": 1,
+    }).status_code == 200
+    assert boss.post(f"/api/admin/markets/{market}/close").status_code == 200
+    proposal = {
+        "outcome": "yes", "observed_value": "First official result",
+        "source_url": "https://example.org/result",
+        "evidence_copy": "Saved copy of the first official result",
+    }
+    first = boss.post(f"/api/admin/markets/{market}/determine", json=proposal).json()
+    assert resolver.post(
+        f"/api/admin/markets/{market}/determinations/{first['id']}/approve").status_code == 200
+    dispute = a.post(f"/api/markets/{market}/disputes", json={
+        "reason": "The result is not consistent with the saved source",
+    })
+    assert dispute.status_code == 200
+    assert boss.post(f"/api/admin/markets/{market}/disputes/{dispute.json()['id']}", json={
+        "action": "uphold", "reason": "The first determination needs correction",
+    }).status_code == 200
+
+    second = boss.post(f"/api/admin/markets/{market}/determine", json={
+        **proposal, "observed_value": "Corrected official result",
+    })
+    assert second.status_code == 200, second.text
+    assert resolver.post(
+        f"/api/admin/markets/{market}/determinations/{second.json()['id']}/approve"
+    ).status_code == 200
+    repeated = a.post(f"/api/markets/{market}/disputes", json={
+        "reason": "The same user cannot dispute this market again",
+    })
+    assert repeated.status_code == 409
 
 
 def test_money_and_limits(app):
@@ -145,6 +238,14 @@ def test_real_mode_refuses_to_start_unconfigured(tmp_path):
         main.create_app(Settings(db_path=str(tmp_path / "r.db"), mode="real"))
 
 
+def test_brand_config_and_assets_are_served_from_brand_source(app):
+    c = TestClient(app)
+    config = c.get("/api/config").json()
+    assert config["brand"]["name"] == "Esekoko"
+    assert config["brand"]["default_locale"] == "rw"
+    assert c.get(config["brand"]["logo"]["light"]).status_code == 200
+
+
 def test_play_database_cannot_become_real(tmp_path):
     db.init(str(tmp_path / "x.db"), "play")
     with pytest.raises(RuntimeError):
@@ -171,6 +272,10 @@ def test_admin_cannot_settle_a_market_they_hold(app, tmp_path):
 def test_quote_quick_bet_and_cashout(app, tmp_path):
     a, b = client(app, "0781111111"), client(app, "0782222222")
     market = a.get("/api/markets").json()[0]["id"]
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        con.execute("UPDATE markets SET closes_at=? WHERE id=?", (time.time() + 3600, market))
+    con.close()
     assert b.post("/api/orders", json={
         "market_id": market, "side": "no", "price": 40, "qty": 10
     }).status_code == 200
@@ -192,6 +297,10 @@ def test_quote_quick_bet_and_cashout(app, tmp_path):
     assert b.post("/api/orders", json={
         "market_id": market, "side": "yes", "price": 40, "qty": 8
     }).status_code == 200
+    portfolio = a.get("/api/portfolio").json()
+    assert portfolio["positions"][0]["cashout"]["receive"] == 312
+    notices = a.get("/api/notifications").json()
+    assert {notice["type"] for notice in notices} >= {"filled", "closing_soon"}
     quote = a.post("/api/quote/cashout", json={
         "market_id": market, "side": "yes", "qty": 8
     }).json()
@@ -201,12 +310,28 @@ def test_quote_quick_bet_and_cashout(app, tmp_path):
     }).json()
     assert (result["contracts"], result["receive"], result["unfilled"]) == (8, 312, 0)
     assert a.get("/api/me").json()["balance"] == 49_824
+    final_portfolio = a.get("/api/portfolio").json()
+    assert final_portfolio["positions"] == []
+    assert final_portfolio["value"] == final_portfolio["balance"] == 49_824
+    assert final_portfolio["profit_loss"] == -176
 
     con = db.connect(str(tmp_path / "api.db"))
     assert con.execute("SELECT SUM(amount) FROM ledger").fetchone()[0] == 0
     yes, no = con.execute("SELECT SUM(yes), SUM(no) FROM positions").fetchone()
     assert (yes, no) == (0, 0)
     con.close()
+
+
+def test_market_stream_sends_a_live_snapshot(app):
+    with TestClient(app) as test_client:
+        with test_client.stream("GET", "/api/markets/stream") as response:
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            lines = response.iter_lines()
+            assert next(lines) == "event: markets"
+            payload = next(lines)
+            assert payload.startswith("data: ")
+            assert json.loads(payload.removeprefix("data: "))
 
 
 def test_grouped_events_and_play_only_liquidity_bot(app, tmp_path):
@@ -378,6 +503,10 @@ def test_market_lifecycle_transitions_audit_and_rule_clarifications(app, tmp_pat
     created = admin_client.post("/api/admin/markets", json={
         "category": "Economy", "title": "Will the test inflation rate rise?",
         "rules": "Yes only if the published rate rises from the stated baseline.",
+        "title_rw": "Ese igipimo cy'izamuka ry'ibiciro kizarenga?",
+        "title_fr": "L'inflation dépassera-t-elle le seuil indiqué ?",
+        "rules_rw": "Yego niba imibare yatangajwe igaragaza ko igipimo cyazamutse ugereranyije n'igihembwe kibanziriza.",
+        "rules_fr": "Oui uniquement si le taux publié dépasse celui du trimestre précédent.",
         "source": "National Statistics Institute", "closes_at": now + 600,
         "expected_publication_at": now + 900, "latest_determination_at": now + 1800,
     })
@@ -402,11 +531,15 @@ def test_market_lifecycle_transitions_audit_and_rule_clarifications(app, tmp_pat
 
     clarification = admin_client.post(f"/api/admin/markets/{market_id}/clarifications", json={
         "text": "The comparison is against the prior quarter's official rate.",
+        "text_rw": "Igereranya rishingiye ku gipimo cyemewe cy'igihembwe kibanziriza.",
+        "text_fr": "La comparaison porte sur le taux officiel du trimestre précédent.",
     })
     assert clarification.status_code == 200
     assert admin_client.post(f"/api/admin/markets/{market_id}/close").json()["status"] == "closed"
     details = admin_client.get(f"/api/markets/{market_id}").json()
     assert details["clarifications"][0]["text"].startswith("The comparison")
+    assert details["clarifications"][0]["text_rw"].startswith("Igereranya")
+    assert details["clarifications"][0]["text_fr"].startswith("La comparaison")
     actions = [entry["action"] for entry in details["audit"]]
     assert {"market-scheduled", "market-opened", "market-paused", "market-resumed",
             "market-closed", "clarification-added"}.issubset(actions)
@@ -414,6 +547,26 @@ def test_market_lifecycle_transitions_audit_and_rule_clarifications(app, tmp_pat
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         con.execute("UPDATE market_audit SET action='tampered' WHERE market_id=?", (market_id,))
     con.close()
+
+
+def test_market_cannot_be_scheduled_without_all_locales(app, tmp_path):
+    admin_client = client(app, "0783333333")
+    make_admin(admin_client, tmp_path, "250783333333")
+    now = time.time()
+    market = admin_client.post("/api/admin/markets", json={
+        "category": "Economy",
+        "title": "Will a missing translation block publication?",
+        "rules": "The Yes condition is fully specified in the English draft.",
+        "source": "National Statistics Institute",
+        "closes_at": now + 3600,
+    })
+    assert market.status_code == 200
+    response = admin_client.post(
+        f"/api/admin/markets/{market.json()['id']}/schedule",
+        json={"opens_at": now + 60, "closes_at": now + 1800},
+    )
+    assert response.status_code == 400
+    assert "all three languages" in response.json()["detail"]
 
 
 def test_close_time_and_latest_date_are_processed_automatically(app, tmp_path):

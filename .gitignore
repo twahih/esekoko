@@ -9,3 +9,5 @@ __pycache__/
 *.bak
 *.bak-wal
 *.bak-shm
+frontend/node_modules/
+frontend/dist/

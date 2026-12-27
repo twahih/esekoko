@@ -49,6 +49,24 @@ function onSubmit(selector, handler) {
   });
 }
 
+function setupLocaleTabs(root = $("#view")) {
+  root?.querySelectorAll(".locale-tab-list").forEach((tabList) => {
+    const scope = tabList.parentElement;
+    tabList.querySelectorAll("[data-locale-tab]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        const locale = tab.dataset.localeTab;
+        tabList.querySelectorAll("[data-locale-tab]").forEach((item) => {
+          const selected = item.dataset.localeTab === locale;
+          item.setAttribute("aria-selected", String(selected));
+        });
+        scope.querySelectorAll("[data-locale-panel]").forEach((panel) => {
+          panel.hidden = panel.dataset.localePanel !== locale;
+        });
+      });
+    });
+  });
+}
+
 const price = (v) => (v == null ? "no offers" : `${v} RWF`);
 
 function card(m) {
@@ -141,6 +159,7 @@ async function market(id) {
       </div>
       ${m.disputes.length ? `<h2>Disputes</h2><div class="card">${m.disputes.map((d) => `<p>${esc(d.user_name)} · ${esc(d.status)}: ${esc(d.reason)}</p>`).join("")}</div>` : ""}
     </div><div><div class="card">${ticket}</div>${disputeBox}${adminBox}</div></div>`;
+  setupLocaleTabs();
   clearInterval(countdownTicker);
   const deadline = $("#dispute-countdown");
   if (deadline) {
@@ -304,7 +323,17 @@ function adminLifecyclePanel(m) {
   }
   return `<div class="card"><h2>Admin lifecycle</h2>${panel}
     ${m.status !== "settled" && m.status !== "voided" ? `<form id="clarification"><h3>Append clarification</h3>
-      <textarea name="text" required minlength="5"></textarea><button>Append to rules history</button></form>` : ""}
+      <textarea name="text" required minlength="5" placeholder="English clarification"></textarea>
+      <details><summary>Translations (RW / EN / FR)</summary>
+        <div class="locale-tab-list" role="tablist" aria-label="Clarification language">
+          <button type="button" role="tab" data-locale-tab="rw" aria-selected="true">Kinyarwanda</button>
+          <button type="button" role="tab" data-locale-tab="en" aria-selected="false">English</button>
+          <button type="button" role="tab" data-locale-tab="fr" aria-selected="false">Français</button>
+        </div>
+        <div data-locale-panel="rw"><label>Kinyarwanda<textarea name="text_rw"></textarea></label></div>
+        <div data-locale-panel="en" hidden><label>English<textarea name="text_en"></textarea></label></div>
+        <div data-locale-panel="fr" hidden><label>Français<textarea name="text_fr"></textarea></label></div>
+      </details><button>Append to rules history</button></form>` : ""}
     ${adjustmentPanel}</div>`;
 }
 
@@ -369,6 +398,19 @@ async function account() {
           <select name="category"><option>Economy</option><option>Sports</option><option>Weather &amp; farming</option><option>Tech &amp; business</option></select>
           <input name="title" placeholder="Event title" required minlength="5">
           <textarea name="description" placeholder="Event description"></textarea>
+          <details><summary>Translations (RW / EN / FR)</summary>
+            <div class="locale-tab-list" role="tablist" aria-label="Event language">
+              <button type="button" role="tab" data-locale-tab="rw" aria-selected="true">Kinyarwanda</button>
+              <button type="button" role="tab" data-locale-tab="en" aria-selected="false">English</button>
+              <button type="button" role="tab" data-locale-tab="fr" aria-selected="false">Français</button>
+            </div>
+            <div data-locale-panel="rw"><label>Kinyarwanda title<input name="title_rw" maxlength="160"></label>
+              <label>Kinyarwanda description<textarea name="description_rw" maxlength="1000"></textarea></label></div>
+            <div data-locale-panel="en" hidden><label>English title<input name="title_en" maxlength="160"></label>
+              <label>English description<textarea name="description_en" maxlength="1000"></textarea></label></div>
+            <div data-locale-panel="fr" hidden><label>Français title<input name="title_fr" maxlength="160"></label>
+              <label>Français description<textarea name="description_fr" maxlength="1000"></textarea></label></div>
+          </details>
           <label><input name="mutually_exclusive" type="checkbox"> Outcomes are mutually exclusive</label>
           <button>Create event</button></form>
         <h2>New market</h2><form id="newmarket">
@@ -378,6 +420,19 @@ async function account() {
           </select>
           <input name="title" placeholder="Yes/no question" required minlength="10">
           <textarea name="rules" placeholder="Exact Yes condition and RWF 100 / RWF 50 void payout" required minlength="20"></textarea>
+          <details><summary>Translations (RW / EN / FR)</summary>
+            <div class="locale-tab-list" role="tablist" aria-label="Market language">
+              <button type="button" role="tab" data-locale-tab="rw" aria-selected="true">Kinyarwanda</button>
+              <button type="button" role="tab" data-locale-tab="en" aria-selected="false">English</button>
+              <button type="button" role="tab" data-locale-tab="fr" aria-selected="false">Français</button>
+            </div>
+            <div data-locale-panel="rw"><label>Kinyarwanda title<input name="title_rw" maxlength="160"></label>
+              <label>Kinyarwanda settlement rules<textarea name="rules_rw" maxlength="2000"></textarea></label></div>
+            <div data-locale-panel="en" hidden><label>English title<input name="title_en" maxlength="160"></label>
+              <label>English settlement rules<textarea name="rules_en" maxlength="2000"></textarea></label></div>
+            <div data-locale-panel="fr" hidden><label>Français title<input name="title_fr" maxlength="160"></label>
+              <label>Français settlement rules<textarea name="rules_fr" maxlength="2000"></textarea></label></div>
+          </details>
           <input name="source" placeholder="Official source" required>
           <label>Expected publication<input name="expected_publication_at" type="datetime-local"></label>
           <label>Latest determination date<input name="latest_determination_at" type="datetime-local"></label>
@@ -401,6 +456,7 @@ async function account() {
       <p><button id="logout">Sign out</button></p>
     </div></div>`;
 
+  setupLocaleTabs();
   $("#money").onsubmit = (e) => {
     e.preventDefault();
     const kind = e.submitter.value;
@@ -450,6 +506,14 @@ async function account() {
 async function render() {
   cfg = cfg || (await api("/config"));
   me = await api("/me").catch(() => null);
+  const logo = $("#brand-logo");
+  if (logo) {
+    logo.src = cfg.brand.logo.light;
+    logo.alt = cfg.brand.name;
+  }
+  document.documentElement.lang = cfg.brand.default_locale;
+  document.title = `${cfg.brand.name} · Markets`;
+  document.querySelector(".logo").setAttribute("aria-label", cfg.brand.name);
   $("#banner").textContent = cfg.mode === "play" ? "Play money. Nothing here has cash value." : `Licence ${cfg.licence}`;
   $("#nav").innerHTML = `<a href="#/">Markets</a>` + (me ? `<a href="#/account">${rwf(me.available)}</a>` : `<a href="#/login">Sign in</a>`);
   const [, page, id] = location.hash.split("/");
