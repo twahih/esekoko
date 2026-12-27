@@ -1,8 +1,0 @@
-.git
-.venv
-__pycache__
-*.db
-*.db-*
-backups
-frontend/node_modules
-frontend/dist
