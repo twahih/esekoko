@@ -1,0 +1,17 @@
+{
+  "name": "Esekoko",
+  "defaultLocale": "rw",
+  "locales": [
+    "rw",
+    "en",
+    "fr"
+  ],
+  "currency": "RWF",
+  "themeColor": "#08140F",
+  "logo": {
+    "light": "logo/lockup-light.svg",
+    "dark": "logo/lockup-dark.svg",
+    "icon": "logo/icon.svg",
+    "favicon": "logo/favicon.svg"
+  }
+}
