@@ -332,6 +332,11 @@ export interface ExchangeApiAdapter {
     adult: boolean;
   }): Promise<ApiResult<{ ok: true }>>;
   login(input: { phone: string; password: string }): Promise<ApiResult<{ ok: true }>>;
+  adminLogin(input: {
+    phone: string;
+    password: string;
+    totpCode?: string;
+  }): Promise<ApiResult<{ ok: true; role: string }>>;
   logout(): Promise<ApiResult<{ ok: true }>>;
   getMe(): Promise<ApiResult<BackendMeResponse>>;
   submitKyc(input: {

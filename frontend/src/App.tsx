@@ -59,6 +59,7 @@ import { AccountView } from './components/AccountView';
 import { AdminOpsView } from './components/AdminOpsView';
 import { AdminSuggestionsView } from './components/AdminSuggestionsView';
 import { AuthModal } from './components/AuthModal';
+import { AuthPages, type AuthPageKind } from './components/AuthPages';
 import { useExchangeIntegration } from './hooks/useExchangeIntegration';
 import { BetTicket } from './components/BetTicket';
 import { DepositModal } from './components/DepositModal';
@@ -91,7 +92,10 @@ export default function App() {
     return false; // Default crisp white matching reference.png
   });
 
-  const [route, setRoute] = useState<ActiveRoute>({ view: 'home' });
+  const [route, setRoute] = useState<ActiveRoute>(() =>
+    window.location.pathname === '/admin'
+      ? { view: 'admin-ops' }
+      : { view: 'home' });
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<DiscoveryViewMode>(() => {
@@ -115,7 +119,41 @@ export default function App() {
     mode: 'buy' | 'cashout';
   } | null>(null);
 
-  const [authModal, setAuthModal] = useState<'signin' | 'signup' | null>(null);
+  const [authModal, setAuthModal] = useState<'signin' | 'signup' | 'admin' | null>(null);
+  const authPath = () => {
+    const path = window.location.pathname;
+    if (path === '/login') return 'login';
+    if (path === '/signup' || path === '/register') return 'signup';
+    if (path === '/logout') return 'logout';
+    if (path === '/admin/login') return 'admin-login';
+    return null;
+  };
+  const [authPage, setAuthPage] = useState<AuthPageKind | null>(() => authPath());
+
+  const navigatePage = (path: string) => {
+    window.history.pushState({}, '', path);
+    if (path === '/admin') {
+      setRoute({ view: 'admin-ops' });
+      setAuthPage(null);
+    } else {
+      setAuthPage(authPath());
+    }
+    setAuthModal(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (window.location.pathname === '/admin') {
+        setRoute({ view: 'admin-ops' });
+        setAuthPage(null);
+      } else {
+        setAuthPage(authPath());
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [depositOpen, setDepositOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -163,6 +201,26 @@ export default function App() {
       console.error('Backend initial sync failed', error);
     });
   }, [services.core.kind]);
+
+  useEffect(() => {
+    const path = window.location.pathname;
+    if (state.user.signedIn) {
+      if (path === '/login' || path === '/signup') {
+        navigatePage('/');
+      }
+      return;
+    }
+    if (path === '/logout') return;
+    if (path === '/admin/login') {
+      if (authPage !== 'admin-login') setAuthPage('admin-login');
+      return;
+    }
+    if (path === '/login' || path === '/signup') {
+      setAuthPage(path === '/signup' ? 'signup' : 'login');
+      return;
+    }
+    navigatePage('/login');
+  }, [state.user.signedIn]);
 
   // Keep latest state ref for delayed async modal callbacks & persist exchange state
   useEffect(() => {
@@ -346,6 +404,50 @@ export default function App() {
     showToast(parts.join(' '));
   };
 
+  const handleSignIn = async (phone: string, password: string) => {
+    if (services.core.kind === 'backend') {
+      const result = await services.core.login({ phone, password });
+      if (!result.ok) return { ok: false, error: result.error };
+      await syncBackendState();
+      return { ok: true };
+    }
+    return signInAccount(state, phone, password);
+  };
+
+  const handleSignUp = async (name: string, phone: string, password: string) => {
+    if (services.core.kind === 'backend') {
+      const result = await services.core.register({ name, phone, password, adult: true });
+      if (!result.ok) return { ok: false, error: result.error };
+      await syncBackendState();
+      return { ok: true };
+    }
+    return registerAccount(state, name, phone, password);
+  };
+
+  const handleSignOut = async () => {
+    setDrawerOpen(false);
+    setNotifOpen(false);
+    setAuthModal(null);
+    if (services.core.kind === 'backend') {
+      const result = await services.core.logout();
+      if (!result.ok) {
+        setState((prev) => ({
+          ...prev,
+          user: { ...prev.user, signedIn: false, isAdmin: false },
+        }));
+        showToast(result.error ?? translate(locale, 'auth.signedOut'));
+      } else {
+        setState((prev) => ({
+          ...prev,
+          user: { ...prev.user, signedIn: false, isAdmin: false },
+        }));
+      }
+    } else {
+      setState((prev) => signOutAccount(prev));
+    }
+    showToast(translate(locale, 'auth.signedOut'));
+  };
+
   const handleOpenMarket = (market: Market) => {
     if (market.eventId) {
       setRoute({ view: 'event', eventId: market.eventId, marketId: market.id });
@@ -455,6 +557,100 @@ export default function App() {
     const found = state.markets.find((m) => m.id === marketId);
     if (found) handleOpenMarket(found);
   };
+
+  if (authPage) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AuthPages
+          kind={authPage}
+          locale={locale}
+          isDark={isDark}
+          signedIn={state.user.signedIn}
+          isAdmin={state.user.isAdmin}
+          onNavigate={navigatePage}
+          onSignIn={handleSignIn}
+          onSignUp={handleSignUp}
+          onAdminSignIn={async (phone, password, totpCode) => {
+            if (services.core.kind === 'backend') {
+              const result = await services.core.adminLogin({ phone, password, totpCode });
+              if (!result.ok) return { ok: false, error: result.error };
+              await syncBackendState();
+              navigatePage('/admin');
+              return { ok: true };
+            }
+            const result = signInAccount(state, phone, password);
+            if (!result.ok) return { ok: false, error: result.error };
+            setState(switchDemoAccount(result.state, 'admin_reviewer'));
+            navigatePage('/admin');
+            return { ok: true };
+          }}
+          onSignOut={handleSignOut}
+        />
+      </MotionConfig>
+    );
+  }
+
+  if (!state.user.signedIn) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AuthPages
+          kind="login"
+          locale={locale}
+          isDark={isDark}
+          signedIn={false}
+          isAdmin={false}
+          onNavigate={navigatePage}
+          onSignIn={handleSignIn}
+          onSignUp={handleSignUp}
+          onAdminSignIn={async (phone, password, totpCode) => {
+            if (services.core.kind === 'backend') {
+              const result = await services.core.adminLogin({ phone, password, totpCode });
+              if (!result.ok) return { ok: false, error: result.error };
+              await syncBackendState();
+              navigatePage('/admin');
+              return { ok: true };
+            }
+            const result = signInAccount(state, phone, password);
+            if (!result.ok) return { ok: false, error: result.error };
+            setState(switchDemoAccount(result.state, 'admin_reviewer'));
+            navigatePage('/admin');
+            return { ok: true };
+          }}
+          onSignOut={handleSignOut}
+        />
+      </MotionConfig>
+    );
+  }
+
+  if (authPage) {
+    return (
+      <MotionConfig reducedMotion="user">
+        <AuthPages
+          kind={authPage}
+          locale={locale}
+          isDark={isDark}
+          signedIn={state.user.signedIn}
+          isAdmin={state.user.isAdmin}
+          onNavigate={navigatePage}
+          onSignIn={handleSignIn}
+          onSignUp={handleSignUp}
+          onAdminSignIn={async (phone, password, totpCode) => {
+            if (services.core.kind === 'backend') {
+              const result = await services.core.adminLogin({ phone, password, totpCode });
+              if (!result.ok) return { ok: false, error: result.error };
+              await syncBackendState();
+              return { ok: true };
+            }
+            const result = signInAccount(state, phone, password);
+            if (!result.ok) return { ok: false, error: result.error };
+            setState(switchDemoAccount(result.state, 'admin_reviewer'));
+            return { ok: true };
+          }}
+          onSignOut={handleSignOut}
+        />
+      </MotionConfig>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -590,7 +786,7 @@ export default function App() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setAuthModal('signin')}
+                    onClick={() => navigatePage('/login')}
                     className="h-8 whitespace-nowrap rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-3 text-xs font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/20"
                   >
                     {translate(locale, 'nav.signIn')}
@@ -660,14 +856,14 @@ export default function App() {
                   <>
                     <button
                       type="button"
-                      onClick={() => setAuthModal('signin')}
+                      onClick={() => navigatePage('/login')}
                       className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
                     >
                       {translate(locale, 'nav.signIn')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAuthModal('signup')}
+                      onClick={() => navigatePage('/signup')}
                       className="h-9 whitespace-nowrap rounded-[8px] bg-[var(--primary)] px-4 text-sm font-bold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
                     >
                       {translate(locale, 'nav.signUp')}
@@ -779,7 +975,7 @@ export default function App() {
                     setRoute({ view: 'suggestions', tab: 'explore' });
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  onOpenAuth={() => setAuthModal('signin')}
+                  onOpenAuth={() => navigatePage('/login')}
                   onNotify={showToast}
                 />
               </div>
@@ -803,7 +999,7 @@ export default function App() {
                 onToggleWatch={toggleWatch}
                 onOpenAlertModal={(market) => {
                   if (!state.user.signedIn) {
-                    setAuthModal('signin');
+                    navigatePage('/login');
                     return;
                   }
                   setAlertModalMarket(market);
@@ -861,7 +1057,7 @@ export default function App() {
                 focusSuggestionId={route.suggestionId}
                 onStateChange={setState}
                 onNotify={showToast}
-                onRequireAuth={() => setAuthModal('signin')}
+                onRequireAuth={() => navigatePage('/login')}
                 onOpenMarket={handleOpenMarket}
               />
             )}
@@ -980,7 +1176,7 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onOpenNotifications={() => setNotifOpen(true)}
-                onOpenAuth={(mode) => setAuthModal(mode)}
+                onOpenAuth={(mode) => navigatePage(mode === 'signup' ? '/signup' : '/login')}
                 onSwitchAccount={(accountId) => {
                   setState((prev) => {
                     const next = switchDemoAccount(prev, accountId);
@@ -1012,8 +1208,7 @@ export default function App() {
                   showToast(translate(locale, 'wallet.resetDone'));
                 }}
                 onSignOut={() => {
-                  setState((prev) => signOutAccount(prev));
-                  showToast(translate(locale, 'auth.signedOut'));
+                  navigatePage('/logout');
                 }}
                 onNotify={showToast}
               />
@@ -1262,13 +1457,12 @@ export default function App() {
               }}
               onOpenDeposit={() => setDepositOpen(true)}
               onOpenNotifications={() => setNotifOpen(true)}
-              onOpenAuth={(mode) => setAuthModal(mode)}
+              onOpenAuth={(mode) => navigatePage(mode === 'signup' ? '/signup' : '/login')}
               onToggleViewMode={() =>
                 setViewMode((m) => (m === 'prediction' ? 'trader' : 'prediction'))
               }
               onSignOut={() => {
-                setState((prev) => signOutAccount(prev));
-                showToast(translate(locale, 'auth.signedOut'));
+                navigatePage('/logout');
               }}
               onCycleLocale={cycleLocale}
               onToggleTheme={() => setIsDark((d) => !d)}
@@ -1379,25 +1573,32 @@ export default function App() {
               isDark={isDark}
               onClose={() => setAuthModal(null)}
               onSwitchMode={(m) => setAuthModal(m)}
-              onSignIn={(phone, password) => {
-                const res = signInAccount(state, phone, password);
-                if (res.ok) {
-                  setState(res.state);
-                  showToast(`${translate(locale, 'auth.signedInAs')} ${res.state.user.name}`);
-                }
+              onSignIn={async (phone, password) => {
+                const res = await handleSignIn(phone, password);
+                if (res.ok) showToast(translate(locale, 'auth.signedInAs'));
                 return res;
               }}
-              onSignUp={(name, phone, password) => {
-                const res = registerAccount(state, name, phone, password);
-                if (res.ok) {
-                  setState(res.state);
-                  showToast(`${translate(locale, 'auth.signedInAs')} ${res.state.user.name}`);
-                }
+              onSignUp={async (name, phone, password) => {
+                const res = await handleSignUp(name, phone, password);
+                if (res.ok) showToast(translate(locale, 'auth.signedInAs'));
                 return res;
+              }}
+              onAdminSignIn={async (phone, password, totpCode) => {
+                if (services.core.kind === 'backend') {
+                  const result = await services.core.adminLogin({ phone, password, totpCode });
+                  if (!result.ok) return { ok: false, error: result.error };
+                  await syncBackendState();
+                  showToast(translate(locale, 'auth.signedInAs'));
+                  return { ok: true };
+                }
+                const result = signInAccount(state, phone, password);
+                if (!result.ok) return { ok: false, error: result.error };
+                setState(switchDemoAccount(result.state, 'admin_reviewer'));
+                showToast(translate(locale, 'auth.signedInAs'));
+                return { ok: true };
               }}
               onSignOut={() => {
-                setState((prev) => signOutAccount(prev));
-                showToast(translate(locale, 'auth.signedOut'));
+                navigatePage('/logout');
               }}
               onQuickSwitchAccount={(accountId) => {
                 setState((prev) => {

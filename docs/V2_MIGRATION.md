@@ -36,3 +36,13 @@ rails remain mock/local and are not represented as live backend operations.
 - Clean install: `npm ci --legacy-peer-deps` passes.
 - No v2 frontend test runner was present in `package.json`.
 - Desktop and 360px browser screenshots are in the session files.
+
+## Dedicated authentication pages
+
+- `/login` — user sign-in page.
+- `/signup` — account registration page.
+- `/logout` — confirmation and completion sign-out page.
+- `/admin/login` — separate administrator sign-in page with TOTP support.
+
+Header and account-menu sign-in/sign-out actions navigate to these pages rather
+than using the trading page as a sign-in substitute.

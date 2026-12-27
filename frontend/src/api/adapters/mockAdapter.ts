@@ -8,6 +8,7 @@ import {
   registerAccount,
   signInAccount,
   signOutAccount,
+  switchDemoAccount,
   withdrawPlayFunds,
 } from '../../engine';
 import type {
@@ -312,6 +313,15 @@ export class MockAdapter implements ExchangeApiAdapter {
     if (!res.ok) return this.fail(res.error ?? 'Invalid credentials', 401);
     this.setState?.(res.state);
     return this.ok({ ok: true as const });
+  }
+
+  async adminLogin(input: { phone: string; password: string; totpCode?: string }) {
+    const blocked = await this.gate<{ ok: true; role: string }>();
+    if (blocked) return blocked;
+    const res = signInAccount(this.getState(), input.phone, input.password);
+    if (!res.ok) return this.fail(res.error ?? 'Invalid credentials', 401);
+    this.setState?.(switchDemoAccount(res.state, 'admin_reviewer'));
+    return this.ok({ ok: true as const, role: 'owner' });
   }
 
   async logout() {
