@@ -465,6 +465,15 @@ def create_app(settings=None):
             return user
         return dependency
 
+    def admin_totp_bootstrap():
+        def dependency(user=Depends(current)):
+            if not user["is_admin"]:
+                raise HTTPException(403, "Admins only")
+            if user["totp_enabled"]:
+                raise HTTPException(409, "TOTP is already enabled")
+            return user
+        return dependency
+
     def api_key_auth(request: Request, con=Depends(conn)):
         token = request.headers.get("X-API-Key", "")
         if not token:
@@ -981,7 +990,9 @@ def create_app(settings=None):
                 or not check_password(body.password, user["pw_hash"])):
             raise HTTPException(401, "Wrong number or password")
         if not user["totp_enabled"] or not user["totp_secret"]:
-            raise HTTPException(403, "TOTP setup is required for every admin account")
+            start_session(con, response, user["id"], admin_2fa=False)
+            return {"ok": True, "role": user["admin_role"],
+                    "totp_setup_required": True}
         if not body.totp_code:
             raise HTTPException(401, "TOTP code required")
         if not verify_totp(user["totp_secret"], body.totp_code):
@@ -990,32 +1001,38 @@ def create_app(settings=None):
         return {"ok": True, "role": user["admin_role"]}
 
     @app.get("/api/admin/me")
-    def admin_me(user=Depends(admin_roles("read_only"))):
+    def admin_me(user=Depends(current)):
+        if not user["is_admin"]:
+            raise HTTPException(403, "Admins only")
+        if user["totp_enabled"] and not user["admin_2fa_verified"]:
+            raise HTTPException(403, "TOTP verification is required for admin actions")
         return {
             "id": user["id"], "name": user["name"], "phone": user["phone"],
             "role": user["admin_role"], "totp_enabled": bool(user["totp_enabled"]),
         }
 
     @app.post("/api/admin/totp/setup")
-    def totp_setup(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+    def totp_setup(user=Depends(admin_totp_bootstrap()), con=Depends(conn)):
         if user["totp_enabled"]:
             raise HTTPException(409, "TOTP is already enabled")
         secret = totp_secret()
-        con.execute("UPDATE users SET totp_secret=? WHERE id=?", (secret, user["id"]))
+        with db.tx(con):
+            con.execute("UPDATE users SET totp_secret=? WHERE id=?", (secret, user["id"]))
         uri = ("otpauth://totp/Esekoko:"
                f"{user['phone']}?secret={secret}&issuer=Esekoko")
         return {"secret": secret, "uri": uri}
 
     @app.post("/api/admin/totp/enable")
-    def totp_enable(body: TotpEnable, user=Depends(admin_roles("read_only")),
+    def totp_enable(body: TotpEnable, user=Depends(admin_totp_bootstrap()),
                     con=Depends(conn)):
         if user["totp_enabled"]:
             raise HTTPException(409, "TOTP is already enabled")
         if not user["totp_secret"] or not verify_totp(user["totp_secret"], body.code):
             raise HTTPException(401, "Wrong TOTP code")
-        con.execute("UPDATE users SET totp_enabled=1 WHERE id=?", (user["id"],))
-        audit_admin(con, user["id"], "totp-enabled", "admin", user["id"],
-                    {"role": user["admin_role"]})
+        with db.tx(con):
+            con.execute("UPDATE users SET totp_enabled=1 WHERE id=?", (user["id"],))
+            audit_admin(con, user["id"], "totp-enabled", "admin", user["id"],
+                        {"role": user["admin_role"]})
         return {"ok": True}
 
     @app.post("/api/logout")

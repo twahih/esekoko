@@ -163,6 +163,47 @@ def test_admin_actions_require_totp_session(tmp_path):
     assert client.get("/api/admin/me").status_code == 200
 
 
+def test_admin_can_bootstrap_totp_from_disabled_account(tmp_path):
+    path = str(tmp_path / "totp-bootstrap.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    assert client.post("/api/register", json={
+        "phone": "0781111001", "name": "Admin",
+        "password": "password1", "adult": True,
+    }).status_code == 200
+    con = db.connect(path)
+    con.execute(
+        "UPDATE users SET is_admin=1,admin_role='owner',totp_secret=NULL,"
+        "totp_enabled=0 WHERE phone='250781111001'")
+    con.commit()
+    con.close()
+
+    login = client.post("/api/admin/login", json={
+        "phone": "0781111001", "password": "password1",
+    })
+    assert login.status_code == 200
+    assert login.json()["totp_setup_required"] is True
+
+    setup = client.post("/api/admin/totp/setup")
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    enable = client.post("/api/admin/totp/enable", json={
+        "code": main.totp_code(secret),
+    })
+    assert enable.status_code == 200
+
+    client.post("/api/logout")
+    login = client.post("/api/admin/login", json={
+        "phone": "0781111001", "password": "password1",
+        "totp_code": main.totp_code(secret),
+    })
+    assert login.status_code == 200
+    assert client.get("/api/admin/me").status_code == 200
+
+
 def test_password_reset_token_cannot_take_over_another_account(tmp_path):
     path = str(tmp_path / "reset-isolation.db")
     app = main.create_app(Settings(
