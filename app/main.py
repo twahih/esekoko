@@ -84,6 +84,7 @@ class NewEvent(BaseModel):
     category: str
     title: str = Field(min_length=5, max_length=160)
     description: str = Field(default="", max_length=1000)
+    mutually_exclusive: bool = False
 
 
 class LiquidityMarket(BaseModel):
@@ -224,6 +225,7 @@ def create_app(settings=None):
     def list_events(con=Depends(conn)):
         events = con.execute("SELECT * FROM events ORDER BY id DESC").fetchall()
         return [{**{k: event[k] for k in ("id", "category", "title", "description")},
+                 "mutually_exclusive": bool(event["mutually_exclusive"]),
                  "markets": [market_view(con, market) for market in con.execute(
                      "SELECT * FROM markets WHERE event_id=? ORDER BY id", (event["id"],)).fetchall()]}
                 for event in events]
@@ -518,8 +520,10 @@ def create_app(settings=None):
             raise HTTPException(400, "Pick a valid category")
         with db.tx(con):
             event_id = con.execute(
-                "INSERT INTO events (category, title, description, created) VALUES (?,?,?,?)",
-                (body.category, body.title, body.description.strip(), time.time())).lastrowid
+                "INSERT INTO events (category, title, description, mutually_exclusive, created) "
+                "VALUES (?,?,?,?,?)",
+                (body.category, body.title, body.description.strip(),
+                 int(body.mutually_exclusive), time.time())).lastrowid
         return {"id": event_id}
 
     def ensure_maker_user(con):
@@ -543,8 +547,19 @@ def create_app(settings=None):
         configs = con.execute(
             "SELECT mm.*, m.title FROM market_makers mm JOIN markets m ON m.id=mm.market_id "
             "ORDER BY mm.market_id").fetchall()
+        markets = []
+        for row in configs:
+            item = dict(row)
+            item["loss_used"] = engine.worst_case_loss(con, row["user_id"], row["market_id"])
+            reserved_risk = con.execute(
+                "SELECT COALESCE(SUM(remaining*(price+?)),0) FROM orders "
+                "WHERE user_id=? AND market_id=? AND status='open'",
+                (s.fee_per_contract, row["user_id"], row["market_id"])).fetchone()[0]
+            item["remaining_headroom"] = max(
+                0, row["max_loss"] - item["loss_used"] - reserved_risk)
+            markets.append(item)
         return {"enabled": enabled == "1", "balance": bot["balance"] if bot else 0,
-                "markets": [dict(row) for row in configs]}
+                "markets": markets}
 
     @app.post("/api/admin/liquidity/markets")
     def configure_liquidity(body: LiquidityMarket, user=Depends(admin), con=Depends(conn)):
@@ -606,8 +621,28 @@ def create_app(settings=None):
     @app.post("/api/admin/markets/{market_id}/resolve")
     def resolve(market_id: int, body: Resolution, user=Depends(admin), con=Depends(conn)):
         with db.tx(con):
-            if sum(engine.position(con, user["id"], market_id).values()):
-                raise HTTPException(403, "You hold a position here; another admin must settle it")
+            market = con.execute("SELECT event_id FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            scope = [market_id]
+            if market["event_id"] is not None:
+                event = con.execute(
+                    "SELECT mutually_exclusive FROM events WHERE id=?", (market["event_id"],)
+                ).fetchone()
+                if event and event["mutually_exclusive"]:
+                    scope = [r["id"] for r in con.execute(
+                        "SELECT id FROM markets WHERE event_id=?", (market["event_id"],)).fetchall()]
+            placeholders = ",".join("?" for _ in scope)
+            params = [user["id"], *scope]
+            position_conflict = con.execute(
+                f"SELECT 1 FROM positions WHERE user_id=? AND market_id IN ({placeholders}) "
+                "AND (yes>0 OR no>0) LIMIT 1", params).fetchone()
+            trade_conflict = con.execute(
+                f"SELECT 1 FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
+                f"WHERE o.user_id=? AND o.market_id IN ({placeholders}) LIMIT 1", params).fetchone()
+            if position_conflict or trade_conflict:
+                raise HTTPException(
+                    403, "Admins who hold or have traded this market/event cannot settle it")
             engine.resolve(con, market_id, body.outcome, body.evidence)
         return {"ok": True}
 

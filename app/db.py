@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '', created REAL NOT NULL);
+  description TEXT NOT NULL DEFAULT '', mutually_exclusive INTEGER NOT NULL DEFAULT 0
+    CHECK (mutually_exclusive IN (0,1)), created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS markets (
   id INTEGER PRIMARY KEY, event_id INTEGER, category TEXT NOT NULL, title TEXT NOT NULL,
   rules TEXT NOT NULL, source TEXT NOT NULL, closes_at REAL NOT NULL,
@@ -89,6 +90,9 @@ def init(path, mode):
     user_columns = {row["name"] for row in con.execute("PRAGMA table_info(users)")}
     if "is_bot" not in user_columns:
         con.execute("ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0")
+    event_columns = {row["name"] for row in con.execute("PRAGMA table_info(events)")}
+    if "mutually_exclusive" not in event_columns:
+        con.execute("ALTER TABLE events ADD COLUMN mutually_exclusive INTEGER NOT NULL DEFAULT 0")
     with tx(con):
         con.execute("INSERT OR IGNORE INTO system_accounts VALUES ('collateral', 0), ('fees', 0)")
         con.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?)", (mode,))

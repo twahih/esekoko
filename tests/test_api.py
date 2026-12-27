@@ -157,6 +157,7 @@ def test_grouped_events_and_play_only_liquidity_bot(app, tmp_path):
     events = user.get("/api/events").json()
     league = next(event for event in events if "Premier League" in event["title"])
     assert len(league["markets"]) == 3
+    assert league["mutually_exclusive"] is True
     market = user.get("/api/markets").json()[0]["id"]
 
     configured = boss.post("/api/admin/liquidity/markets", json={
@@ -176,6 +177,7 @@ def test_grouped_events_and_play_only_liquidity_bot(app, tmp_path):
     status = boss.get("/api/admin/liquidity").json()
     assert status["enabled"] is True
     assert status["markets"][0]["loss_used"] > 0
+    assert 0 < status["markets"][0]["remaining_headroom"] < 1_000
     assert boss.post("/api/admin/liquidity/kill", json={"enabled": False}).json()["enabled"] is False
     assert boss.get("/api/admin/liquidity").json()["markets"][0]["loss_used"] > 0
 
@@ -196,3 +198,45 @@ def test_settled_event_rejects_new_markets(app, tmp_path):
         "source": "Official league", "closes_at": 9_999_999_999,
     })
     assert created.status_code == 400
+
+
+@pytest.mark.parametrize("close_position", [False, True])
+def test_admin_cannot_settle_exclusive_event_after_sibling_trade(app, tmp_path, close_position):
+    trader, counterparty = client(app, "0781111111"), client(app, "0782222222")
+    events = trader.get("/api/events").json()
+    event = next(e for e in events if "Premier League" in e["title"])
+    sibling, target = [m["id"] for m in event["markets"][:2]]
+
+    assert counterparty.post("/api/orders", json={
+        "market_id": sibling, "side": "yes", "price": 50, "qty": 2,
+    }).status_code == 200
+    assert trader.post("/api/orders", json={
+        "market_id": sibling, "side": "no", "price": 50, "qty": 2,
+    }).json()["filled"] == 2
+    if close_position:
+        assert counterparty.post("/api/orders", json={
+            "market_id": sibling, "side": "no", "price": 50, "qty": 2,
+        }).status_code == 200
+        assert trader.post("/api/orders", json={
+            "market_id": sibling, "side": "yes", "price": 50, "qty": 2,
+        }).json()["filled"] == 2
+        assert trader.get("/api/me").json()["positions"] == []
+
+    make_admin(trader, tmp_path, "250781111111")
+    response = trader.post(f"/api/admin/markets/{target}/resolve", json={
+        "outcome": "no", "evidence": "Source verified by test",
+    })
+    assert response.status_code == 403
+
+
+def test_event_exclusivity_is_explicit_and_independent_by_default(app, tmp_path):
+    admin_client = client(app, "0783333333")
+    make_admin(admin_client, tmp_path, "250783333333")
+    for title, exclusive in (("Independent group", False), ("Winner-takes-all group", True)):
+        created = admin_client.post("/api/admin/events", json={
+            "category": "Sports", "title": title,
+            "mutually_exclusive": exclusive,
+        })
+        assert created.status_code == 200
+        event = next(e for e in admin_client.get("/api/events").json() if e["title"] == title)
+        assert event["mutually_exclusive"] is exclusive

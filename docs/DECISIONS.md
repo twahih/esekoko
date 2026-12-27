@@ -11,8 +11,10 @@
 - Treat a quote as indicative until the corresponding immediate-or-cancel order is
   committed. Enforce its maximum price in the matching engine, not only in the UI.
 - Keep liquidity provision disabled by default and impossible to enable in real mode.
-- For the first demo maker, use cumulative gross contract spend plus fees as a
-  conservative per-market loss cap. This intentionally does not offset proceeds or
-  claim to be a mark-to-market P&L calculation.
+- Only events explicitly marked mutually exclusive settle sibling markets No.
+- The demo maker's per-market cap measures net worst-case loss from the ledger:
+  contract cash spent less netting/settlement cash returned and guaranteed held
+  value. Open orders reserve only the risk they can add; the admin view shows both
+  current worst-case loss and remaining headroom.
 - Do not claim MTN MoMo, data-source, SMS, identity, or legal verification that has not
   been checked against primary documentation or actually exercised.

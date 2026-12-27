@@ -249,6 +249,7 @@ async function account() {
           <select name="category"><option>Economy</option><option>Sports</option><option>Weather &amp; farming</option><option>Tech &amp; business</option></select>
           <input name="title" placeholder="Event title" required minlength="5">
           <textarea name="description" placeholder="Event description"></textarea>
+          <label><input name="mutually_exclusive" type="checkbox"> Outcomes are mutually exclusive</label>
           <button>Create event</button></form>
         <h2>New market</h2><form id="newmarket">
           <select name="category"><option>Economy</option><option>Sports</option><option>Weather &amp; farming</option><option>Tech &amp; business</option></select>
@@ -262,6 +263,7 @@ async function account() {
           <button class="primary">Publish</button></form></div>` : ""}
       ${admin ? `<h2>Liquidity bot</h2><div class="card">
         <p>Play-money only · global switch is <b>${liquidity.enabled ? "ON" : "OFF"}</b> · bankroll ${rwf(liquidity.balance)}</p>
+        ${liquidity.markets.map((m) => `<p>${esc(m.title)} · worst-case loss ${rwf(m.loss_used)} · remaining headroom ${rwf(m.remaining_headroom)}</p>`).join("")}
         <button id="maker-switch" class="${liquidity.enabled ? "" : "primary"}">${liquidity.enabled ? "Kill switch: stop quotes" : "Enable configured quotes"}</button>
         <form id="maker-config">
           <label>Market<select name="market_id" required>${markets.filter((m) => m.status === "open")
@@ -271,7 +273,7 @@ async function account() {
           <label>Size per side<input name="size" type="number" min="1" max="10000" value="5" required></label>
           <label>Inventory cap per side<input name="inventory_cap" type="number" min="1" max="100000" value="100" required></label>
           <label>Max gross spend risk cap (RWF)<input name="max_loss" type="number" min="1" value="10000" required></label>
-          <p class="mute">Conservatively counts cumulative contract cost and fees, not mark-to-market profit/loss.</p>
+          <p class="mute">Risk is net cash spent less returns and guaranteed contract value, plus open-order risk reserves.</p>
           <button>Save market limits</button>
         </form></div>` : ""}
       <p><button id="logout">Sign out</button></p>
@@ -290,7 +292,9 @@ async function account() {
     ...f, event_id: f.event_id ? Number(f.event_id) : null,
     closes_at: new Date(f.closes_at).getTime() / 1000,
   }), "Market published"));
-  onSubmit("#newevent", (f) => act(() => api("/admin/events", f), "Event created"));
+  onSubmit("#newevent", (f) => act(() => api("/admin/events", {
+    ...f, mutually_exclusive: f.mutually_exclusive === "on",
+  }), "Event created"));
   onSubmit("#maker-config", (f) => act(() => api("/admin/liquidity/markets", {
     market_id: +f.market_id, fair_price: +f.fair_price, spread: +f.spread,
     size: +f.size, inventory_cap: +f.inventory_cap, max_loss: +f.max_loss,

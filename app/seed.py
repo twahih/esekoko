@@ -63,10 +63,12 @@ def markets(path):
         event = con.execute("SELECT id FROM events WHERE title=?", (event_title,)).fetchone()
         if not event:
             event_id = con.execute(
-                "INSERT INTO events (category, title, description, created) VALUES (?,?,?,?)",
+                "INSERT INTO events (category, title, description, mutually_exclusive, created) "
+                "VALUES (?,?,?,1,?)",
                 ("Sports", event_title, "Mutually exclusive champion outcomes.", time.time())).lastrowid
         else:
             event_id = event["id"]
+            con.execute("UPDATE events SET mutually_exclusive=1 WHERE id=?", (event_id,))
         for title in (
             "Will APR FC win the 2026-27 Rwanda Premier League?",
             "Will Rayon Sports win the 2026-27 Rwanda Premier League?",

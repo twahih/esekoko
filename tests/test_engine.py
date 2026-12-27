@@ -122,7 +122,8 @@ def test_event_yes_settles_all_sibling_markets_atomically(tmp_path):
     con, (a, b), first = setup(tmp_path)
     with db.tx(con):
         event_id = con.execute(
-            "INSERT INTO events (category,title,created) VALUES ('Sports','League winner',?)",
+            "INSERT INTO events (category,title,mutually_exclusive,created) "
+            "VALUES ('Sports','League winner',1,?)",
             (time.time(),)).lastrowid
         con.execute("UPDATE markets SET event_id=? WHERE id=?", (event_id, first))
         second = seed.insert(con, "Sports", "Another club", "rules", "source",
@@ -146,6 +147,54 @@ def test_event_yes_settles_all_sibling_markets_atomically(tmp_path):
     with pytest.raises(engine.TradeError, match="already settled"):
         with db.tx(con):
             engine.resolve(con, second, "yes", "conflicting result")
+
+
+def test_grouped_nonexclusive_markets_settle_independently(tmp_path):
+    con, (a, b), first = setup(tmp_path)
+    with db.tx(con):
+        event_id = con.execute(
+            "INSERT INTO events (category,title,created) VALUES ('Sports','Independent',?)",
+            (time.time(),)).lastrowid
+        con.execute("UPDATE markets SET event_id=? WHERE id=?", (event_id, first))
+        second = seed.insert(con, "Sports", "Separate proposition", "rules", "source",
+                             time.time() + 3600, event_id)
+    order(con, a, first, "yes", 60, 2)
+    order(con, b, first, "no", 40, 2)
+    order(con, a, second, "yes", 55, 2)
+    order(con, b, second, "no", 45, 2)
+    with db.tx(con):
+        engine.resolve(con, first, "yes", "source evidence")
+    sibling = con.execute("SELECT status, outcome FROM markets WHERE id=?", (second,)).fetchone()
+    assert (sibling["status"], sibling["outcome"]) == ("open", None)
+    assert engine.position(con, a, second) == {"yes": 2, "no": 0}
+    check(con, [a, b])
+
+
+def test_bot_loss_cap_tracks_net_worst_case_loss(tmp_path):
+    con, (trader,), market = setup(tmp_path, n=1)
+    with db.tx(con):
+        bot = con.execute(
+            "INSERT INTO users (phone,name,pw_hash,deposit_limit,created,is_bot) "
+            "VALUES ('bot-risk','Liquidity bot','x',0,?,1)", (time.time(),)).lastrowid
+        db.post(con, 1_000, "liquidity-funding", user_id=bot)
+        db.post(con, -1_000, "liquidity-funding", account="external")
+        con.execute(
+            "INSERT INTO market_makers (market_id,user_id,fair_price,spread,size,inventory_cap,max_loss) "
+            "VALUES (?,?,50,10,2,10,100)", (market, bot))
+
+    order(con, bot, market, "no", 45, 2)
+    order(con, trader, market, "yes", 55, 2)
+    assert engine.worst_case_loss(con, bot, market) == 92
+    assert con.execute("SELECT loss_used FROM market_makers WHERE market_id=?",
+                       (market,)).fetchone()[0] == 92
+
+    order(con, bot, market, "yes", 45, 2)
+    order(con, trader, market, "no", 55, 2)
+    assert engine.position(con, bot, market) == {"yes": 0, "no": 0}
+    assert engine.worst_case_loss(con, bot, market) == 0
+    assert con.execute("SELECT loss_used FROM market_makers WHERE market_id=?",
+                       (market,)).fetchone()[0] == 0
+    check(con, [trader, bot])
 
 
 @pytest.mark.parametrize("seed_value", range(25))
@@ -199,3 +248,87 @@ def test_random_trading_never_breaks_the_books(tmp_path, seed_value):
     with db.tx(con):
         engine.resolve(con, m, rng.choice(["yes", "no", "void"]), "random outcome")
     check(con, checked_users)
+
+
+@pytest.mark.parametrize("seed_value", range(8))
+def test_random_quick_cashout_bot_and_event_settlement_invariants(tmp_path, seed_value):
+    rng = random.Random(seed_value + 100)
+    con, users, first = setup(tmp_path, n=4, cash=5_000)
+    with db.tx(con):
+        event_id = con.execute(
+            "INSERT INTO events (category,title,mutually_exclusive,created) "
+            "VALUES ('Sports','Random event',1,?)", (time.time(),)).lastrowid
+        con.execute("UPDATE markets SET event_id=? WHERE id=?", (event_id, first))
+        second = seed.insert(con, "Sports", "Second outcome", "rules", "source",
+                             time.time() + 3600, event_id)
+        bot = con.execute(
+            "INSERT INTO users (phone,name,pw_hash,deposit_limit,created,is_bot) "
+            "VALUES ('bot-random','Liquidity bot','x',0,?,1)", (time.time(),)).lastrowid
+        for market in (first, second):
+            db.post(con, 7_000, "liquidity-funding", user_id=bot)
+            db.post(con, -7_000, "liquidity-funding", account="external")
+            con.execute(
+                "INSERT INTO market_makers (market_id,user_id,fair_price,spread,size,inventory_cap,max_loss) "
+                "VALUES (?,?,50,10,5,20,5000)", (market, bot))
+            engine.refresh_liquidity(con, market, FEE)
+        con.execute("UPDATE meta SET value='1' WHERE key='liquidity_bot_enabled'")
+        engine.refresh_liquidity(con, first, FEE)
+        engine.refresh_liquidity(con, second, FEE)
+    all_users = [*users, bot]
+    settled_once = False
+    settled_twice = False
+
+    for step in range(145):
+        active = [m for m in (first, second) if con.execute(
+            "SELECT status FROM markets WHERE id=?", (m,)).fetchone()[0] == "open"]
+        if step == 120 and not settled_once:
+            with db.tx(con):
+                engine.resolve(con, first, rng.choice(["yes", "no", "void"]), "random evidence")
+            settled_once = True
+        elif step == 132 and not settled_twice and len(active) == 1:
+            with db.tx(con):
+                engine.resolve(con, active[0], "yes", "second random determination")
+            settled_twice = True
+        elif active:
+            market = rng.choice(active)
+            user = rng.choice(users)
+            action = rng.random()
+            try:
+                if action < 0.42:
+                    with db.tx(con):
+                        side = rng.choice(["yes", "no"])
+                        quote = engine.quote_buy(
+                            con, market, side, rng.choice([500, 1_000, 5_000]),
+                            rng.randint(45, 70), FEE, user)
+                        if quote["contracts"]:
+                            engine.place_order(con, user, market, side, quote["max_price"],
+                                               quote["contracts"], FEE, "ioc")
+                        engine.refresh_liquidity(con, market, FEE)
+                elif action < 0.65:
+                    pos = engine.position(con, user, market)
+                    sides = [side for side in ("yes", "no") if pos[side]]
+                    if sides:
+                        side = rng.choice(sides)
+                        with db.tx(con):
+                            quote = engine.quote_cashout(
+                                con, user, market, side, rng.randint(1, pos[side]), FEE)
+                            if quote["contracts"]:
+                                engine.place_order(con, user, market, engine.other(side), 99,
+                                                   quote["contracts"], FEE, "ioc")
+                            engine.refresh_liquidity(con, market, FEE)
+                elif action < 0.85:
+                    with db.tx(con):
+                        engine.refresh_liquidity(con, market, FEE)
+                else:
+                    with db.tx(con):
+                        engine.place_order(con, user, market, rng.choice(["yes", "no"]),
+                                           rng.randint(1, 99), rng.randint(1, 15), FEE)
+                        engine.refresh_liquidity(con, market, FEE)
+            except engine.TradeError:
+                pass
+        check(con, all_users)
+
+    if not settled_once:
+        with db.tx(con):
+            engine.resolve(con, first, "yes", "fallback determination")
+    check(con, all_users)

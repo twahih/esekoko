@@ -20,8 +20,8 @@
 
 ### Phase 1 — Events, easy betting, and liquidity — complete
 
-- Added grouped events and support mutually exclusive outcomes, including atomic
-  settlement of the other markets when one outcome wins.
+- Added grouped events; sibling auto-settlement applies only to events explicitly
+  marked mutually exclusive.
 - Added a ledger-safe amount quote API that calculates filled contracts, average price,
   fees, payout, and profit from available book depth.
 - Added max-price, immediate-or-cancel quick orders; sell/cash-out quotes and execute
@@ -31,10 +31,14 @@
   the regular order engine, with per-market risk bounds and a global kill switch.
 - Extended random-money-flow tests and added focused API and engine coverage for
   quotes, IOC orders, cash-outs, event settlement, and maker fills.
-- Verified all 42 tests pass and clicked through sign-up, quick bet, and cash-out in a
-  desktop browser; checked the quick-bet ticket and 360px layout on mobile.
-- The maker risk cap conservatively tracks gross contract spend plus fees, not
-  mark-to-market or realized P&L.
+- The maker risk cap uses net worst-case market cash loss after returns and guaranteed
+  value, while reserving incremental exposure from open orders; the admin UI displays
+  current loss and remaining headroom.
+- Initial Phase 1 closeout passed 42 tests. Pre-Phase-2 hardening expanded the suite
+  to 55 passing tests, including random quick bets, cash-outs, bot requotes, and
+  event settlement with invariants checked after every step.
+- Browser validation covered sign-up, quick bet, and cash-out on desktop, plus the
+  360px quick-bet UI on mobile.
 
 ### Phase 2 — Contract lifecycle and settlement
 

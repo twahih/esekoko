@@ -65,10 +65,8 @@ def _take(con, user_id, market_id, side, price, qty, fee, ref):
                 (user_id, market_id, pos["yes"], pos["no"]))
     cost, back, charge = price * qty, pairs * PAYOUT, fee * qty
     maker = con.execute(
-        "SELECT loss_used, max_loss FROM market_makers WHERE market_id=? AND user_id=?",
+        "SELECT max_loss FROM market_makers WHERE market_id=? AND user_id=?",
         (market_id, user_id)).fetchone()
-    if maker and maker["loss_used"] + cost + charge > maker["max_loss"]:
-        raise TradeError("Liquidity bot reached its market loss limit")
     post(con, cost, "trade", account="collateral", ref=ref)
     post(con, -back, "netting", account="collateral", ref=ref)
     post(con, charge, "fee", account="fees", ref=ref)
@@ -79,8 +77,10 @@ def _take(con, user_id, market_id, side, price, qty, fee, ref):
             con.execute("INSERT INTO ledger (user_id, account, amount, kind, ref, created) "
                         "VALUES (?,'user',?,?,?,?)", (user_id, amount, kind, ref, time.time()))
     if maker:
-        con.execute("UPDATE market_makers SET loss_used=loss_used+? WHERE market_id=?",
-                    (cost + charge, market_id))
+        risk = worst_case_loss(con, user_id, market_id)
+        if risk > maker["max_loss"]:
+            raise TradeError("Liquidity bot reached its market loss limit")
+        con.execute("UPDATE market_makers SET loss_used=? WHERE market_id=?", (risk, market_id))
 
 
 def place_order(con, user_id, market_id, side, price, qty, fee, time_in_force="gtc"):
@@ -135,6 +135,15 @@ def place_order(con, user_id, market_id, side, price, qty, fee, time_in_force="g
     if cancelled:
         con.execute("UPDATE orders SET remaining=0, status='cancelled' WHERE id=?", (order_id,))
         remaining = 0
+    maker = con.execute(
+        "SELECT max_loss FROM market_makers WHERE market_id=? AND user_id=?",
+        (market_id, user_id)).fetchone()
+    if maker:
+        risk = worst_case_loss(con, user_id, market_id)
+        reserved_risk = liquidity_risk_reserved(con, user_id, market_id, fee)
+        if risk + reserved_risk > maker["max_loss"]:
+            raise TradeError("Liquidity bot reached its market loss limit")
+        con.execute("UPDATE market_makers SET loss_used=? WHERE market_id=?", (risk, market_id))
     return {"order_id": order_id, "filled": qty - remaining - cancelled,
             "resting": remaining, "cancelled": cancelled, "fills": fills}
 
@@ -159,7 +168,10 @@ def resolve(con, market_id, outcome, evidence):
     market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
     if not market or market["status"] != "open":
         raise TradeError("Market is missing or already settled")
-    if outcome == "yes" and market["event_id"] is not None:
+    event = con.execute(
+        "SELECT mutually_exclusive FROM events WHERE id=?", (market["event_id"],)
+    ).fetchone() if market["event_id"] is not None else None
+    if outcome == "yes" and event and event["mutually_exclusive"]:
         settled = con.execute(
             "SELECT 1 FROM markets WHERE event_id=? AND id<>? AND status='resolved' "
             "AND outcome='yes' LIMIT 1", (market["event_id"], market_id)).fetchone()
@@ -271,6 +283,34 @@ def quote_cashout(con, user_id, market_id, side, qty, fee):
     }
 
 
+def worst_case_loss(con, user_id, market_id):
+    """Net market cash outflow less returns and any guaranteed contract value."""
+    spent, returned = con.execute(
+        "SELECT COALESCE(SUM(CASE WHEN l.kind IN ('trade','fee') AND l.amount<0 THEN -l.amount ELSE 0 END),0), "
+        "COALESCE(SUM(CASE WHEN l.kind IN ('netting','settlement') AND l.amount>0 THEN l.amount ELSE 0 END),0) "
+        "FROM ledger l WHERE l.user_id=? AND l.account='user' AND l.ref IN "
+        "(SELECT 'order:' || id FROM orders WHERE market_id=? UNION "
+        "SELECT 'market:' || ?)",
+        (user_id, market_id, market_id)).fetchone()
+    pos = position(con, user_id, market_id)
+    guaranteed = min(pos["yes"], pos["no"]) * PAYOUT
+    return max(0, spent - returned - guaranteed)
+
+
+def liquidity_risk_reserved(con, user_id, market_id, fee):
+    """Reserve only the part of maker orders that can add to worst-case loss."""
+    rows = con.execute(
+        "SELECT side, price, remaining FROM orders WHERE user_id=? AND market_id=? AND status='open' "
+        "ORDER BY side, price DESC, id", (user_id, market_id)).fetchall()
+    cover = {side: position(con, user_id, market_id)[other(side)] for side in ("yes", "no")}
+    risk = 0
+    for row in rows:
+        closing = min(cover[row["side"]], row["remaining"])
+        cover[row["side"]] -= closing
+        risk += (row["remaining"] - closing) * (row["price"] + fee)
+    return risk
+
+
 def refresh_liquidity(con, market_id, fee):
     """Maintain bounded, funded house bids using the ordinary matching engine."""
     enabled = con.execute("SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()[0]
@@ -286,34 +326,28 @@ def refresh_liquidity(con, market_id, fee):
     bot_id = config["user_id"]
     con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND status='open'",
                 (bot_id, market_id))
-    pos = position(con, bot_id, market_id)
     yes_bid = config["fair_price"] - config["spread"] // 2
     no_bid = PAYOUT - config["fair_price"] - (config["spread"] - config["spread"] // 2)
     # Do not quote through the configured fair value at the price boundaries.
     if not 1 <= yes_bid <= 99 or not 1 <= no_bid <= 99 or yes_bid + no_bid >= PAYOUT:
         raise TradeError("Liquidity prices must leave a positive spread")
-    open_orders = con.execute(
-        "SELECT side, SUM(remaining) AS qty, SUM(remaining*(price+?)) AS reserved "
-        "FROM orders WHERE user_id=? AND market_id=? AND status='open' GROUP BY side",
-        (fee, bot_id, market_id)).fetchall()
-    pending = {r["side"]: r["qty"] for r in open_orders}
-    committed = sum(r["reserved"] for r in open_orders)
-    spend_left = config["max_loss"] - config["loss_used"] - committed
+    risk_left = config["max_loss"] - worst_case_loss(con, bot_id, market_id)
     cash_left = con.execute("SELECT balance FROM users WHERE id=?", (bot_id,)).fetchone()[0]
     cash_left -= reserved(con, bot_id, fee)
 
     for side, price in (("yes", yes_bid), ("no", no_bid)):
         pos = position(con, bot_id, market_id)
-        exposure = pos[side] + pending.get(side, 0)
+        exposure = pos[side]
         qty = min(config["size"], config["inventory_cap"] - exposure)
-        affordable = min(spend_left, cash_left) // (price + fee)
+        closes = min(pos[other(side)], qty)
+        addable = max(0, min(risk_left, cash_left) // (price + fee))
+        affordable = closes + addable
         qty = min(qty, affordable)
         if qty <= 0:
             continue
-        result = place_order(con, bot_id, market_id, side, price, qty, fee)
+        place_order(con, bot_id, market_id, side, price, qty, fee)
         # Crossed user orders can consume part of this quote immediately.
-        spend_left -= qty * (price + fee)
+        risk_left = config["max_loss"] - worst_case_loss(con, bot_id, market_id)
+        risk_left -= liquidity_risk_reserved(con, bot_id, market_id, fee)
         cash_left = con.execute("SELECT balance FROM users WHERE id=?", (bot_id,)).fetchone()[0]
         cash_left -= reserved(con, bot_id, fee)
-        if result["resting"]:
-            pending[side] = pending.get(side, 0) + result["resting"]
