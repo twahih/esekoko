@@ -1,0 +1,263 @@
+openapi: 3.1.0
+info:
+  title: Isoko / Esekoko Exchange API (Existing + Planned Integration Contracts)
+  version: 1.0.0
+  description: >
+    Documents all existing FastAPI endpoints from /temp_esekoko/app/main.py alongside
+    planned endpoints for community suggestions, notifications, multi-rail payments,
+    server-side webhooks, and real-time event streaming. Play-money mode only.
+servers:
+  - url: http://localhost:8000
+    description: Local FastAPI backend (play mode)
+paths:
+  /api/config:
+    get:
+      summary: Public exchange configuration
+      tags: [Public]
+      responses:
+        "200":
+          description: Exchange mode, fee per contract, and licence reference
+  /api/markets:
+    get:
+      summary: List public markets (excluding drafts)
+      tags: [Discovery]
+      responses:
+        "200":
+          description: Array of market summaries
+  /api/events:
+    get:
+      summary: List grouped events with constituent markets
+      tags: [Discovery]
+      responses:
+        "200":
+          description: Array of events
+  /api/markets/{market_id}:
+    get:
+      summary: Market detail with order book, history, determination, disputes, and audit trail
+      tags: [Discovery]
+      parameters:
+        - name: market_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Detailed market view
+  /api/register:
+    post:
+      summary: Register a new play-money trader account
+      tags: [Auth]
+      responses:
+        "200": { description: Session cookie issued }
+  /api/login:
+    post:
+      summary: Authenticate with phone and password
+      tags: [Auth]
+      responses:
+        "200": { description: Session cookie issued }
+  /api/logout:
+    post:
+      summary: Revoke current session cookie
+      tags: [Auth]
+      responses:
+        "200": { description: Logged out }
+  /api/me:
+    get:
+      summary: Current user profile, balance, reserved cash, positions, orders, ledger, and payments
+      tags: [Account]
+      responses:
+        "200": { description: Authenticated account snapshot }
+  /api/kyc:
+    post:
+      summary: Submit Rwandan 16-digit National ID for verification
+      tags: [Account]
+      responses:
+        "200": { description: Verification status pending or verified }
+  /api/limits/deposit:
+    post:
+      summary: Lower daily deposit limit
+      tags: [Account]
+      responses:
+        "200": { description: Limit updated }
+  /api/limits/exclude:
+    post:
+      summary: Self-exclude account and cancel all open orders
+      tags: [Account]
+      responses:
+        "200": { description: Account excluded }
+  /api/quote:
+    post:
+      summary: Indicative buy quote against visible order book depth
+      tags: [Trading]
+      responses:
+        "200": { description: Quote summary }
+  /api/quote/cashout:
+    post:
+      summary: Indicative cash-out quote for existing position
+      tags: [Trading]
+      responses:
+        "200": { description: Cash-out quote summary }
+  /api/orders:
+    post:
+      summary: Place a GTC limit order buying Yes or No
+      tags: [Trading]
+      responses:
+        "200": { description: Order fill/resting summary }
+  /api/orders/{order_id}:
+    delete:
+      summary: Cancel an open user order
+      tags: [Trading]
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Order cancelled }
+  /api/quick-bets:
+    post:
+      summary: Execute IOC quick bet up to max_price
+      tags: [Trading]
+      responses:
+        "200": { description: Execution summary }
+  /api/positions/cashout:
+    post:
+      summary: Cash out held contracts as IOC contra-side order
+      tags: [Trading]
+      responses:
+        "200": { description: Cash-out execution summary }
+  /api/deposit:
+    post:
+      summary: Initiate MTN MoMo or fake play-money deposit
+      tags: [Wallet]
+      responses:
+        "200": { description: Payment ID and status }
+  /api/withdraw:
+    post:
+      summary: Initiate MTN MoMo or fake play-money withdrawal
+      tags: [Wallet]
+      responses:
+        "200": { description: Payment ID and status }
+  /api/payments/{payment_id}/refresh:
+    post:
+      summary: Poll payment provider status once
+      tags: [Wallet]
+      parameters:
+        - name: payment_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Latest payment status }
+  /api/markets/{market_id}/disputes:
+    post:
+      summary: File a dispute during the active determination dispute window
+      tags: [Governance]
+      parameters:
+        - name: market_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Dispute filed }
+  /api/admin/overview:
+    get:
+      summary: Pending KYC queue, system accounts, and pending payment count
+      tags: [Admin]
+      responses:
+        "200": { description: Admin overview }
+  /api/admin/kyc/{user_id}/{decision}:
+    post:
+      summary: Approve or reject pending KYC submission
+      tags: [Admin]
+      responses:
+        "200": { description: Updated }
+  /api/admin/reconcile:
+    post:
+      summary: Reconcile all pending payments
+      tags: [Admin]
+      responses:
+        "200": { description: Reconciliation results }
+  /api/admin/markets:
+    get:
+      summary: List all markets including drafts
+      tags: [Admin]
+      responses:
+        "200": { description: Array of market summaries }
+    post:
+      summary: Create a new draft market
+      tags: [Admin]
+      responses:
+        "200": { description: Created draft market ID }
+  /api/admin/events:
+    post:
+      summary: Create a new event group
+      tags: [Admin]
+      responses:
+        "200": { description: Created event ID }
+  /api/admin/markets/{market_id}/schedule:
+    post: { summary: Schedule draft market, tags: [Admin], responses: { "200": { description: Scheduled } } }
+  /api/admin/markets/{market_id}/open:
+    post: { summary: Open scheduled market, tags: [Admin], responses: { "200": { description: Open } } }
+  /api/admin/markets/{market_id}/pause:
+    post: { summary: Pause open market, tags: [Admin], responses: { "200": { description: Paused } } }
+  /api/admin/markets/{market_id}/resume:
+    post: { summary: Resume paused market, tags: [Admin], responses: { "200": { description: Open } } }
+  /api/admin/markets/{market_id}/close:
+    post: { summary: Close market and cancel open orders, tags: [Admin], responses: { "200": { description: Closed } } }
+  /api/admin/markets/{market_id}/clarifications:
+    post: { summary: Append immutable rule clarification, tags: [Admin], responses: { "200": { description: Added } } }
+  /api/admin/markets/{market_id}/determine:
+    post: { summary: Propose Yes/No/Void determination with evidence (admin 1), tags: [Admin], responses: { "200": { description: Proposed } } }
+  /api/admin/markets/{market_id}/determinations/{determination_id}/approve:
+    post: { summary: Approve determination (different admin 2), tags: [Admin], responses: { "200": { description: Determined } } }
+  /api/admin/markets/{market_id}/determinations/{determination_id}/reject:
+    post: { summary: Reject determination (different admin 2), tags: [Admin], responses: { "200": { description: Rejected } } }
+  /api/admin/markets/{market_id}/disputes/{dispute_id}:
+    post: { summary: Dismiss or uphold open dispute, tags: [Admin], responses: { "200": { description: Resolved } } }
+  /api/admin/markets/{market_id}/adjustments:
+    post: { summary: Propose post-settlement ledger adjustment, tags: [Admin], responses: { "200": { description: Proposed } } }
+  /api/admin/markets/{market_id}/adjustments/{adjustment_id}/approve:
+    post: { summary: Approve post-settlement adjustment (different admin), tags: [Admin], responses: { "200": { description: Approved } } }
+  /api/admin/liquidity:
+    get: { summary: Liquidity bot status and market risk headroom, tags: [Admin], responses: { "200": { description: Liquidity status } } }
+  /api/admin/liquidity/markets:
+    post: { summary: Configure per-market maker parameters, tags: [Admin], responses: { "200": { description: Saved } } }
+  /api/admin/liquidity/kill:
+    post: { summary: Enable or kill liquidity bot and cancel all bot orders, tags: [Admin], responses: { "200": { description: Updated } } }
+
+  # --- PLANNED (Currently Mock-Backed in Frontend) ---
+  /api/suggestions:
+    get:
+      summary: "[PLANNED] List community market suggestions with pagination/filters"
+      tags: [Planned]
+      responses: { "200": { description: Paginated suggestions } }
+    post:
+      summary: "[PLANNED] Submit a new community market suggestion"
+      tags: [Planned]
+      responses: { "201": { description: Created suggestion } }
+  /api/suggestions/{id}/interest:
+    post:
+      summary: "[PLANNED] Toggle authenticated user's interest vote (non-financial)"
+      tags: [Planned]
+      responses: { "200": { description: Updated interest count } }
+  /api/notifications:
+    get:
+      summary: "[PLANNED] List user notifications"
+      tags: [Planned]
+      responses: { "200": { description: User notifications } }
+  /api/webhooks/momo/collection:
+    post:
+      summary: "[PLANNED SERVER-TO-SERVER] MTN MoMo Collection callback (verify signature, idempotent)"
+      tags: [Webhooks]
+      responses: { "200": { description: Acknowledged } }
+  /api/webhooks/momo/disbursement:
+    post:
+      summary: "[PLANNED SERVER-TO-SERVER] MTN MoMo Disbursement callback (verify signature, idempotent)"
+      tags: [Webhooks]
+      responses: { "200": { description: Acknowledged } }
+  /api/stream/events:
+    get:
+      summary: "[PLANNED] Server-Sent Events stream emitting unified ExchangeEvent envelopes"
+      tags: [Realtime]
+      responses: { "200": { description: text/event-stream } }
