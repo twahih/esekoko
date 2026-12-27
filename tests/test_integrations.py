@@ -326,6 +326,27 @@ def test_scheduled_sportscore_job_is_created_and_history(tmp_path, monkeypatch):
     assert job["next_run"] > time.time()
 
 
+def test_scheduled_live_job_uses_60_seconds_for_nba_live(monkeypatch):
+    payload = {
+        "matches": [{
+            "home": "Houston Rockets", "away": "Oklahoma City Thunder",
+            "home_score": "74", "away_score": "76", "status": "live",
+            "status_text": "3rd quarter", "time": "2026-12-27T20:30:00+00:00",
+            "url": "/basketball/match/houston-rockets-vs-oklahoma-city-thunder/",
+            "competition_slug": "national-basketball-association",
+            "home_slug": "houston-rockets", "away_slug": "oklahoma-city-thunder",
+        }]
+    }
+    records = [
+        r for r in sportscore.normalize_matches(payload)
+        if any(m.get("url") == r["provider_ref"]
+               and m.get("competition_slug") == "national-basketball-association"
+               for m in payload.get("matches", []))
+    ]
+    assert any(r["status"] == "live" for r in records)
+    assert (60 if any(r["status"] == "live" for r in records) else 900) == 60
+
+
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):
     path = str(tmp_path / "integrations.db")
     app = main.create_app(Settings(

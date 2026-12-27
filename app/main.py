@@ -592,6 +592,11 @@ def create_app(settings=None):
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
                     "VALUES (?,?,?,?,NULL,NULL)",
                     (source["id"], "live", 900, now + 900))
+                con.execute(
+                    "INSERT INTO sync_jobs "
+                    "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
+                    "VALUES (?,?,?,?,NULL,NULL)",
+                    (source["id"], "full", 21600, now + 21600))
                 continue
             if job["next_run"] > now:
                 continue
@@ -613,6 +618,33 @@ def create_app(settings=None):
                 ]
                 interval = 60 if any(r["status"] == "live" for r in records) else 900
                 with db.tx(con):
+                    for r in records:
+                        provider_ref = str(r["provider_ref"])
+                        existing = con.execute(
+                            "SELECT id FROM games WHERE sport='basketball' "
+                            "AND league='national-basketball-association' AND provider_ref=?",
+                            (provider_ref,)).fetchone()
+                        if existing:
+                            con.execute(
+                                "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
+                                "start_time=?,last_updated=?,freshness='fresh',updated=? WHERE id=?",
+                                (r["status"], r["status_text"], r["home_score"], r["away_score"],
+                                 r["start_time"], time.time(), time.time(), existing["id"]))
+                            if r["status"] == "finished":
+                                con.execute(
+                                    "UPDATE games SET freshness='final' WHERE id=?",
+                                    (existing["id"],))
+                        else:
+                            con.execute(
+                                "INSERT INTO games "
+                                "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+                                "start_time,last_updated,freshness,updated) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                ("basketball", "national-basketball-association", provider_ref,
+                                 r["status"], r["status_text"], r["home_score"], r["away_score"],
+                                 r["start_time"], time.time(),
+                                 "final" if r["status"] == "finished" else "fresh",
+                                 time.time()))
                     con.execute(
                         "UPDATE sync_jobs SET schedule_seconds=?,next_run=?,"
                         "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
@@ -637,6 +669,48 @@ def create_app(settings=None):
                         "VALUES (?,?,?,?,?,?,?,?)",
                         (source["id"], "scheduled-live", started, time.time(),
                          "error", None, 1, str(exc)[:500]))
+
+            full_job = con.execute(
+                "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='full' "
+                "ORDER BY next_run LIMIT 1", (source["id"],)).fetchone()
+            if full_job and full_job["next_run"] <= now:
+                if not (full_job["lease_owner"] and (full_job["lease_expiry"] or 0) > now):
+                    with db.tx(con):
+                        con.execute(
+                            "UPDATE sync_jobs SET lease_owner=?,lease_expiry=? WHERE id=?",
+                            (f"lifespan-{os.getpid()}", now + 120, full_job["id"]))
+                    started = time.time()
+                    try:
+                        sportscore.standings("national-basketball-association")
+                        for offset in range(-1, 8):
+                            day = (dt.datetime.now(dt.timezone.utc) +
+                                   dt.timedelta(days=offset)).strftime("%Y-%m-%d")
+                            sportscore.fixtures(day, "national-basketball-association")
+                        with db.tx(con):
+                            con.execute(
+                                "UPDATE sync_jobs SET next_run=?,schedule_seconds=21600,"
+                                "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
+                                (time.time() + 21600, full_job["id"]))
+                            con.execute(
+                                "INSERT INTO sync_runs "
+                                "(source_id,job_type,started,ended,outcome,http_status,"
+                                "requests_used,records_changed) "
+                                "VALUES (?,?,?,?,?,?,?,?)",
+                                (source["id"], "scheduled-full", started, time.time(),
+                                 "success", 200, 10, 0))
+                    except Exception as exc:
+                        with db.tx(con):
+                            con.execute(
+                                "UPDATE sync_jobs SET next_run=?,lease_owner=NULL,"
+                                "lease_expiry=NULL WHERE id=?",
+                                (time.time() + 21600, full_job["id"]))
+                            con.execute(
+                                "INSERT INTO sync_runs "
+                                "(source_id,job_type,started,ended,outcome,http_status,"
+                                "requests_used,error) "
+                                "VALUES (?,?,?,?,?,?,?,?)",
+                                (source["id"], "scheduled-full", started, time.time(),
+                                 "error", None, 10, str(exc)[:500]))
 
     def may_play(user, con):
         """Gate for anything that puts more money at risk."""
@@ -711,8 +785,10 @@ def create_app(settings=None):
                 if date and (not start or str(start)[:10] != date):
                     continue
                 age = now - (row["last_updated"] or 0)
-                freshness = "unavailable" if not row["last_updated"] else (
+                freshness = row["freshness"] if row["freshness"] == "final" else (
+                    "unavailable" if not row["last_updated"] else (
                     "stale" if age > 900 else "fresh")
+                )
                 games.append({
                     "id": row["id"], "provider_id": row["provider_id"],
                     "provider_ref": row["provider_ref"], "status": row["status"],
@@ -1612,6 +1688,11 @@ def create_app(settings=None):
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
                     "VALUES (?,?,?,?,NULL,NULL)",
                     (source_id, "live", 900, now + 900))
+                con.execute(
+                    "INSERT INTO sync_jobs "
+                    "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
+                    "VALUES (?,?,?,?,NULL,NULL)",
+                    (source_id, "full", 21600, now + 21600))
         return {"id": source_id}
 
     @app.post("/api/admin/data-sources/{source_id}/test")
