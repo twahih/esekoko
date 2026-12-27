@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import branding, db, engine, lifecycle, payments, seed
+from . import branding, connectors, db, engine, lifecycle, payments, seed
 from .config import Settings
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -78,6 +78,31 @@ class RiskLimit(BaseModel):
 class EmergencyStop(BaseModel):
     enabled: bool
     reason: str = Field(min_length=5, max_length=1000)
+
+
+class ConnectorSave(BaseModel):
+    type: str
+    name: str = Field(min_length=2, max_length=100)
+    enabled: bool = False
+    config: dict
+
+
+class ConnectorUpdate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    enabled: bool
+    config: dict
+
+
+class WebhookSave(BaseModel):
+    url: str
+    secret: str = Field(min_length=16, max_length=1000)
+    event_types: list[str]
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    scopes: list[str] = ["markets:read"]
+    rate_limit: int = Field(default=60, ge=1, le=10_000)
 
 
 class Kyc(BaseModel):
@@ -360,6 +385,44 @@ def create_app(settings=None):
             return user
         return dependency
 
+    def api_key_auth(request: Request, con=Depends(conn)):
+        token = request.headers.get("X-API-Key", "")
+        if not token:
+            raise HTTPException(401, "API key required")
+        key = con.execute(
+            "SELECT * FROM api_keys WHERE key_hash=? AND enabled=1",
+            (sha(token),)).fetchone()
+        if not key:
+            raise HTTPException(401, "Invalid API key")
+        scopes = json.loads(key["scopes"])
+        if "markets:read" not in scopes:
+            raise HTTPException(403, "API key cannot read markets")
+        minute = int(time.time() // 60)
+        con.execute(
+            "INSERT INTO api_key_usage (key_id,minute,count) VALUES (?,?,1) "
+            "ON CONFLICT(key_id,minute) DO UPDATE SET count=count+1",
+            (key["id"], minute))
+        count = con.execute(
+            "SELECT count FROM api_key_usage WHERE key_id=? AND minute=?",
+            (key["id"], minute)).fetchone()[0]
+        if count > key["rate_limit"]:
+            raise HTTPException(429, "API key rate limit exceeded")
+        con.execute("UPDATE api_keys SET last_used_at=? WHERE id=?",
+                    (time.time(), key["id"]))
+        return key
+
+    def connector_view(row):
+        definition = connectors.REGISTRY[row["type"]]
+        config = connectors.decrypt_config(row["config_encrypted"], s.connector_secret_key)
+        return {
+            "id": row["id"], "type": row["type"], "name": row["name"],
+            "enabled": bool(row["enabled"]), "config": connectors.redact_config(
+                config, definition["secret_fields"]),
+            "last_run_at": row["last_run_at"], "last_error": row["last_error"],
+            "next_run_at": row["next_run_at"], "created": row["created"],
+            "updated": row["updated"],
+        }
+
     def audit_admin(con, actor_id, action, target_type, target_id, details):
         con.execute(
             "INSERT INTO admin_audit (actor_id,action,target_type,target_id,details,created) "
@@ -401,6 +464,10 @@ def create_app(settings=None):
             con = db.connect(s.db_path)
             try:
                 lifecycle_tick(con)
+                with db.tx(con):
+                    connectors.process_due(con, s.connector_secret_key)
+                    connectors.process_webhook_deliveries(
+                        con, s.connector_secret_key)
             except Exception:
                 log.exception("market lifecycle worker failed")
             finally:
@@ -496,6 +563,24 @@ def create_app(settings=None):
         lifecycle_tick(con)
         rows = con.execute("SELECT * FROM markets WHERE status<>'draft' ORDER BY status, closes_at").fetchall()
         return [market_view(con, m) for m in rows]
+
+    @app.get("/api/v1/markets")
+    def partner_markets(key=Depends(api_key_auth), con=Depends(conn)):
+        lifecycle_tick(con)
+        rows = con.execute(
+            "SELECT * FROM markets WHERE status<>'draft' ORDER BY status, closes_at"
+        ).fetchall()
+        return [market_view(con, row) for row in rows]
+
+    @app.get("/api/v1/markets/{market_id}")
+    def partner_market(market_id: int, key=Depends(api_key_auth), con=Depends(conn)):
+        lifecycle_tick(con)
+        row = con.execute(
+            "SELECT * FROM markets WHERE id=? AND status<>'draft'", (market_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "No such market")
+        return market_view(con, row)
 
     @app.get("/api/events")
     def list_events(con=Depends(conn)):
@@ -1111,6 +1196,183 @@ def create_app(settings=None):
                 "system_mismatches": system_mismatch,
             },
         }
+
+    @app.get("/api/admin/connectors")
+    def admin_connectors(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        rows = con.execute(
+            "SELECT * FROM connectors ORDER BY type,name").fetchall()
+        return {
+            "registry": connectors.registry(),
+            "instances": [connector_view(row) for row in rows],
+        }
+
+    @app.post("/api/admin/connectors")
+    def save_connector(body: ConnectorSave,
+                       user=Depends(admin_roles("owner")), con=Depends(conn)):
+        try:
+            connectors.validate_config(body.type, body.config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        now = time.time()
+        with db.tx(con):
+            connector_id = con.execute(
+                "INSERT INTO connectors "
+                "(type,name,enabled,config_encrypted,next_run_at,created,updated) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (body.type, body.name.strip(), int(body.enabled),
+                 connectors.encrypt_config(body.config, s.connector_secret_key),
+                 now, now, now)).lastrowid
+            audit_admin(con, user["id"], "connector-created", "connector",
+                        connector_id, {"type": body.type, "enabled": body.enabled})
+        return {"id": connector_id}
+
+    @app.put("/api/admin/connectors/{connector_id}")
+    def update_connector(connector_id: int, body: ConnectorUpdate,
+                         user=Depends(admin_roles("owner")), con=Depends(conn)):
+        row = con.execute(
+            "SELECT * FROM connectors WHERE id=?", (connector_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such connector")
+        old_config = connectors.decrypt_config(
+            row["config_encrypted"], s.connector_secret_key)
+        secret_fields = connectors.REGISTRY[row["type"]]["secret_fields"]
+        for key in secret_fields:
+            if body.config.get(key) == "********":
+                body.config[key] = old_config.get(key, "")
+        try:
+            connectors.validate_config(row["type"], body.config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        with db.tx(con):
+            con.execute(
+                "UPDATE connectors SET name=?,enabled=?,config_encrypted=?,updated=? "
+                "WHERE id=?",
+                (body.name.strip(), int(body.enabled),
+                 connectors.encrypt_config(body.config, s.connector_secret_key),
+                 time.time(), connector_id))
+            audit_admin(con, user["id"], "connector-updated", "connector",
+                        connector_id, {"enabled": body.enabled})
+        return {"ok": True}
+
+    @app.post("/api/admin/connectors/{connector_id}/test")
+    def test_connector(connector_id: int,
+                       user=Depends(admin_roles("owner")), con=Depends(conn)):
+        try:
+            row, config = connectors.connector_config(
+                con, connector_id, s.connector_secret_key)
+            return connectors.test_connector(row["type"], config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/admin/connectors/{connector_id}/run")
+    def run_connector(connector_id: int,
+                      user=Depends(admin_roles("owner")), con=Depends(conn)):
+        try:
+            with db.tx(con):
+                result = connectors.run_connector(
+                    con, connector_id, s.connector_secret_key)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        return result
+
+    @app.get("/api/admin/connectors/{connector_id}/runs")
+    def connector_runs(connector_id: int,
+                       user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        rows = con.execute(
+            "SELECT * FROM connector_runs WHERE connector_id=? ORDER BY id DESC LIMIT 100",
+            (connector_id,)).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.get("/api/admin/connectors/proposals")
+    def connector_proposals(user=Depends(admin_roles("resolver", "read_only")),
+                            con=Depends(conn)):
+        rows = con.execute(
+            "SELECT p.*,c.type,c.name FROM connector_proposals p "
+            "JOIN connectors c ON c.id=p.connector_id ORDER BY p.id DESC LIMIT 200"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.get("/api/admin/webhooks")
+    def admin_webhooks(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        rows = con.execute(
+            "SELECT id,url,event_types,enabled,created FROM webhooks ORDER BY id DESC"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.post("/api/admin/webhooks")
+    def save_webhook(body: WebhookSave,
+                     user=Depends(admin_roles("owner")), con=Depends(conn)):
+        try:
+            connectors.safe_url(body.url)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if not body.event_types:
+            raise HTTPException(400, "Choose at least one event")
+        now = time.time()
+        with db.tx(con):
+            webhook_id = con.execute(
+                "INSERT INTO webhooks (url,secret_encrypted,event_types,enabled,created)"
+                " VALUES (?,?,?,?,?)",
+                (body.url, connectors.encrypt_config(
+                    {"secret": body.secret}, s.connector_secret_key),
+                 json.dumps(body.event_types), 1, now)).lastrowid
+            audit_admin(con, user["id"], "webhook-created", "webhook",
+                        webhook_id, {"event_types": body.event_types})
+        return {"id": webhook_id}
+
+    @app.post("/api/admin/webhooks/{webhook_id}/test")
+    def test_webhook(webhook_id: int,
+                     user=Depends(admin_roles("owner")), con=Depends(conn)):
+        row = con.execute(
+            "SELECT id FROM webhooks WHERE id=?", (webhook_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such webhook")
+        with db.tx(con):
+            connectors.create_webhook_delivery(
+                con, webhook_id, "test", {"ok": True, "brand": branding.BRAND["name"]})
+            connectors.process_webhook_deliveries(con, s.connector_secret_key)
+        delivery = con.execute(
+            "SELECT * FROM webhook_deliveries WHERE webhook_id=? ORDER BY id DESC LIMIT 1",
+            (webhook_id,)).fetchone()
+        return dict(delivery)
+
+    @app.get("/api/admin/api-keys")
+    def admin_api_keys(user=Depends(admin_roles("owner")), con=Depends(conn)):
+        rows = con.execute(
+            "SELECT id,name,prefix,scopes,rate_limit,enabled,created,last_used_at "
+            "FROM api_keys ORDER BY id DESC").fetchall()
+        return [dict(row) for row in rows]
+
+    @app.post("/api/admin/api-keys")
+    def create_api_key(body: ApiKeyCreate,
+                       user=Depends(admin_roles("owner")), con=Depends(conn)):
+        if body.scopes != ["markets:read"]:
+            raise HTTPException(400, "The demo API key only supports markets:read")
+        token = "esekoko_" + secrets.token_urlsafe(32)
+        now = time.time()
+        with db.tx(con):
+            key_id = con.execute(
+                "INSERT INTO api_keys "
+                "(name,key_hash,prefix,scopes,rate_limit,enabled,created)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (body.name.strip(), sha(token), token[:12], json.dumps(body.scopes),
+                 body.rate_limit, 1, now)).lastrowid
+            audit_admin(con, user["id"], "api-key-created", "api_key",
+                        key_id, {"scopes": body.scopes, "rate_limit": body.rate_limit})
+        return {"id": key_id, "key": token}
+
+    @app.delete("/api/admin/api-keys/{key_id}")
+    def revoke_api_key(key_id: int,
+                       user=Depends(admin_roles("owner")), con=Depends(conn)):
+        with db.tx(con):
+            result = con.execute(
+                "UPDATE api_keys SET enabled=0 WHERE id=? AND enabled=1",
+                (key_id,))
+            if result.rowcount == 0:
+                raise HTTPException(404, "No active API key")
+            audit_admin(con, user["id"], "api-key-revoked", "api_key",
+                        key_id, {})
+        return {"ok": True}
 
     @app.get("/api/admin/roles")
     def admin_roles_list(user=Depends(admin_roles("read_only"))):

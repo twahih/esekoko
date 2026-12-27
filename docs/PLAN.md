@@ -110,15 +110,29 @@
   Desktop and phone layouts were inspected with no horizontal overflow.
 - The full suite now passes 79 tests. The React production build passes.
 
-### Phase 5 — Integrations
+### Phase 5 — Integrations — complete
 
-- Introduce a backend connector registry and schema-driven configuration UI.
-- Implement manual and generic HTTP JSON data sources as proposal-only integrations,
-  plus fake/MoMo payments, SMS, identity review, signed webhooks, and scoped partner
-  API keys as appropriate.
-- Encrypt connector secrets and reject private/local URL destinations, including
-  redirect destinations. Verify provider behavior against actual documentation;
-  clearly mark unverified integrations.
+- Added a Python connector registry with schema-driven React configuration forms.
+  A new connector type can be added by one Python registry/module entry and needs no
+  frontend form changes.
+- Added generic HTTP JSON data sources with URL, authorization header, JSON path,
+  comparison, threshold, market and schedule fields. Runs create proposal-only
+  records with the observed value, source URL and raw response; existing two-admin
+  determination approval remains required.
+- Added fake payment and SMS connectors, an unverified MTN MoMo sandbox interface,
+  an unverified real-SMS interface, manual identity review, and a reserved Airtel
+  Money entry.
+- Added connector enable/disable, test connection, run history and last-error
+  display. Scheduled generic sources run from the background worker.
+- Added encrypted connector and webhook secrets from `CONNECTOR_SECRET_KEY`,
+  secret redaction, private/local URL blocking, DNS validation and redirect
+  destination checks.
+- Added signed HMAC-SHA256 outbound webhooks with five-attempt retries and test
+  delivery. Added read-only partner API keys, scoped to `markets:read`, rate
+  limited, revocable and exposed through `/api/v1/markets` in the OpenAPI docs.
+- Added focused tests for secret redaction, private URL rejection, proposal raw
+  response, unverified status, signed webhook delivery, API-key rate limiting and
+  revocation. The full suite now passes 82 tests.
 
 ### Phase 6 — Demo and production readiness
 

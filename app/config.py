@@ -20,6 +20,7 @@ class Settings:
     signup_bonus: int = _env("SIGNUP_BONUS", 50_000)     # play money only
     daily_deposit_limit: int = _env("DAILY_DEPOSIT_LIMIT", 100_000)
     dispute_window_seconds: int = _env("DISPUTE_WINDOW_SECONDS", 86400)
+    connector_secret_key: str = _env("CONNECTOR_SECRET_KEY", "dev-only-connector-key")
 
     momo_base_url: str = _env("MOMO_BASE_URL", "https://sandbox.momodeveloper.mtn.com")
     momo_target: str = _env("MOMO_TARGET_ENVIRONMENT", "sandbox")
@@ -45,6 +46,8 @@ class Settings:
                 problems.append("ID_PEPPER must be a secret of 32+ characters")
             if not self.cookie_secure:
                 problems.append("COOKIE_SECURE=1 (HTTPS) is required")
+            if self.connector_secret_key == "dev-only-connector-key" or len(self.connector_secret_key) < 32:
+                problems.append("CONNECTOR_SECRET_KEY must be a secret of 32+ characters")
             if problems:
                 raise RuntimeError("Real-money mode refused: " + "; ".join(problems))
             self.kyc_auto_approve = 0

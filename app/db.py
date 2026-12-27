@@ -118,6 +118,40 @@ CREATE TABLE IF NOT EXISTS risk_limits (
   position_limit INTEGER NOT NULL CHECK (position_limit > 0),
   reason TEXT NOT NULL, actor_id INTEGER NOT NULL, created REAL NOT NULL,
   PRIMARY KEY (user_id, market_id));
+CREATE TABLE IF NOT EXISTS connectors (
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL, name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+  config_encrypted TEXT NOT NULL, last_run_at REAL, last_error TEXT,
+  next_run_at REAL NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS connector_runs (
+  id INTEGER PRIMARY KEY, connector_id INTEGER NOT NULL, status TEXT NOT NULL,
+  started_at REAL NOT NULL, completed_at REAL, last_error TEXT, result TEXT);
+CREATE INDEX IF NOT EXISTS ix_connector_runs ON connector_runs (connector_id, id);
+CREATE TABLE IF NOT EXISTS connector_proposals (
+  id INTEGER PRIMARY KEY, connector_id INTEGER NOT NULL, market_id INTEGER NOT NULL,
+  proposed_outcome TEXT NOT NULL CHECK (proposed_outcome IN ('yes','no')),
+  observed_value TEXT NOT NULL, raw_response TEXT NOT NULL, source_url TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_connector_proposals ON connector_proposals (created, id);
+CREATE TABLE IF NOT EXISTS webhooks (
+  id INTEGER PRIMARY KEY, url TEXT NOT NULL, secret_encrypted TEXT NOT NULL,
+  event_types TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
+    CHECK (enabled IN (0,1)), created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id INTEGER PRIMARY KEY, webhook_id INTEGER NOT NULL, event TEXT NOT NULL,
+  payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0, response_code INTEGER,
+  last_error TEXT, created REAL NOT NULL, next_attempt_at REAL NOT NULL,
+  completed_at REAL);
+CREATE INDEX IF NOT EXISTS ix_webhook_deliveries ON webhook_deliveries (status, next_attempt_at);
+CREATE TABLE IF NOT EXISTS api_keys (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT UNIQUE NOT NULL,
+  prefix TEXT NOT NULL, scopes TEXT NOT NULL, rate_limit INTEGER NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  created REAL NOT NULL, last_used_at REAL);
+CREATE TABLE IF NOT EXISTS api_key_usage (
+  key_id INTEGER NOT NULL, minute INTEGER NOT NULL, count INTEGER NOT NULL,
+  PRIMARY KEY (key_id, minute));
 """
 
 LOCALES = ("rw", "en", "fr")

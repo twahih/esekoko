@@ -265,6 +265,80 @@ export interface AdminSettings {
   liquidity_enabled: boolean;
 }
 
+export interface ConnectorField {
+  key: string;
+  label: string;
+  type: "text" | "url" | "secret" | "number" | "select";
+  required: boolean;
+  options?: string[];
+}
+
+export interface ConnectorDefinition {
+  id: string;
+  category: string;
+  name: string;
+  description: string;
+  status: "verified" | "unverified" | "planned";
+  schema: ConnectorField[];
+  secret_fields: string[];
+}
+
+export interface ConnectorInstance {
+  id: number;
+  type: string;
+  name: string;
+  enabled: boolean;
+  config: Record<string, string | number | boolean>;
+  last_run_at: number | null;
+  last_error: string | null;
+  next_run_at: number;
+  created: number;
+  updated: number;
+}
+
+export interface ConnectorRun {
+  id: number;
+  connector_id: number;
+  status: string;
+  started_at: number;
+  completed_at: number | null;
+  last_error: string | null;
+  result: string | null;
+}
+
+export interface ConnectorProposal {
+  id: number;
+  connector_id: number;
+  market_id: number;
+  proposed_outcome: "yes" | "no";
+  observed_value: string;
+  raw_response: string;
+  source_url: string;
+  status: string;
+  created: number;
+  type: string;
+  name: string;
+}
+
+export interface AdminWebhook {
+  id: number;
+  url: string;
+  event_types: string;
+  enabled: boolean;
+  created: number;
+}
+
+export interface AdminApiKey {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string;
+  rate_limit: number;
+  enabled: boolean;
+  created: number;
+  last_used_at: number | null;
+}
+
 export interface AdminAudit {
   admin: Array<{
     id: number;
@@ -659,6 +733,95 @@ export function setEmergencyStop(enabled: boolean, reason: string) {
 
 export function getAdminSettings() {
   return request<AdminSettings>("/api/admin/settings");
+}
+
+export function getAdminConnectors() {
+  return request<{ registry: ConnectorDefinition[]; instances: ConnectorInstance[] }>(
+    "/api/admin/connectors");
+}
+
+export function saveAdminConnector(input: {
+  type: string;
+  name: string;
+  enabled: boolean;
+  config: Record<string, string | number | boolean>;
+}) {
+  return request<{ id: number }>("/api/admin/connectors", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminConnector(
+  connectorId: number,
+  input: {
+    name: string;
+    enabled: boolean;
+    config: Record<string, string | number | boolean>;
+  },
+) {
+  return request<{ ok: boolean }>(`/api/admin/connectors/${connectorId}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function testAdminConnector(connectorId: number) {
+  return request<{ ok: boolean; status?: string; detail?: string; value?: string; proposed_outcome?: string }>(
+    `/api/admin/connectors/${connectorId}/test`, { method: "POST" });
+}
+
+export function runAdminConnector(connectorId: number) {
+  return request<Record<string, unknown>>(`/api/admin/connectors/${connectorId}/run`, {
+    method: "POST",
+  });
+}
+
+export function getAdminConnectorRuns(connectorId: number) {
+  return request<ConnectorRun[]>(`/api/admin/connectors/${connectorId}/runs`);
+}
+
+export function getAdminConnectorProposals() {
+  return request<ConnectorProposal[]>("/api/admin/connectors/proposals");
+}
+
+export function getAdminWebhooks() {
+  return request<AdminWebhook[]>("/api/admin/webhooks");
+}
+
+export function saveAdminWebhook(input: {
+  url: string;
+  secret: string;
+  event_types: string[];
+}) {
+  return request<{ id: number }>("/api/admin/webhooks", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function testAdminWebhook(webhookId: number) {
+  return request<{ status: string; attempts: number; last_error: string | null }>(
+    `/api/admin/webhooks/${webhookId}/test`, { method: "POST" });
+}
+
+export function getAdminApiKeys() {
+  return request<AdminApiKey[]>("/api/admin/api-keys");
+}
+
+export function createAdminApiKey(input: {
+  name: string;
+  scopes: string[];
+  rate_limit: number;
+}) {
+  return request<{ id: number; key: string }>("/api/admin/api-keys", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function revokeAdminApiKey(keyId: number) {
+  return request<{ ok: boolean }>(`/api/admin/api-keys/${keyId}`, { method: "DELETE" });
 }
 
 export function getAdminAudit() {

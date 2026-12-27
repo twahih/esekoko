@@ -69,3 +69,23 @@
   are appended to a database audit table with update/delete triggers.
 - Per-market position limits are enforced before an order is placed. The emergency
   stop blocks every trading path through the existing `may_play` gate.
+
+## Phase 5 integration choices
+
+- Connector definitions live in `app/connectors.py`; the React integration page
+  renders their schema rather than owning connector-specific forms.
+- `CONNECTOR_SECRET_KEY` derives the Fernet key. Play mode uses a development
+  fallback, while real mode requires a 32+ character environment secret.
+- Connector configuration is encrypted at rest. API responses redact secret fields
+  with `********`; secret values are never logged or returned after saving.
+- Generic HTTP JSON sources only create proposal records. They never mutate a
+  market determination or bypass the existing two-admin approval workflow.
+- Private, loopback, link-local, multicast, reserved and unspecified addresses are
+  rejected during save and before every HTTP request. Redirect targets are checked
+  before following.
+- MTN MoMo and real SMS remain explicitly unverified. The current code provides
+  interfaces and fake adapters, but provider behavior has not been verified against
+  primary documentation or exercised against a live provider.
+- Airtel Money is reserved as a planned connector and is not presented as working.
+- Partner API keys default to `markets:read`, are stored only as hashes, and are
+  rate limited per minute. The full key is returned once at creation.

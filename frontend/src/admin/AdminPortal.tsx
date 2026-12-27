@@ -8,6 +8,7 @@ import {
   Gavel,
   LayoutDashboard,
   LogOut,
+  PlugZap,
   Search,
   Settings,
   Shield,
@@ -56,6 +57,7 @@ import {
   type AdminAccount,
   type Market,
 } from "@/lib/api";
+import IntegrationsPage from "@/admin/IntegrationsPage";
 import "./admin.css";
 
 const roleNames = {
@@ -999,6 +1001,7 @@ function AdminShell({ account, children }: { account: AdminAccount; children: Re
       roles: ["owner", "finance", "read_only"] },
     { path: "/admin/risk", label: "Risk", icon: AlertTriangle, roles: ["owner", "read_only"] },
     { path: "/admin/liquidity", label: "Liquidity", icon: CircleDollarSign, roles: ["owner"] },
+    { path: "/admin/integrations", label: "Integrations", icon: PlugZap, roles: ["owner"] },
     { path: "/admin/settings", label: "Settings", icon: Settings, roles: ["owner", "read_only"] },
     { path: "/admin/audit", label: "Audit", icon: Activity, roles: ["owner", "read_only"] },
   ];
@@ -1040,6 +1043,7 @@ function AdminPortalPage() {
   else if (location.pathname === "/admin/finance") page = <FinancePage />;
   else if (location.pathname === "/admin/risk") page = <RiskPage role={account.role} />;
   else if (location.pathname === "/admin/liquidity") page = <LiquidityPage />;
+  else if (location.pathname === "/admin/integrations") page = <IntegrationsPage />;
   else if (location.pathname === "/admin/settings") page = <SettingsPage account={account} />;
   else if (location.pathname === "/admin/audit") page = <AuditPage />;
   else page = <Navigate to="/admin" replace />;
