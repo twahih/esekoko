@@ -42,25 +42,6 @@ export function useExchangeIntegration(
       new RealtimeClient({
         config: services.config.realtime,
         liveEnabled: services.flags.liveRealtimeStream,
-        sseEventName: 'markets',
-        mapSsePayload: (payload) => {
-          if (!Array.isArray(payload)) return [];
-          const timestamp = new Date().toISOString();
-          return payload
-            .filter((item): item is Record<string, unknown> =>
-              Boolean(item) && typeof item === 'object')
-            .map((item) => ({
-              type: 'market.price_changed' as const,
-              entity_id: String(item.id),
-              timestamp,
-              data: {
-                lastYesPrice: item.last ?? item.ask_yes ?? 50,
-                status: item.status,
-                volume: item.volume,
-              },
-              source: 'live' as const,
-            }));
-        },
         onPoll: async () => {
           if (!services.flags.liveCoreExchange) return [];
           const res = await services.core.listMarkets();

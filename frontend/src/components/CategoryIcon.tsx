@@ -1,5 +1,5 @@
 import React from 'react';
-import { Briefcase, CloudRain, Landmark, Trophy } from 'lucide-react';
+import { Briefcase, Building2, CloudRain, Landmark, LineChart, Trophy } from 'lucide-react';
 import type { Category } from '../types';
 
 interface CategoryIconProps {
@@ -22,6 +22,16 @@ const STYLE_MAP: Record<Category, { bg: string; color: string; Icon: React.Eleme
     bg: 'bg-[#C97A10]/14 dark:bg-[#F0A342]/18',
     color: 'text-[#B86A08] dark:text-[#F0A342]',
     Icon: CloudRain,
+  },
+  Finance: {
+    bg: 'bg-[#00875F]/12 dark:bg-[#2EE6A6]/18',
+    color: 'text-[#00875F] dark:text-[#2EE6A6]',
+    Icon: LineChart,
+  },
+  Companies: {
+    bg: 'bg-[#C22F6B]/12 dark:bg-[#FF8DBB]/18',
+    color: 'text-[#C22F6B] dark:text-[#FF8DBB]',
+    Icon: Building2,
   },
   'Tech & business': {
     bg: 'bg-[#C22F6B]/12 dark:bg-[#FF8DBB]/18',

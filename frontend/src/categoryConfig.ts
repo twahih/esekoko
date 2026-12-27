@@ -172,6 +172,36 @@ export const CATEGORY_CONFIGS: Record<Category, CategoryConfig> = {
       },
     ],
   },
+  Finance: {
+    id: 'Finance',
+    layout: 'standard',
+    accentClass: 'text-[var(--primary)]',
+    subFilters: [
+      {
+        id: 'all',
+        label: { en: 'All finance', rw: 'Imari yose', fr: 'Toute la finance' },
+        shortLabel: { en: 'All', rw: 'Byose', fr: 'Tous' },
+        group: { en: 'Finance Hub', rw: 'Imari', fr: 'Pôle Finance' },
+        icon: LineChart,
+        match: (m) => m.category === 'Finance',
+      },
+    ],
+  },
+  Companies: {
+    id: 'Companies',
+    layout: 'standard',
+    accentClass: 'text-[var(--no)]',
+    subFilters: [
+      {
+        id: 'all',
+        label: { en: 'All companies', rw: 'Ibigo byose', fr: 'Toutes les entreprises' },
+        shortLabel: { en: 'All', rw: 'Byose', fr: 'Tous' },
+        group: { en: 'Rwandan Sectors', rw: 'Ibigo mu Rwanda', fr: 'Secteurs rwandais' },
+        icon: Building2,
+        match: (m) => m.category === 'Companies',
+      },
+    ],
+  },
   'Tech & business': {
     id: 'Tech & business',
     layout: 'standard',
@@ -218,6 +248,8 @@ export function getCategoryConfig(cat: string): CategoryConfig | null {
     cat === 'Sports' ||
     cat === 'Economy' ||
     cat === 'Weather & farming' ||
+    cat === 'Finance' ||
+    cat === 'Companies' ||
     cat === 'Tech & business'
   ) {
     return CATEGORY_CONFIGS[cat];

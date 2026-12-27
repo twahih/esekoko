@@ -10,6 +10,8 @@ import {
 } from '../i18n';
 import type { ExchangeState, Market, MarketEvent, Side } from '../types';
 import { CategoryIcon } from './CategoryIcon';
+import { getMarketEntityLogo } from './FeaturedCarousel';
+import { SportsLogo } from './sports/SportsLogo';
 
 export type DiscoveryViewMode = 'prediction' | 'trader';
 
@@ -60,6 +62,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
     : market.volumeContracts;
   const firstHist = market.history[0]?.yes ?? market.lastYesPrice;
   const delta = market.lastYesPrice - firstHist;
+  const entityLogo = getMarketEntityLogo(market);
 
   return (
     <motion.article
@@ -70,10 +73,22 @@ export const MarketCard: React.FC<MarketCardProps> = ({
       onClick={() => onOpenMarket(market)}
       className="group flex h-full cursor-pointer flex-col justify-between rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4 transition-colors hover:border-[var(--muted)]/55"
     >
-      {/* Top: Icon + Title + Closing + Watch star */}
+      {/* Top: Official Logo (or Category Icon) + Title + Closing + Watch star */}
       <div>
         <div className="flex items-start gap-3">
-          <CategoryIcon category={market.category} size="md" />
+          {entityLogo ? (
+            <SportsLogo
+              src={entityLogo.src}
+              alt={market.source}
+              fallbackCode={entityLogo.code}
+              color={entityLogo.color}
+              pad={entityLogo.pad}
+              size="md"
+              rounded="square"
+            />
+          ) : (
+            <CategoryIcon category={market.category} size="md" />
+          )}
           <div className="min-w-0 flex-1">
             <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-[var(--text)] group-hover:underline">
               {displayTitle}
@@ -143,7 +158,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                         e.stopPropagation();
                         onQuickTrade(m, 'yes');
                       }}
-                      className="flex h-8 min-w-[54px] items-center justify-center rounded-[7px] bg-[var(--yes-bg)] px-2 text-xs font-extrabold tabular-nums text-[var(--yes)] transition-colors hover:bg-[var(--yes-bg-hover)] whitespace-nowrap"
+                      className="flex h-8 min-w-[56px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2.5 text-xs font-extrabold tabular-nums text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/18 whitespace-nowrap"
                     >
                       {m.lastYesPrice}%
                     </motion.button>
@@ -183,7 +198,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                     e.stopPropagation();
                     onQuickTrade(market, 'yes');
                   }}
-                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-bold tabular-nums text-[var(--yes)] transition-colors hover:bg-[var(--yes-bg-hover)] whitespace-nowrap"
+                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/8 px-3 text-xs font-extrabold tabular-nums text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/18 whitespace-nowrap"
                 >
                   <span>{yesWord}</span>
                   <span>{viewMode === 'trader' ? yAsk : `${market.lastYesPrice}%`}</span>
@@ -220,7 +235,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                     e.stopPropagation();
                     onQuickTrade(market, 'no');
                   }}
-                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-bold tabular-nums text-[var(--no)] transition-colors hover:bg-[var(--no-bg-hover)] whitespace-nowrap"
+                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-full border border-[var(--no)]/45 bg-[var(--no)]/8 px-3 text-xs font-extrabold tabular-nums text-[var(--no)] transition-colors hover:bg-[var(--no)]/16 whitespace-nowrap"
                 >
                   <span>{noWord}</span>
                   <span>{viewMode === 'trader' ? nAsk : `${PAYOUT - market.lastYesPrice}%`}</span>

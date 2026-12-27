@@ -15,8 +15,6 @@ export interface RealtimeClientOptions {
   onResync?: () => Promise<void> | void;
   wsFactory?: (url: string) => WebSocket;
   sseFactory?: (url: string) => EventSource;
-  sseEventName?: string;
-  mapSsePayload?: (payload: unknown) => ExchangeEvent[];
 }
 
 const MAX_SEEN_IDS = 500;
@@ -252,14 +250,9 @@ export class RealtimeClient {
         }
       };
 
-      const ingestPayload = (evt: MessageEvent) => {
+      sse.onmessage = (evt) => {
         if (this.closed) return;
         try {
-          if (this.opts.mapSsePayload) {
-            const payload = JSON.parse(String(evt.data));
-            for (const event of this.opts.mapSsePayload(payload)) this.ingest(event);
-            return;
-          }
           const parsed = JSON.parse(String(evt.data)) as ExchangeEvent;
           if (parsed && parsed.type && parsed.entity_id) {
             this.ingest({ ...parsed, source: 'live' });
@@ -268,11 +261,38 @@ export class RealtimeClient {
           // ignore non-JSON messages
         }
       };
-      if (this.opts.sseEventName) {
-        sse.addEventListener(this.opts.sseEventName, ingestPayload as EventListener);
-      } else {
-        sse.onmessage = ingestPayload;
-      }
+
+      sse.addEventListener?.('markets', (evt: Event) => {
+        if (this.closed) return;
+        try {
+          const rawData = (evt as MessageEvent).data;
+          const rows = JSON.parse(String(rawData)) as Array<{
+            id: number | string;
+            last?: number | null;
+            ask_yes?: number | null;
+            status?: string;
+            volume?: number;
+          }>;
+          if (!Array.isArray(rows)) return;
+          const ts = new Date().toISOString();
+          for (const row of rows) {
+            const price = row.last ?? row.ask_yes ?? 50;
+            this.ingest({
+              type: 'market.price_changed',
+              entity_id: String(row.id),
+              timestamp: ts,
+              data: {
+                lastYesPrice: price,
+                status: row.status ?? 'open',
+                volume: row.volume ?? 0,
+              },
+              source: 'live',
+            });
+          }
+        } catch {
+          // ignore malformed market snapshot frames
+        }
+      });
 
       sse.onerror = () => {
         if (this.closed) return;

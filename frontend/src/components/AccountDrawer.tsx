@@ -31,7 +31,8 @@ export type AccountNavTarget =
   | 'suggestions'
   | 'admin-suggestions'
   | 'admin-ops'
-  | 'watchlist';
+  | 'watchlist'
+  | 'legal';
 
 interface AccountDrawerProps {
   state: ExchangeState;
@@ -113,99 +114,114 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
             aria-label="Account menu"
             className="pointer-events-auto absolute right-6 top-[60px] flex max-h-[calc(100vh-76px)] w-[300px] flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
           >
-            {/* 3 Circular Primary Action Buttons (Watchlist / Add funds / Suggest) */}
-            <div className="grid grid-cols-3 gap-2 border-b border-[var(--line)] px-4 py-5">
-              <button
-                type="button"
-                onClick={() => go('watchlist')}
-                className="group flex flex-col items-center gap-2 text-center"
-              >
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
-                  <Star className="h-5 w-5" />
-                </span>
-                <span className="text-[11px] font-bold text-[var(--text)]">
-                  {translate(locale, 'kalshi.watchlist')}
-                </span>
-              </button>
+            {/* 3 Circular Primary Action Buttons (Watchlist / Add funds / Suggest) - Authenticated only */}
+            {state.user.signedIn && (
+              <div className="grid grid-cols-3 gap-2 border-b border-[var(--line)] px-4 py-5">
+                <button
+                  type="button"
+                  onClick={() => go('watchlist')}
+                  className="group flex flex-col items-center gap-2 text-center"
+                >
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
+                    <Star className="h-5 w-5" />
+                  </span>
+                  <span className="text-[11px] font-bold text-[var(--text)]">
+                    {translate(locale, 'kalshi.watchlist')}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenDeposit();
-                }}
-                className="group flex flex-col items-center gap-2 text-center"
-              >
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
-                  <Plus className="h-5 w-5 stroke-[2.5]" />
-                </span>
-                <span className="text-[11px] font-bold text-[var(--text)]">
-                  {translate(locale, 'kalshi.addFunds')}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenDeposit();
+                  }}
+                  className="group flex flex-col items-center gap-2 text-center"
+                >
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
+                    <Plus className="h-5 w-5 stroke-[2.5]" />
+                  </span>
+                  <span className="text-[11px] font-bold text-[var(--text)]">
+                    {translate(locale, 'kalshi.addFunds')}
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => go('suggestions')}
-                className="group flex flex-col items-center gap-2 text-center"
-              >
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
-                  <MessageSquarePlus className="h-5 w-5" />
-                </span>
-                <span className="text-[11px] font-bold text-[var(--text)]">
-                  {translate(locale, 'kalshi.suggestShort')}
-                </span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => go('suggestions')}
+                  className="group flex flex-col items-center gap-2 text-center"
+                >
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
+                    <MessageSquarePlus className="h-5 w-5" />
+                  </span>
+                  <span className="text-[11px] font-bold text-[var(--text)]">
+                    {translate(locale, 'kalshi.suggestShort')}
+                  </span>
+                </button>
+              </div>
+            )}
 
-            {/* Clean bold text menu rows (no chevrons, matching Kalshi web screenshot) */}
+            {/* Clean bold text menu rows */}
             <div className="overflow-y-auto py-2">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => go('account')}
-                className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
-              >
-                <span>{translate(locale, 'account.title')}</span>
-              </button>
+              {state.user.signedIn && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => go('account')}
+                    className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
+                  >
+                    <span>{translate(locale, 'account.title')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => go('portfolio')}
+                    className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
+                  >
+                    <span>{translate(locale, 'kalshi.portfolioActivity')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => go('wallet')}
+                    className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
+                  >
+                    <span>{translate(locale, 'account.transfers')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => go('watchlist')}
+                    className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
+                  >
+                    <span>{translate(locale, 'kalshi.watchlist')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => go('suggestions')}
+                    className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
+                  >
+                    <span>{translate(locale, 'nav.suggest')}</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => go('portfolio')}
+                onClick={() => go('legal')}
                 className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
               >
-                <span>{translate(locale, 'kalshi.portfolioActivity')}</span>
+                <span>{translate(locale, 'legal.rulesTitle')}</span>
               </button>
 
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => go('wallet')}
-                className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
-              >
-                <span>{translate(locale, 'account.transfers')}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => go('watchlist')}
-                className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
-              >
-                <span>{translate(locale, 'kalshi.watchlist')}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => go('suggestions')}
-                className="flex w-full items-center justify-between px-5 py-2.5 text-left text-[14px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]/70"
-              >
-                <span>{translate(locale, 'nav.suggest')}</span>
-              </button>
-
-              {state.user.isAdmin && (
+              {state.user.signedIn && state.user.isAdmin && (
                 <>
                   <button
                     type="button"
@@ -339,7 +355,14 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
 
           <button
             type="button"
-            onClick={() => go('account')}
+            onClick={() => {
+              if (state.user.signedIn) {
+                go('account');
+              } else {
+                onClose();
+                onOpenAuth('signin');
+              }
+            }}
             className="flex items-center gap-3 text-right"
           >
             <div>
@@ -361,62 +384,66 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
           </button>
         </div>
 
-        {/* 3 Large Rounded-Square Quick-Action Tiles (Transfers / Suggest / Deposit) */}
-        <div className="grid grid-cols-3 gap-2.5 px-5 pb-5">
-          <button
-            type="button"
-            onClick={() => go('wallet')}
-            className="flex flex-col items-center justify-center gap-2 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] py-4 text-center transition-colors hover:bg-[var(--field)]"
-          >
-            <ArrowLeftRight className="h-5 w-5 text-[var(--text)]" />
-            <span className="text-xs font-bold text-[var(--text)]">
-              {translate(locale, 'account.transfers')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => go('suggestions')}
-            className="flex flex-col items-center justify-center gap-2 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] py-4 text-center transition-colors hover:bg-[var(--field)]"
-          >
-            <MessageSquarePlus className="h-5 w-5 text-[var(--text)]" />
-            <span className="text-xs font-bold text-[var(--text)]">
-              {translate(locale, 'kalshi.suggestShort')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenDeposit();
-            }}
-            className="flex flex-col items-center justify-center gap-2 rounded-[16px] bg-[var(--primary)] py-4 text-center text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
-          >
-            <Wallet className="h-5 w-5" />
-            <span className="text-xs font-extrabold">
-              {translate(locale, 'wallet.deposit')}
-            </span>
-          </button>
-        </div>
-
-        {/* Spacious full-width icon + label + chevron rows matching IMG_1485 */}
-        <div className="flex-1 overflow-y-auto px-3 pb-safe">
-          <div className="space-y-0.5">
+        {/* 3 Large Rounded-Square Quick-Action Tiles (Authenticated only) */}
+        {state.user.signedIn && (
+          <div className="grid grid-cols-3 gap-2.5 px-5 pb-5">
             <button
               type="button"
-              onClick={onToggleViewMode}
-              className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
+              onClick={() => go('wallet')}
+              className="flex flex-col items-center justify-center gap-2 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] py-4 text-center transition-colors hover:bg-[var(--field)]"
             >
-              <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
-                <SlidersHorizontal className="h-5 w-5 text-[var(--muted)]" />
-                <span>{translate(locale, 'account.tradeSettings')}</span>
-              </span>
-              <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--muted)]">
-                <span>{modeLabel}</span>
-                <ChevronRight className="h-4 w-4" />
+              <ArrowLeftRight className="h-5 w-5 text-[var(--text)]" />
+              <span className="text-xs font-bold text-[var(--text)]">
+                {translate(locale, 'account.transfers')}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => go('suggestions')}
+              className="flex flex-col items-center justify-center gap-2 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] py-4 text-center transition-colors hover:bg-[var(--field)]"
+            >
+              <MessageSquarePlus className="h-5 w-5 text-[var(--text)]" />
+              <span className="text-xs font-bold text-[var(--text)]">
+                {translate(locale, 'kalshi.suggestShort')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenDeposit();
+              }}
+              className="flex flex-col items-center justify-center gap-2 rounded-[16px] bg-[var(--primary)] py-4 text-center text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
+            >
+              <Wallet className="h-5 w-5" />
+              <span className="text-xs font-extrabold">
+                {translate(locale, 'wallet.deposit')}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Spacious full-width icon + label + chevron rows */}
+        <div className="flex-1 overflow-y-auto px-3 pb-safe">
+          <div className="space-y-0.5">
+            {state.user.signedIn && (
+              <button
+                type="button"
+                onClick={onToggleViewMode}
+                className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
+              >
+                <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
+                  <SlidersHorizontal className="h-5 w-5 text-[var(--muted)]" />
+                  <span>{translate(locale, 'account.tradeSettings')}</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--muted)]">
+                  <span>{modeLabel}</span>
+                  <ChevronRight className="h-4 w-4" />
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -453,67 +480,71 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
               <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => go('watchlist')}
-              className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
-            >
-              <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
-                <Star className="h-5 w-5 text-[var(--muted)]" />
-                <span>{translate(locale, 'kalshi.watchlist')}</span>
-              </span>
-              <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => go('portfolio')}
-              className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
-            >
-              <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
-                <History className="h-5 w-5 text-[var(--muted)]" />
-                <span>{translate(locale, 'kalshi.portfolioActivity')}</span>
-              </span>
-              <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => go('account')}
-              className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
-            >
-              <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
-                <KeyRound className="h-5 w-5 text-[var(--muted)]" />
-                <span>{translate(locale, 'account.title')}</span>
-              </span>
-              <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenNotifications();
-              }}
-              className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
-            >
-              <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
-                <Bell className="h-5 w-5 text-[var(--muted)]" />
-                <span>{translate(locale, 'nav.notifications')}</span>
-              </span>
-              <span className="flex items-center gap-2">
-                {unreadNotifCount > 0 && (
-                  <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-extrabold tabular-nums text-[var(--on-primary)]">
-                    {unreadNotifCount}
+            {state.user.signedIn && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => go('watchlist')}
+                  className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
+                >
+                  <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
+                    <Star className="h-5 w-5 text-[var(--muted)]" />
+                    <span>{translate(locale, 'kalshi.watchlist')}</span>
                   </span>
-                )}
-                <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
-              </span>
-            </button>
+                  <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => go('portfolio')}
+                  className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
+                >
+                  <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
+                    <History className="h-5 w-5 text-[var(--muted)]" />
+                    <span>{translate(locale, 'kalshi.portfolioActivity')}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => go('account')}
+                  className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
+                >
+                  <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
+                    <KeyRound className="h-5 w-5 text-[var(--muted)]" />
+                    <span>{translate(locale, 'account.title')}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenNotifications();
+                  }}
+                  className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
+                >
+                  <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
+                    <Bell className="h-5 w-5 text-[var(--muted)]" />
+                    <span>{translate(locale, 'nav.notifications')}</span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    {unreadNotifCount > 0 && (
+                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-extrabold tabular-nums text-[var(--on-primary)]">
+                        {unreadNotifCount}
+                      </span>
+                    )}
+                    <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+                  </span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
-              onClick={() => go('suggestions')}
+              onClick={() => go('legal')}
               className="flex w-full items-center justify-between rounded-[10px] px-3 py-3.5 text-left transition-colors hover:bg-[var(--field)]/60"
             >
               <span className="flex items-center gap-4 text-[15px] font-bold text-[var(--text)]">
@@ -523,7 +554,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
               <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
             </button>
 
-            {state.user.isAdmin && (
+            {state.user.signedIn && state.user.isAdmin && (
               <>
                 <button
                   type="button"

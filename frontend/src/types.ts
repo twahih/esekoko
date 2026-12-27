@@ -3,7 +3,13 @@ import type { Locale } from './i18n';
 export type Side = 'yes' | 'no';
 export type TimeInForce = 'gtc' | 'ioc';
 export type MarketStatus = 'open' | 'closed' | 'determined' | 'disputed' | 'settled' | 'voided';
-export type Category = 'Economy' | 'Sports' | 'Weather & farming' | 'Tech & business';
+export type Category =
+  | 'Economy'
+  | 'Sports'
+  | 'Weather & farming'
+  | 'Finance'
+  | 'Companies'
+  | 'Tech & business';
 
 export type PaymentMethod = 'momo' | 'airtel' | 'bank' | 'card';
 
@@ -134,6 +140,7 @@ export interface UserAccount {
   depositedToday: number;
   onBreak: boolean;
   signedIn: boolean;
+  phoneVerified?: boolean;
 }
 
 export interface MarketSuggestion {
@@ -288,6 +295,8 @@ export type ActiveRoute =
   | { view: 'admin-ops' }
   | { view: 'portfolio' }
   | { view: 'wallet' }
-  | { view: 'account' };
+  | { view: 'account' }
+  | { view: 'auth'; mode: 'signin' | 'signup' | 'reset' | 'signout' | 'admin-login' }
+  | { view: 'legal'; page: 'terms' | 'rules' | 'privacy' | 'responsible-play' };
 
 export type LocalePick = (text: LocalizedText, locale: Locale) => string;

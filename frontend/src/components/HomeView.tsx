@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -40,6 +40,13 @@ import { NbaTeamBadge } from './nba/NbaTeamBadge';
 import { NbaTradeTicket } from './nba/NbaTradeTicket';
 import { LeagueHubView } from './sports/LeagueHubView';
 import { SportsLogo } from './sports/SportsLogo';
+import { COMPANIES_MARKETS, makeCompanySelection } from '../hubs/companiesData';
+import { FINANCE_MARKETS, makeFinanceSelection } from '../hubs/financeData';
+import { makeWeatherMarketSelection, WEATHER_MARKETS } from '../hubs/weatherData';
+import { formatNbaMultiplier } from '../sports/nbaMockData';
+import { CompaniesHubView } from './hubs/CompaniesHubView';
+import { FinanceHubView } from './hubs/FinanceHubView';
+import { WeatherHubView } from './hubs/WeatherHubView';
 
 export type MarketSort = 'trending' | 'volume' | 'movers' | 'closing';
 
@@ -64,7 +71,7 @@ interface HomeViewProps {
   onNotify?: (msg: string) => void;
 }
 
-const SECTION_ORDER = ['Economy', 'Weather & farming', 'Tech & business', 'Sports'] as const;
+const SECTION_ORDER = ['Economy', 'Weather & farming', 'Finance', 'Companies', 'Sports'] as const;
 
 function getDelta(m: Market): number {
   const first = m.history[0]?.yes ?? m.lastYesPrice;
@@ -137,6 +144,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [nbaComboLegs, setNbaComboLegs] = useState<NbaComboLeg[]>([]);
   const [nbaMobileSheetOpen, setNbaMobileSheetOpen] = useState(false);
 
+  // Selection state for Weather, Finance, and Companies hubs
+  const [hubSelection, setHubSelection] = useState<NbaTicketSelection>(() =>
+    makeWeatherMarketSelection(WEATHER_MARKETS[0], WEATHER_MARKETS[0].outcomes[0])
+  );
+  const [hubComboLegs, setHubComboLegs] = useState<NbaComboLeg[]>([]);
+  const [hubLiveMarketId, setHubLiveMarketId] = useState<string | null>(null);
+  const [hubTicketSide, setHubTicketSide] = useState<Side>('yes');
+  const [hubMobileSheetOpen, setHubMobileSheetOpen] = useState(false);
+  const skipNextCategoryResetRef = useRef(false);
+
   const availableCash = useMemo(() => getAvailableCash(state), [state]);
 
   // Helper to pre-select the first market when switching leagues
@@ -180,10 +197,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
-  // Reset sub-filter when switching categories
+  // Reset sub-filter and hub defaults when switching categories (unless jumping directly via a spotlight card)
   useEffect(() => {
     setSubFilterId('all');
+    setHubLiveMarketId(null);
+    if (skipNextCategoryResetRef.current) {
+      skipNextCategoryResetRef.current = false;
+      return;
+    }
     if (selectedCategory === 'Sports') setSportsLeagueId('rpl');
+    if (selectedCategory === 'Weather & farming') {
+      setHubSelection(
+        makeWeatherMarketSelection(WEATHER_MARKETS[0], WEATHER_MARKETS[0].outcomes[0])
+      );
+    } else if (selectedCategory === 'Finance') {
+      setHubSelection(
+        makeFinanceSelection(FINANCE_MARKETS[0], FINANCE_MARKETS[0].outcomes[0])
+      );
+    } else if (selectedCategory === 'Companies') {
+      setHubSelection(
+        makeCompanySelection(COMPANIES_MARKETS[0], COMPANIES_MARKETS[0].outcomes[0])
+      );
+    }
   }, [selectedCategory]);
 
   const isExplorerMode = selectedCategory !== 'All' || searchQuery.trim() !== '';
@@ -456,7 +491,99 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 sectionItems.push(m);
               }
 
+              // Add complementary Rwanda hub spotlight cards when a section has an odd card count so every Trending grid row stays balanced
+              type SpotlightCard = {
+                id: string;
+                category: string;
+                leagueId?: string;
+                title: string;
+                subtitle: string;
+                logoSrc?: string;
+                logoPad?: boolean;
+                fallbackCode: string;
+                fallbackColor: string;
+                volumeContracts: number;
+                outcomes: Array<{ id: string; label: string; prob: number; color: string }>;
+                onClick: () => void;
+              };
+
+              const spotlights: SpotlightCard[] = [];
+              if (cat === 'Finance') {
+                for (const fm of FINANCE_MARKETS.slice(0, sectionItems.length % 2 === 1 ? 3 : 2)) {
+                  spotlights.push({
+                    id: `spot_${fm.id}`,
+                    category: 'Finance',
+                    title: fm.title,
+                    subtitle: fm.subtitle,
+                    logoSrc: fm.logoSrc,
+                    logoPad: fm.logoPad,
+                    fallbackCode: fm.fallbackCode,
+                    fallbackColor: fm.fallbackColor,
+                    volumeContracts: fm.volumeContracts,
+                    outcomes: fm.outcomes,
+                    onClick: () => {
+                      skipNextCategoryResetRef.current = true;
+                      setHubSelection(makeFinanceSelection(fm, fm.outcomes[0]));
+                      onSelectCategory('Finance');
+                    },
+                  });
+                }
+              } else if (cat === 'Companies') {
+                const picks = [
+                  COMPANIES_MARKETS[0], // REG Energy
+                  COMPANIES_MARKETS[7], // BK Group
+                  COMPANIES_MARKETS[11], // MTN Rwanda
+                ].filter(Boolean);
+                for (const cm of picks.slice(0, sectionItems.length % 2 === 1 ? 3 : 2)) {
+                  spotlights.push({
+                    id: `spot_${cm.id}`,
+                    category: 'Companies',
+                    title: cm.title,
+                    subtitle: cm.companyName,
+                    logoSrc: cm.logoSrc,
+                    logoPad: cm.logoPad,
+                    fallbackCode: cm.fallbackCode,
+                    fallbackColor: cm.fallbackColor,
+                    volumeContracts: cm.volumeContracts,
+                    outcomes: cm.outcomes,
+                    onClick: () => {
+                      skipNextCategoryResetRef.current = true;
+                      setHubSelection(makeCompanySelection(cm, cm.outcomes[0]));
+                      onSelectCategory('Companies');
+                    },
+                  });
+                }
+              } else if (cat === 'Sports') {
+                const picks = [
+                  LEAGUE_MARKETS.find((l) => l.leagueId === 'bk-pro'),
+                  LEAGUE_MARKETS.find((l) => l.leagueId === 'bal'),
+                  LEAGUE_MARKETS.find((l) => l.leagueId === 'epl'),
+                ].filter((x): x is NonNullable<typeof x> => Boolean(x));
+                for (const lm of picks.slice(0, sectionItems.length % 2 === 1 ? 3 : 2)) {
+                  const leagueMeta = LEAGUE_BY_ID[lm.leagueId];
+                  spotlights.push({
+                    id: `spot_${lm.id}`,
+                    category: 'Sports',
+                    leagueId: lm.leagueId,
+                    title: lm.title,
+                    subtitle: lm.subtitle,
+                    logoSrc: leagueMeta?.logoSrc,
+                    logoPad: leagueMeta?.logoPad,
+                    fallbackCode: leagueMeta?.fallbackCode ?? 'SPT',
+                    fallbackColor: leagueMeta?.fallbackColor ?? '#00875F',
+                    volumeContracts: lm.volumeContracts,
+                    outcomes: lm.outcomes.slice(0, 2),
+                    onClick: () => {
+                      skipNextCategoryResetRef.current = true;
+                      onSelectCategory('Sports');
+                      selectSportsLeague(lm.leagueId);
+                    },
+                  });
+                }
+              }
+
               const catKey = CATEGORY_LABELS[cat] ?? 'category.all';
+              const totalCount = rawMarkets.length + spotlights.length;
               return (
                 <section key={cat} className="space-y-3">
                   <div className="flex items-center justify-between gap-3">
@@ -470,8 +597,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </h2>
                       <ChevronRight className="h-4 w-4 text-[var(--muted)] transition-transform group-hover:translate-x-0.5" />
                     </button>
-                    <span className="text-xs font-medium text-[var(--muted)]">
-                      {rawMarkets.length} {translate(locale, 'kalshi.marketsCount')}
+                    <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                      {totalCount} {translate(locale, 'kalshi.marketsCount')}
                     </span>
                   </div>
 
@@ -494,6 +621,72 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         />
                       );
                     })}
+
+                    {spotlights.map((sp) => (
+                      <article
+                        key={sp.id}
+                        onClick={sp.onClick}
+                        className="group flex h-full cursor-pointer flex-col justify-between rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4 transition-colors hover:border-[var(--muted)]/55"
+                      >
+                        <div>
+                          <div className="flex items-start gap-3">
+                            <SportsLogo
+                              src={sp.logoSrc}
+                              alt={sp.subtitle}
+                              fallbackCode={sp.fallbackCode}
+                              color={sp.fallbackColor}
+                              pad={sp.logoPad}
+                              size="md"
+                              rounded="square"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <h3 className="line-clamp-2 text-[14px] font-bold leading-snug text-[var(--text)] group-hover:underline">
+                                {sp.title}
+                              </h3>
+                              <div className="mt-0.5 text-[11px] font-medium text-[var(--muted)]">
+                                {sp.subtitle}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 space-y-2.5">
+                            {sp.outcomes.slice(0, 2).map((o) => (
+                              <div key={o.id} className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[13px] font-bold text-[var(--text)]">
+                                    {o.label}
+                                  </div>
+                                  <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-[var(--field)]">
+                                    <div
+                                      className="h-full rounded-full"
+                                      style={{
+                                        width: `${Math.max(4, o.prob)}%`,
+                                        backgroundColor: o.color,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                                    {formatNbaMultiplier(o.prob)}
+                                  </span>
+                                  <span className="flex h-8 min-w-[56px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2.5 text-xs font-extrabold tabular-nums text-[var(--primary)]">
+                                    {o.prob}%
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between border-t border-[var(--line)]/70 pt-2.5 text-[11px] font-medium text-[var(--muted)]">
+                          <span className="tabular-nums">
+                            RWF {formatNumber(sp.volumeContracts, locale)} {translate(locale, 'kalshi.volShort')}
+                          </span>
+                          <span className="font-bold text-[var(--primary)]">Explore →</span>
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 </section>
               );
@@ -1366,7 +1559,172 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   }
 
-  // DISTINCT CATEGORY EXPLORER (Economy / Weather & farming / Tech & business / Watchlist / Search)
+  // DEDICATED RWANDA HUBS: Weather & farming (Rwandan cities), Finance (BNR/RSE/MoMo), Companies (Rwandan sectors)
+  if (
+    !searchQuery.trim() &&
+    (selectedCategory === 'Weather & farming' ||
+      selectedCategory === 'Finance' ||
+      selectedCategory === 'Companies')
+  ) {
+    const categoryLiveMarkets = state.markets.filter((m) => m.category === selectedCategory);
+    const activeHubLiveMarket = hubLiveMarketId
+      ? categoryLiveMarkets.find((m) => m.id === hubLiveMarketId) ?? null
+      : null;
+
+    const handleSelectPreviewOutcome = (
+      selection: NbaTicketSelection,
+      openMobileSheet?: boolean
+    ) => {
+      setHubLiveMarketId(null);
+      setHubSelection(selection);
+      if (openMobileSheet) setHubMobileSheetOpen(true);
+    };
+
+    const handleSelectLiveMarket = (market: Market, side: Side, openMobile?: boolean) => {
+      setHubLiveMarketId(market.id);
+      setHubTicketSide(side);
+      if (openMobile) onQuickTrade(market, side);
+    };
+
+    return (
+      <motion.div
+        key={`hub-${selectedCategory}`}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -4 }}
+        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        className="pb-24 lg:pb-12"
+      >
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_330px]">
+          <div className="min-w-0">
+            {selectedCategory === 'Weather & farming' && (
+              <WeatherHubView
+                state={state}
+                locale={locale}
+                liveMarkets={categoryLiveMarkets}
+                selectedSelectionId={hubLiveMarketId ? '' : hubSelection.id}
+                activeLiveMarketId={hubLiveMarketId}
+                watchlistCount={watchlist.length}
+                onSelectPreviewOutcome={handleSelectPreviewOutcome}
+                onSelectLiveMarket={handleSelectLiveMarket}
+                onOpenMarket={onOpenMarket}
+                onSelectWatchlist={() => onSelectCategory('Watchlist')}
+              />
+            )}
+            {selectedCategory === 'Finance' && (
+              <FinanceHubView
+                state={state}
+                locale={locale}
+                liveMarkets={categoryLiveMarkets}
+                selectedSelectionId={hubLiveMarketId ? '' : hubSelection.id}
+                activeLiveMarketId={hubLiveMarketId}
+                watchlistCount={watchlist.length}
+                onSelectPreviewOutcome={handleSelectPreviewOutcome}
+                onSelectLiveMarket={handleSelectLiveMarket}
+                onOpenMarket={onOpenMarket}
+                onSelectWatchlist={() => onSelectCategory('Watchlist')}
+              />
+            )}
+            {selectedCategory === 'Companies' && (
+              <CompaniesHubView
+                state={state}
+                locale={locale}
+                liveMarkets={categoryLiveMarkets}
+                selectedSelectionId={hubLiveMarketId ? '' : hubSelection.id}
+                activeLiveMarketId={hubLiveMarketId}
+                watchlistCount={watchlist.length}
+                onSelectPreviewOutcome={handleSelectPreviewOutcome}
+                onSelectLiveMarket={handleSelectLiveMarket}
+                onOpenMarket={onOpenMarket}
+                onSelectWatchlist={() => onSelectCategory('Watchlist')}
+              />
+            )}
+          </div>
+
+          <aside className="hidden lg:sticky lg:top-[128px] lg:block">
+            {activeHubLiveMarket ? (
+              <BetTicket
+                state={state}
+                market={activeHubLiveMarket}
+                locale={locale}
+                initialSide={hubTicketSide}
+                onTrade={onTrade}
+              />
+            ) : (
+              <NbaTradeTicket
+                selection={hubSelection}
+                comboLegs={hubComboLegs}
+                availableCash={availableCash}
+                locale={locale}
+                onChangeSide={(side) => setHubSelection((prev) => ({ ...prev, side }))}
+                onToggleComboLeg={(leg) =>
+                  setHubComboLegs((prev) =>
+                    prev.some((l) => l.selectionId === leg.selectionId)
+                      ? prev.filter((l) => l.selectionId !== leg.selectionId)
+                      : [...prev, leg]
+                  )
+                }
+                onRemoveComboLeg={(id) =>
+                  setHubComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
+                }
+                onClearCombo={() => setHubComboLegs([])}
+                onSubmitOrder={(summary) => onNotify?.(summary)}
+              />
+            )}
+          </aside>
+        </div>
+
+        {/* Mobile bottom sheet for preview contracts */}
+        <AnimatePresence>
+          {!activeHubLiveMarket && hubMobileSheetOpen && (
+            <div className="fixed inset-0 z-50 flex items-end justify-center lg:hidden">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setHubMobileSheetOpen(false)}
+                className="fixed inset-0 bg-[#08140F]/55 backdrop-blur-[2px]"
+              />
+              <motion.div
+                initial={{ y: '100%' }}
+                animate={{ y: 0 }}
+                exit={{ y: '100%' }}
+                transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+                className="relative z-10 max-h-[88vh] w-full overflow-y-auto rounded-t-[20px] bg-[var(--surface)] shadow-2xl"
+              >
+                <NbaTradeTicket
+                  selection={hubSelection}
+                  comboLegs={hubComboLegs}
+                  availableCash={availableCash}
+                  locale={locale}
+                  isSheet
+                  onChangeSide={(side) => setHubSelection((prev) => ({ ...prev, side }))}
+                  onToggleComboLeg={(leg) =>
+                    setHubComboLegs((prev) =>
+                      prev.some((l) => l.selectionId === leg.selectionId)
+                        ? prev.filter((l) => l.selectionId !== leg.selectionId)
+                        : [...prev, leg]
+                    )
+                  }
+                  onRemoveComboLeg={(id) =>
+                    setHubComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
+                  }
+                  onClearCombo={() => setHubComboLegs([])}
+                  onSubmitOrder={(summary) => {
+                    onNotify?.(summary);
+                    setHubMobileSheetOpen(false);
+                  }}
+                  onClose={() => setHubMobileSheetOpen(false)}
+                />
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    );
+  }
+
+  // DISTINCT CATEGORY EXPLORER (Economy / Watchlist / Search)
   const headingText =
     searchQuery.trim() !== ''
       ? `"${searchQuery.trim()}"`
@@ -1457,7 +1815,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </>
           ) : (
             <div className="space-y-0.5">
-              {(['All', 'Watchlist', 'Economy', 'Sports', 'Weather & farming', 'Tech & business'] as const).map((cat) => {
+              {(['All', 'Watchlist', 'Economy', 'Sports', 'Weather & farming', 'Finance', 'Companies'] as const).map((cat) => {
                 const active = selectedCategory === cat;
                 const label =
                   cat === 'All'

@@ -40,7 +40,8 @@ const MARKET_CATEGORIES: Category[] = [
   'Economy',
   'Sports',
   'Weather & farming',
-  'Tech & business',
+  'Finance',
+  'Companies',
 ];
 
 export const AdminSuggestionsView: React.FC<AdminSuggestionsViewProps> = ({

@@ -9,6 +9,7 @@ export interface ApiConfig {
   retryAttempts: number;
   retryBaseDelayMs: number;
   withCredentials: boolean;
+  csrfEnabled: boolean;
   realtime: {
     transport: RealtimeTransportPreference;
     wsUrl: string;
@@ -52,7 +53,7 @@ export function loadApiConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     transportEnv === 'polling' ||
     transportEnv === 'off'
       ? transportEnv
-      : 'sse';
+      : 'auto';
 
   const baseWs = baseUrl
     ? baseUrl.replace(/^http/i, 'ws')
@@ -67,6 +68,7 @@ export function loadApiConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     retryAttempts: Number(readEnv('VITE_API_RETRY_ATTEMPTS')) || 2,
     retryBaseDelayMs: 300,
     withCredentials: true, // Required for FastAPI HttpOnly Strict session cookie
+    csrfEnabled: mode === 'backend',
     realtime: {
       transport,
       wsUrl: readEnv('VITE_WS_URL') ?? `${baseWs}/ws/exchange`,
@@ -85,6 +87,7 @@ export function loadApiConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     playMoneyOnly: true,
     ...overrides,
   };
+  config.csrfEnabled = config.mode === 'backend';
 
   return config;
 }

@@ -2,6 +2,7 @@ import type {
   AppNotification,
   BuyQuote,
   CashoutQuote,
+  Category,
   ExchangeState,
   LedgerEntry,
   Market,
@@ -48,18 +49,19 @@ function mulberry32(seed: number) {
   };
 }
 
-function buildStepHistory(seed: number, endYes: number, points = 38): PricePoint[] {
+function buildStepHistory(seed: number, endYes: number, points = 76): PricePoint[] {
   const rand = mulberry32(seed);
   const now = Date.now();
   const spanMs = 30 * 24 * 3600 * 1000; // 30 days
-  const raw: number[] = [endYes];
+  const raw: number[] = [endYes, endYes];
   let curr = endYes;
-  for (let i = 1; i < points; i++) {
-    const move = rand() < 0.35 ? 0 : Math.round((rand() - 0.5) * 6);
+  for (let i = 2; i < points; i++) {
+    const move = rand() < 0.3 ? 0 : Math.round((rand() - 0.5) * 4);
     curr = Math.max(4, Math.min(96, curr + move));
     raw.push(curr);
   }
   raw.reverse();
+  raw[raw.length - 2] = endYes;
   raw[raw.length - 1] = endYes;
 
   return raw.map((yes, idx) => ({
@@ -325,7 +327,7 @@ export function createInitialState(): ExchangeState {
     makeMarket(
       {
         id: 'rse-listing-2027',
-        category: 'Tech & business',
+        category: 'Finance',
         title: {
           en: 'Will a new company list shares on the RSE before July 2027?',
           fr: 'Une nouvelle entreprise sera-t-elle cotée à la RSE avant juillet 2027 ?',
@@ -347,7 +349,7 @@ export function createInitialState(): ExchangeState {
     makeMarket(
       {
         id: 'rdb-investment-2026',
-        category: 'Tech & business',
+        category: 'Companies',
         title: {
           en: 'Will RDB report higher registered investment for 2026 than for 2025?',
           fr: "Le RDB annoncera-t-il plus d'investissements enregistrés en 2026 qu'en 2025 ?",
@@ -472,7 +474,7 @@ export function createInitialState(): ExchangeState {
       dailyDepositLimit: 100_000,
       depositedToday: 0,
       onBreak: false,
-      signedIn: true,
+      signedIn: false,
     },
     accounts: defaultAccounts,
     accountWallets: {
@@ -763,9 +765,26 @@ export function loadState(): ExchangeState {
         ledger: loadedLedger,
       },
     };
+    const migratedMarkets = parsed.markets.map((m) => {
+      let next = m;
+      if (m.category === 'Tech & business') {
+        next = {
+          ...next,
+          category: (m.id === 'rse-listing-2027' ? 'Finance' : 'Companies') as Category,
+        };
+      }
+      if (Array.isArray(next.history) && next.history.length <= 40) {
+        const baseMatch = base.markets.find((bm) => bm.id === next.id);
+        if (baseMatch && baseMatch.lastYesPrice === next.lastYesPrice) {
+          next = { ...next, history: baseMatch.history };
+        }
+      }
+      return next;
+    });
     return {
       ...base,
       ...parsed,
+      markets: migratedMarkets,
       user: loadedUser,
       accountWallets: loadedWallets,
       accounts:
@@ -1023,6 +1042,7 @@ export function placeOrder(
     state: prevState,
   });
 
+  if (!prevState.user.signedIn) return fail('state.error');
   if (prevState.user.onBreak) return fail('trade.pausedAccount');
   if (!Number.isInteger(price) || price < 1 || price > 99) return fail('state.error');
   if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return fail('state.error');
@@ -1237,6 +1257,7 @@ export function depositPlayFunds(
   method: PaymentMethod = 'momo',
   accountHint?: string
 ): { ok: boolean; error?: string; remaining?: number; state: ExchangeState } {
+  if (!prevState.user.signedIn) return { ok: false, error: 'state.error', state: prevState };
   const clean = Math.round(amount);
   if (clean < 100) return { ok: false, error: 'state.error', state: prevState };
   const remaining = Math.max(0, prevState.user.dailyDepositLimit - prevState.user.depositedToday);
@@ -1275,6 +1296,7 @@ export function withdrawPlayFunds(
   method: PaymentMethod = 'momo',
   accountHint?: string
 ): { ok: boolean; error?: string; state: ExchangeState } {
+  if (!prevState.user.signedIn) return { ok: false, error: 'state.error', state: prevState };
   const clean = Math.round(amount);
   if (clean < 100) return { ok: false, error: 'state.error', state: prevState };
   if (clean > getAvailableCash(prevState)) {

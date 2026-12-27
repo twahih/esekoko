@@ -1,5 +1,59 @@
 # Isoko / Esekoko — v2 Backend Integration Readiness & Feature Parity
 
+> **V3 migration note (27 December 2026):** the active visual source of truth
+> for this repository is `esekoko-markets_v3/` (the source requested in the
+> current migration task). Its application source is installed in `frontend/`.
+> This document predates that replacement and the v2 claims below must not be
+> used as the authoritative v3 inventory.
+
+## Verified v3 migration status
+
+| Area | Status |
+|---|---|
+| Frontend clean install | Verified — `npm ci` passes |
+| Frontend production build | Verified — TypeScript and Vite build pass |
+| Frontend integration tests | Verified — 10 Bun tests pass |
+| Backend pytest | Verified — 87 tests pass |
+| Dedicated auth routes | Implemented — `/login`, `/signup`, `/reset`, `/logout`, `/admin/login` |
+| Unsigned market-shell gating | Implemented — unsigned `/` routes to sign-in and protected UI is withheld |
+| Live backend browser journey | Partial — sign-up, signed-in shell and sign-out routes were exercised; full trade/admin matrix remains outstanding |
+| Docker Compose | Blocked in this environment — Docker CLI/config are available, but the Desktop Linux engine/pipe is not running |
+
+## V3 feature/endpoint audit matrix (current)
+
+| Feature | Backend | Treatment |
+|---|---|---|
+| Register/login/logout/current user | FastAPI | Integrated in backend adapter; browser signup/sign-out verified |
+| Market/event discovery and detail | FastAPI | Integrated/adapter mapping; live browser shell verified |
+| Portfolio/positions/ledger | FastAPI | Integrated in backend adapter; not fully browser-verified |
+| Quote/quick bet/limit/cancel/cash-out | FastAPI | Integrated contracts; not fully browser-verified |
+| Disputes/lifecycle/admin governance | FastAPI | Integrated contracts; not fully browser-verified |
+| MTN MoMo | FastAPI/provider architecture | Connect only supported statuses; unsupported rails must remain unavailable |
+| Suggestions/watchlist/notifications/alerts | Backend support varies | Mock/local unless a verified route exists; UI must not present mock activity as live |
+| WebSockets | Frontend transport support present; server route not verified | Planned/unsupported until a live endpoint is verified |
+| SSE | FastAPI `/api/markets/stream` exists | Direct ASGI test verifies first SSE snapshot; browser realtime verification incomplete |
+| Polling | Frontend fallback | Implemented/verify against live backend |
+
+## Local run
+
+From the repository root:
+
+```powershell
+python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Build the frontend first:
+
+```powershell
+cd frontend
+npm ci
+npm run build
+```
+
+The FastAPI application serves `frontend/dist/` and SPA fallback routes.
+Frontend mock mode is explicit: set `VITE_API_MODE=mock`. Backend mode is the
+safe default.
+
 **Visual source of truth:** `esekoko-markets_v2/`. The target frontend is
 `frontend/`. The migration in this branch replaces the earlier frontend source.
 

@@ -16,18 +16,37 @@ import type {
 import { PAYOUT } from '../../engine';
 import { ApiError, HttpClient } from '../client/httpClient';
 import type {
+  AdminRole,
   ApiResult,
+  BackendAdminAccount,
+  BackendAdminAudit,
+  BackendAdminDashboard,
+  BackendAdminFinance,
   BackendAdminOverview,
+  BackendAdminRisk,
+  BackendAdminSettings,
+  BackendAdminUser,
+  BackendAdminUserDetail,
+  BackendApiKeyRecord,
   BackendConfigResponse,
+  BackendConnectorDefinition,
+  BackendConnectorInstance,
+  BackendConnectorProposal,
+  BackendConnectorRun,
   BackendEvent,
+  BackendHealthResponse,
   BackendLiquidityStatus,
   BackendMarketDetail,
   BackendMarketSummary,
   BackendMeResponse,
+  BackendNotificationRecord,
+  BackendPortfolioResponse,
+  BackendWebhookRecord,
   ConfigureLiquidityInput,
   CreateEventInput,
   CreateMarketDraftInput,
   ExchangeApiAdapter,
+  ExtendedMarketStatus,
   MarketGovernanceDetail,
   PaginatedResult,
   PaginationParams,
@@ -45,16 +64,26 @@ function toMarketStatus(status: BackendMarketSummary['status']): MarketStatus {
   ) {
     return status;
   }
-  // draft / scheduled / paused are not open for public trading yet
   return 'closed';
 }
 
-export function mapBackendMarket(m: BackendMarketSummary, historyPoints?: Array<[number, number]>): Market {
-  const localized = (text: string, rw?: string, en?: string, fr?: string) => ({
-    en: en || text,
-    rw: rw || text,
-    fr: fr || text,
-  });
+function localizedFromParts(
+  fallback: string,
+  rw?: string | null,
+  en?: string | null,
+  fr?: string | null
+) {
+  return {
+    en: en || fallback,
+    rw: rw || en || fallback,
+    fr: fr || en || fallback,
+  };
+}
+
+export function mapBackendMarket(
+  m: BackendMarketSummary,
+  historyPoints?: Array<[number, number]>
+): Market {
   const closesMs = Math.round(m.closes_at * 1000);
   const latestDetMs = m.latest_determination_at
     ? Math.round(m.latest_determination_at * 1000)
@@ -69,8 +98,8 @@ export function mapBackendMarket(m: BackendMarketSummary, historyPoints?: Array<
     id: String(m.id),
     eventId: m.event_id !== null ? String(m.event_id) : undefined,
     category: m.category,
-    title: localized(m.title, m.title_rw, m.title_en, m.title_fr),
-    rules: localized(m.rules, m.rules_rw, m.rules_en, m.rules_fr),
+    title: localizedFromParts(m.title, m.title_rw, m.title_en, m.title_fr),
+    rules: localizedFromParts(m.rules, m.rules_rw, m.rules_en, m.rules_fr),
     source: m.source,
     closesAt: closesMs,
     latestDeterminationAt: latestDetMs,
@@ -86,17 +115,17 @@ export function mapBackendMarket(m: BackendMarketSummary, historyPoints?: Array<
 }
 
 export function mapBackendEvent(e: BackendEvent): MarketEvent {
-  const localized = (text: string, rw?: string, en?: string, fr?: string) => ({
-    en: en || text,
-    rw: rw || text,
-    fr: fr || text,
-  });
   return {
     id: String(e.id),
     category: e.category,
-    title: localized(e.title, e.title_rw, e.title_en, e.title_fr),
-    kicker: localized(e.category),
-    description: localized(e.description, e.description_rw, e.description_en, e.description_fr),
+    title: localizedFromParts(e.title, e.title_rw, e.title_en, e.title_fr),
+    kicker: { en: e.category, rw: e.category, fr: e.category },
+    description: localizedFromParts(
+      e.description,
+      e.description_rw,
+      e.description_en,
+      e.description_fr
+    ),
     mutuallyExclusive: Boolean(e.mutually_exclusive),
     marketIds: e.markets.map((m) => String(m.id)),
   };
@@ -124,6 +153,34 @@ export function mapBackendGovernance(d: BackendMarketDetail): MarketGovernanceDe
     adjustments: d.adjustments,
     clarifications: d.clarifications,
     audit: d.audit,
+  };
+}
+
+export function mapBackendNotification(n: BackendNotificationRecord): AppNotification {
+  const createdMs = n.created > 1e12 ? n.created : Math.round(n.created * 1000);
+  const titleText = n.title_en || n.title;
+  let body = titleText;
+  if (n.type === 'filled') {
+    body = `Filled ${n.quantity ?? 0} contracts @ RWF ${n.price ?? 50} · ${titleText}`;
+  } else if (n.type === 'closing_soon') {
+    body = `Market closes soon: ${titleText}`;
+  } else if (n.type === 'settled') {
+    body = `Settled (${(n.outcome ?? n.status ?? 'resolved').toUpperCase()}): ${titleText}`;
+  }
+
+  return {
+    id: n.id,
+    userId: 'backend',
+    marketId: String(n.market_id),
+    title:
+      n.type === 'filled'
+        ? 'Order filled'
+        : n.type === 'closing_soon'
+          ? 'Closing soon'
+          : 'Market settled',
+    body,
+    read: false,
+    createdAt: createdMs,
   };
 }
 
@@ -161,6 +218,14 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async getConfig(): Promise<ApiResult<BackendConfigResponse>> {
     try {
       return ok(await this.http.get<BackendConfigResponse>('/api/config'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async getHealth(): Promise<ApiResult<BackendHealthResponse>> {
+    try {
+      return ok(await this.http.get<BackendHealthResponse>('/api/health'));
     } catch (err) {
       return wrapError(err);
     }
@@ -209,18 +274,6 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
-  async adminLogin(input: { phone: string; password: string; totpCode?: string }) {
-    try {
-      return ok(await this.http.post<{ ok: true; role: string }>('/api/admin/login', {
-        phone: input.phone,
-        password: input.password,
-        totp_code: input.totpCode,
-      }));
-    } catch (err) {
-      return wrapError(err);
-    }
-  }
-
   async logout() {
     try {
       return ok(await this.http.post<{ ok: true }>('/api/logout'));
@@ -232,6 +285,54 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async getMe() {
     try {
       return ok(await this.http.get<BackendMeResponse>('/api/me'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async getPortfolio() {
+    try {
+      return ok(await this.http.get<BackendPortfolioResponse>('/api/portfolio'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async startPhoneVerification() {
+    try {
+      return ok(
+        await this.http.post<{ ok: boolean; code?: string }>('/api/phone-verification/start')
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async verifyPhone(code: string) {
+    try {
+      return ok(await this.http.post<{ ok: boolean }>('/api/phone-verification/verify', { code }));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async requestPasswordReset(phone: string) {
+    try {
+      return ok(
+        await this.http.post<{ ok: boolean; token?: string }>('/api/password-reset/request', {
+          phone,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async confirmPasswordReset(token: string, password: string) {
+    try {
+      return ok(
+        await this.http.post<{ ok: boolean }>('/api/password-reset/confirm', { token, password })
+      );
     } catch (err) {
       return wrapError(err);
     }
@@ -266,7 +367,12 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
-  async quoteBuy(input: { marketId: string; side: Side; amount: number; maxPrice: number }): Promise<ApiResult<BuyQuote>> {
+  async quoteBuy(input: {
+    marketId: string;
+    side: Side;
+    amount: number;
+    maxPrice: number;
+  }): Promise<ApiResult<BuyQuote>> {
     try {
       const q = await this.http.post<{
         market_id: number;
@@ -304,7 +410,11 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
-  async quoteCashout(input: { marketId: string; side: Side; qty: number }): Promise<ApiResult<CashoutQuote>> {
+  async quoteCashout(input: {
+    marketId: string;
+    side: Side;
+    qty: number;
+  }): Promise<ApiResult<CashoutQuote>> {
     try {
       const q = await this.http.post<{
         market_id: number;
@@ -411,7 +521,11 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
-  async cashout(input: { marketId: string; side: Side; qty: number }): Promise<ApiResult<OrderResult>> {
+  async cashout(input: {
+    marketId: string;
+    side: Side;
+    qty: number;
+  }): Promise<ApiResult<OrderResult>> {
     try {
       const r = await this.http.post<{
         order_id: number;
@@ -516,9 +630,56 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
+  // Admin Auth & Governance
+  async adminLogin(input: { phone: string; password: string; totpCode?: string }) {
+    try {
+      return ok(
+        await this.http.post<{ ok: boolean; role: AdminRole }>('/api/admin/login', {
+          phone: input.phone,
+          password: input.password,
+          totp_code: input.totpCode,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async getAdminMe() {
+    try {
+      return ok(await this.http.get<BackendAdminAccount>('/api/admin/me'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminTotpSetup() {
+    try {
+      return ok(await this.http.post<{ secret: string; uri: string }>('/api/admin/totp/setup'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminTotpEnable(code: string) {
+    try {
+      return ok(await this.http.post<{ ok: boolean }>('/api/admin/totp/enable', { code }));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
   async adminOverview() {
     try {
       return ok(await this.http.get<BackendAdminOverview>('/api/admin/overview'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminDashboard() {
+    try {
+      return ok(await this.http.get<BackendAdminDashboard>('/api/admin/dashboard'));
     } catch (err) {
       return wrapError(err);
     }
@@ -590,6 +751,61 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
+  async adminEditMarket(marketId: string | number, input: CreateMarketDraftInput) {
+    try {
+      return ok(
+        await this.http.put<{ status: ExtendedMarketStatus }>(
+          `/api/admin/markets/${toNumericId(marketId)}`,
+          {
+            category: input.category,
+            title: input.title,
+            rules: input.rules,
+            source: input.source,
+            closes_at: Math.floor(input.closesAtMs / 1000),
+            opens_at: input.opensAtMs ? Math.floor(input.opensAtMs / 1000) : 0,
+            event_id: input.eventId ? Number(input.eventId) : null,
+            expected_publication_at: input.expectedPublicationAtMs
+              ? Math.floor(input.expectedPublicationAtMs / 1000)
+              : null,
+            latest_determination_at: input.latestDeterminationAtMs
+              ? Math.floor(input.latestDeterminationAtMs / 1000)
+              : null,
+            delay_policy: input.delayPolicy,
+            revision_policy: input.revisionPolicy,
+            cancellation_policy: input.cancellationPolicy,
+          }
+        )
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminCloneMarket(marketId: string | number, opensAtMs: number, closesAtMs: number) {
+    try {
+      return ok(
+        await this.http.post<{ id: number; status: 'draft' }>(
+          `/api/admin/markets/${toNumericId(marketId)}/clone`,
+          { opens_at: Math.floor(opensAtMs / 1000), closes_at: Math.floor(closesAtMs / 1000) }
+        )
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminImportMarkets(csvText: string) {
+    try {
+      return ok(
+        await this.http.post<{ ids: number[] }>('/api/admin/markets/import', {
+          csv_text: csvText,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
   async adminScheduleMarket(marketId: string | number, opensAtMs: number, closesAtMs: number) {
     try {
       return ok(
@@ -616,7 +832,9 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async adminPauseMarket(marketId: string | number) {
     try {
       return ok(
-        await this.http.post<{ status: 'paused' }>(`/api/admin/markets/${toNumericId(marketId)}/pause`)
+        await this.http.post<{ status: 'paused' }>(
+          `/api/admin/markets/${toNumericId(marketId)}/pause`
+        )
       );
     } catch (err) {
       return wrapError(err);
@@ -626,7 +844,9 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async adminResumeMarket(marketId: string | number) {
     try {
       return ok(
-        await this.http.post<{ status: 'open' }>(`/api/admin/markets/${toNumericId(marketId)}/resume`)
+        await this.http.post<{ status: 'open' }>(
+          `/api/admin/markets/${toNumericId(marketId)}/resume`
+        )
       );
     } catch (err) {
       return wrapError(err);
@@ -636,7 +856,9 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async adminCloseMarket(marketId: string | number) {
     try {
       return ok(
-        await this.http.post<{ status: 'closed' }>(`/api/admin/markets/${toNumericId(marketId)}/close`)
+        await this.http.post<{ status: 'closed' }>(
+          `/api/admin/markets/${toNumericId(marketId)}/close`
+        )
       );
     } catch (err) {
       return wrapError(err);
@@ -674,7 +896,11 @@ export class BackendAdapter implements ExchangeApiAdapter {
     }
   }
 
-  async adminRejectDetermination(marketId: string | number, determinationId: number, reason: string) {
+  async adminRejectDetermination(
+    marketId: string | number,
+    determinationId: number,
+    reason: string
+  ) {
     try {
       return ok(
         await this.http.post<{ status: 'rejected' }>(
@@ -774,7 +1000,295 @@ export class BackendAdapter implements ExchangeApiAdapter {
 
   async adminSetLiquidityEnabled(enabled: boolean) {
     try {
-      return ok(await this.http.post<{ enabled: boolean }>('/api/admin/liquidity/kill', { enabled }));
+      return ok(
+        await this.http.post<{ enabled: boolean }>('/api/admin/liquidity/kill', { enabled })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  // Admin Users, Finance, Risk, Connectors, Webhooks, API Keys, Audit (Phases 4-6)
+  async adminListUsers(query = '') {
+    try {
+      return ok(
+        await this.http.get<BackendAdminUser[]>('/api/admin/users', {
+          query: query ? { q: query } : undefined,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetUser(userId: number) {
+    try {
+      return ok(await this.http.get<BackendAdminUserDetail>(`/api/admin/users/${userId}`));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminSetUserLimit(userId: number, depositLimit: number, reason: string) {
+    try {
+      return ok(
+        await this.http.post<{ deposit_limit: number }>(`/api/admin/users/${userId}/limits`, {
+          deposit_limit: depositLimit,
+          reason,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminSuspendUser(userId: number, days: number, reason: string) {
+    try {
+      return ok(
+        await this.http.post<{ excluded_until: number }>(`/api/admin/users/${userId}/suspend`, {
+          days,
+          reason,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminListRoles() {
+    try {
+      return ok(await this.http.get<{ roles: AdminRole[] }>('/api/admin/roles'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminAssignRole(userId: number, role: AdminRole, reason: string) {
+    try {
+      return ok(
+        await this.http.post<{ role: AdminRole }>(`/api/admin/users/${userId}/role`, {
+          role,
+          reason,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetFinance() {
+    try {
+      return ok(await this.http.get<BackendAdminFinance>('/api/admin/finance'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetRisk() {
+    try {
+      return ok(await this.http.get<BackendAdminRisk>('/api/admin/risk'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminSetRiskLimit(input: {
+    userId: number;
+    marketId: number;
+    positionLimit: number;
+    reason: string;
+  }) {
+    try {
+      return ok(
+        await this.http.post<{ ok: boolean }>('/api/admin/risk/limits', {
+          user_id: input.userId,
+          market_id: input.marketId,
+          position_limit: input.positionLimit,
+          reason: input.reason,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminSetEmergencyStop(enabled: boolean, reason: string) {
+    try {
+      return ok(
+        await this.http.post<{ enabled: boolean }>('/api/admin/risk/emergency-stop', {
+          enabled,
+          reason,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetSettings() {
+    try {
+      return ok(await this.http.get<BackendAdminSettings>('/api/admin/settings'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetAudit() {
+    try {
+      return ok(await this.http.get<BackendAdminAudit>('/api/admin/audit'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetConnectors() {
+    try {
+      return ok(
+        await this.http.get<{
+          registry: BackendConnectorDefinition[];
+          instances: BackendConnectorInstance[];
+        }>('/api/admin/connectors')
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminCreateConnector(input: {
+    type: string;
+    name: string;
+    enabled: boolean;
+    config: Record<string, string | number | boolean>;
+  }) {
+    try {
+      return ok(await this.http.post<{ id: number }>('/api/admin/connectors', input));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminUpdateConnector(
+    connectorId: number,
+    input: {
+      name: string;
+      enabled: boolean;
+      config: Record<string, string | number | boolean>;
+    }
+  ) {
+    try {
+      return ok(
+        await this.http.put<{ ok: boolean }>(`/api/admin/connectors/${connectorId}`, input)
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminTestConnector(connectorId: number) {
+    try {
+      return ok(
+        await this.http.post<{
+          ok: boolean;
+          status?: string;
+          detail?: string;
+          value?: string;
+          proposed_outcome?: string;
+        }>(`/api/admin/connectors/${connectorId}/test`)
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminRunConnector(connectorId: number) {
+    try {
+      return ok(
+        await this.http.post<Record<string, unknown>>(`/api/admin/connectors/${connectorId}/run`)
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetConnectorRuns(connectorId: number) {
+    try {
+      return ok(
+        await this.http.get<BackendConnectorRun[]>(`/api/admin/connectors/${connectorId}/runs`)
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetConnectorProposals() {
+    try {
+      return ok(
+        await this.http.get<BackendConnectorProposal[]>('/api/admin/connectors/proposals')
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetWebhooks() {
+    try {
+      return ok(await this.http.get<BackendWebhookRecord[]>('/api/admin/webhooks'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminCreateWebhook(input: { url: string; secret: string; eventTypes: string[] }) {
+    try {
+      return ok(
+        await this.http.post<{ id: number }>('/api/admin/webhooks', {
+          url: input.url,
+          secret: input.secret,
+          event_types: input.eventTypes,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminTestWebhook(webhookId: number) {
+    try {
+      return ok(
+        await this.http.post<{ status: string; attempts: number; last_error: string | null }>(
+          `/api/admin/webhooks/${webhookId}/test`
+        )
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminGetApiKeys() {
+    try {
+      return ok(await this.http.get<BackendApiKeyRecord[]>('/api/admin/api-keys'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminCreateApiKey(input: { name: string; scopes: string[]; rateLimit: number }) {
+    try {
+      return ok(
+        await this.http.post<{ id: number; key: string }>('/api/admin/api-keys', {
+          name: input.name,
+          scopes: input.scopes,
+          rate_limit: input.rateLimit,
+        })
+      );
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminRevokeApiKey(keyId: number) {
+    try {
+      return ok(await this.http.delete<{ ok: boolean }>(`/api/admin/api-keys/${keyId}`));
     } catch (err) {
       return wrapError(err);
     }
@@ -805,7 +1319,8 @@ export class BackendAdapter implements ExchangeApiAdapter {
 
   async listNotifications(): Promise<ApiResult<AppNotification[]>> {
     try {
-      return ok(await this.http.get<AppNotification[]>('/api/notifications'));
+      const rows = await this.http.get<BackendNotificationRecord[]>('/api/notifications');
+      return ok(rows.map(mapBackendNotification));
     } catch (err) {
       return wrapError(err);
     }

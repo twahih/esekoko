@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import {
   ArrowLeftRight,
   Bell,
+  CheckCircle2,
   ChevronRight,
   Globe,
   MessageSquarePlus,
@@ -10,6 +11,7 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Star,
   Sun,
   TrendingUp,
@@ -68,6 +70,10 @@ export const AccountView: React.FC<AccountViewProps> = ({
   const [limitDraft, setLimitDraft] = useState<number>(state.user.dailyDepositLimit);
   const [confirmReset, setConfirmReset] = useState(false);
   const [kycStatus, setKycStatus] = useState<'none' | 'pending' | 'verified'>('none');
+  const [phoneVerified, setPhoneVerified] = useState<boolean>(Boolean(state.user.phoneVerified));
+  const [demoSmsCode, setDemoSmsCode] = useState('');
+  const [smsCodeInput, setSmsCodeInput] = useState('');
+  const [phoneBusy, setPhoneBusy] = useState(false);
   const [nationalId, setNationalId] = useState('');
   const [birthDate, setBirthDate] = useState('1995-01-01');
   const [excludeDays, setExcludeDays] = useState(7);
@@ -82,6 +88,9 @@ export const AccountView: React.FC<AccountViewProps> = ({
     void services.core.getMe().then((res) => {
       if (active && res.ok && res.data) {
         setKycStatus(res.data.kyc_status);
+        if (typeof res.data.phone_verified !== 'undefined') {
+          setPhoneVerified(Boolean(res.data.phone_verified));
+        }
       }
     });
     return () => {
@@ -454,6 +463,111 @@ export const AccountView: React.FC<AccountViewProps> = ({
               )}
             </div>
           </section>
+
+          {/* Phone verification (backend Phase 3 OTP flow) */}
+          {services && state.user.signedIn && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="h-4 w-4 text-[var(--primary)]" />
+                  <h2 className="text-lg font-extrabold text-[var(--text)]">
+                    {translate(locale, 'account.phoneVerifyTitle')}
+                  </h2>
+                </div>
+                <span
+                  className={`rounded-[6px] border px-2.5 py-0.5 text-[11px] font-extrabold uppercase ${
+                    phoneVerified
+                      ? 'border-[var(--primary)]/30 bg-[var(--primary)]/10 text-[var(--primary)]'
+                      : 'border-[var(--line)] bg-[var(--field)] text-[var(--muted)]'
+                  }`}
+                >
+                  {phoneVerified ? 'verified' : 'unverified'}
+                </span>
+              </div>
+
+              {phoneVerified ? (
+                <div className="flex items-center gap-2 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-5 py-4 text-xs font-bold text-[var(--primary)]">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{translate(locale, 'account.phoneVerified')}</span>
+                </div>
+              ) : (
+                <div className="space-y-3 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5">
+                  <p className="text-xs text-[var(--muted)]">
+                    {translate(locale, 'account.phoneVerifyDesc')}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={phoneBusy}
+                      onClick={() => {
+                        setPhoneBusy(true);
+                        void services.core.startPhoneVerification().then((res) => {
+                          setPhoneBusy(false);
+                          if (!res.ok) {
+                            onNotify?.(res.error ?? 'Failed to start verification');
+                            return;
+                          }
+                          if (res.data?.code) setDemoSmsCode(res.data.code);
+                          onNotify?.('Verification code sent.');
+                        });
+                      }}
+                      className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3.5 text-xs font-bold text-[var(--text)] hover:bg-[var(--field)] disabled:opacity-50"
+                    >
+                      {translate(locale, 'account.sendCode')}
+                    </button>
+                    {demoSmsCode && (
+                      <span className="rounded-[6px] bg-[var(--primary)]/10 px-2.5 py-1 text-xs font-extrabold tabular-nums text-[var(--primary)]">
+                        {translate(locale, 'account.demoCodeShown', { code: demoSmsCode })}
+                      </span>
+                    )}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      setPhoneBusy(true);
+                      void services.core.verifyPhone(smsCodeInput).then((res) => {
+                        setPhoneBusy(false);
+                        if (!res.ok) {
+                          onNotify?.(res.error ?? 'Verification failed');
+                          return;
+                        }
+                        setPhoneVerified(true);
+                        setSmsCodeInput('');
+                        onNotify?.(translate(locale, 'account.phoneVerified'));
+                      });
+                    }}
+                    className="flex flex-wrap items-end gap-2.5 pt-1"
+                  >
+                    <label className="flex-1 min-w-[180px] space-y-1">
+                      <span className="text-[11px] font-bold text-[var(--muted)]">
+                        {translate(locale, 'account.codeLabel')}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        minLength={6}
+                        maxLength={6}
+                        required
+                        value={smsCodeInput}
+                        onChange={(e) =>
+                          setSmsCodeInput(e.target.value.replace(/[^\d]/g, '').slice(0, 6))
+                        }
+                        placeholder="123456"
+                        className="h-10 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs font-bold tabular-nums text-[var(--text)]"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={phoneBusy}
+                      className="h-10 rounded-[8px] bg-[var(--primary)] px-4 text-xs font-extrabold text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-50"
+                    >
+                      {translate(locale, 'account.verifyBtn')}
+                    </button>
+                  </form>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Identity Verification (KYC — backend-aligned) */}
           {services && state.user.signedIn && (

@@ -4,20 +4,18 @@ import { LogOut, Shield, User, X } from 'lucide-react';
 import { translate, type Locale } from '../i18n';
 import type { ExchangeState } from '../types';
 
+import type { AuthPageMode } from './AuthView';
+
 interface AuthModalProps {
-  mode: 'signin' | 'signup' | 'admin';
+  mode: 'signin' | 'signup';
   state: ExchangeState;
   locale: Locale;
   isDark: boolean;
   onClose: () => void;
-  onSwitchMode: (mode: 'signin' | 'signup' | 'admin') => void;
-  onSignIn: (phone: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  onSignUp: (name: string, phone: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  onAdminSignIn: (
-    phone: string,
-    password: string,
-    totpCode?: string,
-  ) => Promise<{ ok: boolean; error?: string }>;
+  onSwitchMode: (mode: 'signin' | 'signup') => void;
+  onOpenFullPage?: (mode: AuthPageMode) => void;
+  onSignIn: (phone: string, password: string) => { ok: boolean; error?: string };
+  onSignUp: (name: string, phone: string, password: string) => { ok: boolean; error?: string };
   onSignOut: () => void;
   onQuickSwitchAccount: (accountId: string) => void;
 }
@@ -29,9 +27,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   isDark,
   onClose,
   onSwitchMode,
+  onOpenFullPage,
   onSignIn,
   onSignUp,
-  onAdminSignIn,
   onSignOut,
   onQuickSwitchAccount,
 }) => {
@@ -39,10 +37,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [isAdult, setIsAdult] = useState(true);
-  const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (mode === 'signup') {
@@ -50,7 +47,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setError(translate(locale, 'auth.ageError'));
         return;
       }
-      const res = await onSignUp(name, phone, password);
+      const res = onSignUp(name, phone, password);
       if (!res.ok) {
         setError(res.error ?? translate(locale, 'state.error'));
         return;
@@ -59,9 +56,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    const res = mode === 'admin'
-      ? await onAdminSignIn(phone, password, totpCode || undefined)
-      : await onSignIn(phone, password);
+    const res = onSignIn(phone, password);
     if (!res.ok) {
       setError(res.error ?? translate(locale, 'state.error'));
       return;
@@ -94,9 +89,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 ? state.user.name
                 : mode === 'signin'
                   ? translate(locale, 'auth.signInTitle')
-                  : mode === 'admin'
-                    ? 'Secure admin sign-in'
-                    : translate(locale, 'auth.signUpTitle')}
+                  : translate(locale, 'auth.signUpTitle')}
             </h2>
             {state.user.signedIn ? (
               <p className="mt-0.5 text-xs text-[var(--muted)]">
@@ -224,23 +217,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             />
           </div>
 
-          {mode === 'admin' && (
-            <div>
-              <label htmlFor="auth-totp" className="text-xs font-bold text-[var(--muted)]">
-                TOTP code (if enabled)
-              </label>
-              <input
-                id="auth-totp"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value)}
-                className="mt-1 h-10 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm text-[var(--text)] focus:outline-none"
-              />
-            </div>
-          )}
-
           {mode === 'signup' && (
             <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs font-medium text-[var(--text)]">
               <input
@@ -257,10 +233,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           )}
 
           {error && (
-            <div
-              role="alert"
-              className="rounded-[8px] bg-[var(--no-bg)] px-3 py-2 text-xs font-medium text-[var(--no)]"
-            >
+            <div className="rounded-[8px] bg-[var(--no-bg)] px-3 py-2 text-xs font-medium text-[var(--no)]">
               {error}
             </div>
           )}
@@ -271,13 +244,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           >
             {mode === 'signin'
               ? translate(locale, 'nav.signIn')
-              : mode === 'admin'
-                ? 'Admin sign-in'
-                : translate(locale, 'nav.signUp')}
+              : translate(locale, 'nav.signUp')}
           </button>
         </form>
 
-        <div className="mt-3 text-center">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
@@ -290,17 +261,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ? translate(locale, 'auth.switchToSignUp')
               : translate(locale, 'auth.switchToSignIn')}
           </button>
-          {mode !== 'admin' && (
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                onSwitchMode('admin');
-              }}
-              className="ml-4 text-xs font-bold text-[var(--muted)] hover:text-[var(--text)]"
-            >
-              Admin sign-in
-            </button>
+          {onOpenFullPage && (
+            <div className="flex items-center gap-3 text-xs font-bold">
+              {mode === 'signin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenFullPage('reset');
+                  }}
+                  className="text-[var(--primary)] hover:underline"
+                >
+                  {translate(locale, 'auth.forgotPassword')}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenFullPage(mode);
+                }}
+                className="text-[var(--muted)] hover:text-[var(--text)]"
+              >
+                {translate(locale, 'auth.openFullPage')}
+              </button>
+            </div>
           )}
         </div>
       </motion.div>

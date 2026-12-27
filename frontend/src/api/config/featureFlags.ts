@@ -5,19 +5,22 @@ export interface FeatureFlags {
   liveCoreExchange: boolean;
   /** Community Suggest a Market API (planned backend endpoint; mock today). */
   liveSuggestions: boolean;
-  /** Notifications feed API (planned backend endpoint; mock today). */
+  /** Notifications feed API (/api/notifications implemented on GitHub backend). */
   liveNotifications: boolean;
   /** Additional payment rails beyond MTN MoMo (planned backend endpoint; mock today). */
   liveMultiRailPayments: boolean;
   /** Server-synced watchlist preferences (planned; localStorage today). */
   liveWatchlist: boolean;
-  /** Backend real-time WS/SSE endpoint availability. */
+  /** Backend real-time SSE (/api/markets/stream) + planned WebSocket availability. */
   liveRealtimeStream: boolean;
-  /** UI visibility flags for backend-only capabilities integrated into redesigned UI. */
+  /** UI visibility flags for backend capabilities integrated into redesigned UI. */
   enableKycWorkflow: boolean;
   enableSelfExclusion: boolean;
   enableDisputes: boolean;
   enableExchangeAdminOps: boolean;
+  enableAdminPortalModules: boolean;
+  enablePhoneVerification: boolean;
+  enablePasswordReset: boolean;
   enableLiquidityBotControls: boolean;
   enableSuggestions: boolean;
   /** Safety guard: always false until regulatory & licensing sign-off. */
@@ -31,15 +34,18 @@ export function resolveFeatureFlags(
   const isBackend = mode === 'backend';
   return {
     liveCoreExchange: isBackend,
-    liveSuggestions: false, // Not yet implemented in GitHub backend
-    liveNotifications: false, // Not yet implemented in GitHub backend
+    liveSuggestions: false, // Planned backend endpoint
+    liveNotifications: isBackend, // Implemented via GET /api/notifications
     liveMultiRailPayments: false, // GitHub backend supports Fake + MTN MoMo only
     liveWatchlist: false, // Stored locally in browser until backend adds endpoint
-    liveRealtimeStream: isBackend,
+    liveRealtimeStream: isBackend, // Implemented via GET /api/markets/stream SSE
     enableKycWorkflow: true,
     enableSelfExclusion: true,
     enableDisputes: true,
     enableExchangeAdminOps: true,
+    enableAdminPortalModules: true,
+    enablePhoneVerification: true,
+    enablePasswordReset: true,
     enableLiquidityBotControls: true,
     enableSuggestions: true,
     realMoneyEnabled: false,

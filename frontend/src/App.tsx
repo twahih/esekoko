@@ -59,11 +59,12 @@ import { AccountView } from './components/AccountView';
 import { AdminOpsView } from './components/AdminOpsView';
 import { AdminSuggestionsView } from './components/AdminSuggestionsView';
 import { AuthModal } from './components/AuthModal';
-import { AuthPages, type AuthPageKind } from './components/AuthPages';
+import { AuthView, type AuthPageMode } from './components/AuthView';
 import { useExchangeIntegration } from './hooks/useExchangeIntegration';
 import { BetTicket } from './components/BetTicket';
 import { DepositModal } from './components/DepositModal';
 import { HomeView } from './components/HomeView';
+import { LegalView, type LegalPageKey } from './components/LegalView';
 import type { DiscoveryViewMode } from './components/MarketCard';
 import { MarketDetailView } from './components/MarketDetailView';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
@@ -76,26 +77,71 @@ const LOCALE_STORAGE_KEY = 'esekoko_locale';
 const THEME_STORAGE_KEY = 'esekoko_theme';
 const VIEWMODE_STORAGE_KEY = 'esekoko_view_mode';
 const WATCHLIST_STORAGE_KEY = 'esekoko_watchlist';
-const CATEGORIES = ['All', 'Economy', 'Sports', 'Weather & farming', 'Tech & business'] as const;
+const CATEGORIES = ['All', 'Economy', 'Sports', 'Weather & farming', 'Finance', 'Companies'] as const;
+
+function authModeFromPath(pathname: string): AuthPageMode | null {
+  if (pathname === '/signup' || pathname === '/sign-up') return 'signup';
+  if (pathname === '/reset' || pathname === '/forgot-password') return 'reset';
+  if (pathname === '/logout' || pathname === '/signout') return 'signout';
+  if (pathname === '/admin/login' || pathname === '/admin-login') return 'admin-login';
+  if (pathname === '/login' || pathname === '/signin') return 'signin';
+  return null;
+}
+
+function authPathForMode(mode: AuthPageMode): string {
+  if (mode === 'signup') return '/signup';
+  if (mode === 'reset') return '/reset';
+  if (mode === 'signout') return '/logout';
+  if (mode === 'admin-login') return '/admin/login';
+  return '/login';
+}
 
 export default function App() {
   const [state, setState] = useState<ExchangeState>(() => loadState());
   const [locale, setLocale] = useState<Locale>(() => {
     const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
     if (saved === 'rw' || saved === 'en' || saved === 'fr') return saved;
-    return 'rw'; // Kinyarwanda default per BRAND.md
+    return 'en';
   });
   const [isDark, setIsDark] = useState<boolean>(() => {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'dark') return true;
     if (saved === 'light') return false;
-    return false; // Default crisp white matching reference.png
+    return true;
   });
 
-  const [route, setRoute] = useState<ActiveRoute>(() =>
-    window.location.pathname === '/admin'
-      ? { view: 'admin-ops' }
-      : { view: 'home' });
+  const [route, setRoute] = useState<ActiveRoute>(() => {
+    const pathMode = authModeFromPath(window.location.pathname);
+    return state.user.signedIn
+      ? (pathMode ? { view: 'auth', mode: pathMode } : { view: 'home' })
+      : { view: 'auth', mode: pathMode ?? 'signin' };
+  });
+
+  useEffect(() => {
+    const onPopState = () => {
+      const pathMode = authModeFromPath(window.location.pathname);
+      setRoute((current) => {
+        if (pathMode) return { view: 'auth', mode: pathMode };
+        if (current.view === 'auth') return state.user.signedIn ? { view: 'home' } : { view: 'auth', mode: 'signin' };
+        return current;
+      });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [state.user.signedIn]);
+
+  useEffect(() => {
+    if (route.view !== 'auth') return;
+    const target = authPathForMode(route.mode);
+    if (window.location.pathname !== target) {
+      window.history.pushState({}, '', target);
+    }
+  }, [route]);
+
+  useEffect(() => {
+    if (route.view === 'auth' || !authModeFromPath(window.location.pathname)) return;
+    window.history.replaceState({}, '', '/');
+  }, [route]);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [viewMode, setViewMode] = useState<DiscoveryViewMode>(() => {
@@ -119,41 +165,7 @@ export default function App() {
     mode: 'buy' | 'cashout';
   } | null>(null);
 
-  const [authModal, setAuthModal] = useState<'signin' | 'signup' | 'admin' | null>(null);
-  const authPath = () => {
-    const path = window.location.pathname;
-    if (path === '/login') return 'login';
-    if (path === '/signup' || path === '/register') return 'signup';
-    if (path === '/logout') return 'logout';
-    if (path === '/admin/login') return 'admin-login';
-    return null;
-  };
-  const [authPage, setAuthPage] = useState<AuthPageKind | null>(() => authPath());
-
-  const navigatePage = (path: string) => {
-    window.history.pushState({}, '', path);
-    if (path === '/admin') {
-      setRoute({ view: 'admin-ops' });
-      setAuthPage(null);
-    } else {
-      setAuthPage(authPath());
-    }
-    setAuthModal(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  useEffect(() => {
-    const onPopState = () => {
-      if (window.location.pathname === '/admin') {
-        setRoute({ view: 'admin-ops' });
-        setAuthPage(null);
-      } else {
-        setAuthPage(authPath());
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  const [authModal, setAuthModal] = useState<'signin' | 'signup' | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -163,64 +175,6 @@ export default function App() {
   const [pushStatus, setPushStatus] = useState<BrowserPushStatus>(() => getBrowserPushStatus());
   const stateRef = useRef<ExchangeState>(state);
   const { services } = useExchangeIntegration(stateRef, setState);
-
-  const syncBackendState = async () => {
-    if (services.core.kind !== 'backend') return;
-    const [markets, events, me] = await Promise.all([
-      services.core.listMarkets(),
-      services.core.listEvents(),
-      services.core.getMe(),
-    ]);
-    setState((prev) => ({
-      ...prev,
-      markets: markets.ok && markets.data ? markets.data : prev.markets,
-      events: events.ok && events.data ? events.data : prev.events,
-      user: me.ok && me.data
-        ? {
-            ...prev.user,
-            id: String(me.data.id),
-            name: me.data.name,
-            phone: me.data.phone,
-            isAdmin: Boolean(me.data.is_admin),
-            balance: me.data.balance,
-            dailyDepositLimit: me.data.deposit_limit,
-            onBreak: me.data.excluded_until > Date.now() / 1000,
-            signedIn: true,
-          }
-        : {
-            ...prev.user,
-            signedIn: false,
-            isAdmin: false,
-          },
-    }));
-  };
-
-  useEffect(() => {
-    if (services.core.kind !== 'backend') return;
-    void syncBackendState().catch((error) => {
-      console.error('Backend initial sync failed', error);
-    });
-  }, [services.core.kind]);
-
-  useEffect(() => {
-    const path = window.location.pathname;
-    if (state.user.signedIn) {
-      if (path === '/login' || path === '/signup') {
-        navigatePage('/');
-      }
-      return;
-    }
-    if (path === '/logout') return;
-    if (path === '/admin/login') {
-      if (authPage !== 'admin-login') setAuthPage('admin-login');
-      return;
-    }
-    if (path === '/login' || path === '/signup') {
-      setAuthPage(path === '/signup' ? 'signup' : 'login');
-      return;
-    }
-    navigatePage('/login');
-  }, [state.user.signedIn]);
 
   // Keep latest state ref for delayed async modal callbacks & persist exchange state
   useEffect(() => {
@@ -253,6 +207,22 @@ export default function App() {
     const id = window.setTimeout(() => setToast(null), 3500);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  // Enforce strict unauthenticated barrier & clear protected overlays when signed out
+  useEffect(() => {
+    if (state.user.signedIn) return;
+    setTicketState(null);
+    setDepositOpen(false);
+    setNotifOpen(false);
+    setAlertModalMarket(null);
+    setDrawerOpen(false);
+    setAuthModal(null);
+    setRoute((curr) =>
+      curr.view === 'auth' || curr.view === 'legal'
+        ? curr
+        : { view: 'auth', mode: 'signin' }
+    );
+  }, [state.user.signedIn]);
 
   // Close topmost modal/drawer with Escape key
   useEffect(() => {
@@ -404,50 +374,6 @@ export default function App() {
     showToast(parts.join(' '));
   };
 
-  const handleSignIn = async (phone: string, password: string) => {
-    if (services.core.kind === 'backend') {
-      const result = await services.core.login({ phone, password });
-      if (!result.ok) return { ok: false, error: result.error };
-      await syncBackendState();
-      return { ok: true };
-    }
-    return signInAccount(state, phone, password);
-  };
-
-  const handleSignUp = async (name: string, phone: string, password: string) => {
-    if (services.core.kind === 'backend') {
-      const result = await services.core.register({ name, phone, password, adult: true });
-      if (!result.ok) return { ok: false, error: result.error };
-      await syncBackendState();
-      return { ok: true };
-    }
-    return registerAccount(state, name, phone, password);
-  };
-
-  const handleSignOut = async () => {
-    setDrawerOpen(false);
-    setNotifOpen(false);
-    setAuthModal(null);
-    if (services.core.kind === 'backend') {
-      const result = await services.core.logout();
-      if (!result.ok) {
-        setState((prev) => ({
-          ...prev,
-          user: { ...prev.user, signedIn: false, isAdmin: false },
-        }));
-        showToast(result.error ?? translate(locale, 'auth.signedOut'));
-      } else {
-        setState((prev) => ({
-          ...prev,
-          user: { ...prev.user, signedIn: false, isAdmin: false },
-        }));
-      }
-    } else {
-      setState((prev) => signOutAccount(prev));
-    }
-    showToast(translate(locale, 'auth.signedOut'));
-  };
-
   const handleOpenMarket = (market: Market) => {
     if (market.eventId) {
       setRoute({ view: 'event', eventId: market.eventId, marketId: market.id });
@@ -462,16 +388,23 @@ export default function App() {
     setLocale(next);
   };
 
+  const effectiveRoute: ActiveRoute =
+    !state.user.signedIn && route.view !== 'legal'
+      ? { view: 'auth', mode: route.view === 'auth' ? route.mode : 'signin' }
+      : route;
+
   const activeMarket =
-    route.view === 'market'
-      ? state.markets.find((m) => m.id === route.marketId)
-      : route.view === 'event'
-        ? state.markets.find((m) => m.id === route.marketId) ??
-          state.markets.find((m) => m.eventId === route.eventId)
+    state.user.signedIn && effectiveRoute.view === 'market'
+      ? state.markets.find((m) => m.id === effectiveRoute.marketId)
+      : state.user.signedIn && effectiveRoute.view === 'event'
+        ? state.markets.find((m) => m.id === effectiveRoute.marketId) ??
+          state.markets.find((m) => m.eventId === effectiveRoute.eventId)
         : undefined;
 
   const activeEvent =
-    route.view === 'event' ? state.events.find((e) => e.id === route.eventId) : undefined;
+    state.user.signedIn && effectiveRoute.view === 'event'
+      ? state.events.find((e) => e.id === effectiveRoute.eventId)
+      : undefined;
 
   const logoSrc = isDark ? '/logo/lockup-dark.svg' : '/logo/lockup-light.svg';
   const userNotifications = useMemo(
@@ -558,99 +491,136 @@ export default function App() {
     if (found) handleOpenMarket(found);
   };
 
-  if (authPage) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <AuthPages
-          kind={authPage}
-          locale={locale}
-          isDark={isDark}
-          signedIn={state.user.signedIn}
-          isAdmin={state.user.isAdmin}
-          onNavigate={navigatePage}
-          onSignIn={handleSignIn}
-          onSignUp={handleSignUp}
-          onAdminSignIn={async (phone, password, totpCode) => {
-            if (services.core.kind === 'backend') {
-              const result = await services.core.adminLogin({ phone, password, totpCode });
-              if (!result.ok) return { ok: false, error: result.error };
-              await syncBackendState();
-              navigatePage('/admin');
-              return { ok: true };
-            }
-            const result = signInAccount(state, phone, password);
-            if (!result.ok) return { ok: false, error: result.error };
-            setState(switchDemoAccount(result.state, 'admin_reviewer'));
-            navigatePage('/admin');
-            return { ok: true };
-          }}
-          onSignOut={handleSignOut}
-        />
-      </MotionConfig>
-    );
-  }
+  const syncBackendSessionUser = async () => {
+    const me = await services.core.getMe();
+    if (me.ok && me.data) {
+      const d = me.data;
+      setState((prev) => ({
+        ...prev,
+        user: {
+          id: String(d.id),
+          name: d.name,
+          phone: d.phone,
+          isAdmin: Boolean(d.is_admin),
+          balance: d.balance,
+          dailyDepositLimit: d.deposit_limit,
+          depositedToday: 0,
+          onBreak: d.excluded_until * 1000 > Date.now(),
+          signedIn: true,
+          phoneVerified: Boolean(d.phone_verified),
+        },
+      }));
+      return d.name;
+    }
+    return null;
+  };
 
-  if (!state.user.signedIn) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <AuthPages
-          kind="login"
-          locale={locale}
-          isDark={isDark}
-          signedIn={false}
-          isAdmin={false}
-          onNavigate={navigatePage}
-          onSignIn={handleSignIn}
-          onSignUp={handleSignUp}
-          onAdminSignIn={async (phone, password, totpCode) => {
-            if (services.core.kind === 'backend') {
-              const result = await services.core.adminLogin({ phone, password, totpCode });
-              if (!result.ok) return { ok: false, error: result.error };
-              await syncBackendState();
-              navigatePage('/admin');
-              return { ok: true };
-            }
-            const result = signInAccount(state, phone, password);
-            if (!result.ok) return { ok: false, error: result.error };
-            setState(switchDemoAccount(result.state, 'admin_reviewer'));
-            navigatePage('/admin');
-            return { ok: true };
-          }}
-          onSignOut={handleSignOut}
-        />
-      </MotionConfig>
-    );
-  }
+  useEffect(() => {
+    if (services.core.kind !== 'backend') return;
+    let active = true;
+    void services.core.getMe().then((me) => {
+      if (!active || !me.ok || !me.data) return;
+      const d = me.data;
+      setState((prev) => ({
+        ...prev,
+        user: {
+          id: String(d.id),
+          name: d.name,
+          phone: d.phone,
+          isAdmin: Boolean(d.is_admin),
+          balance: d.balance,
+          dailyDepositLimit: d.deposit_limit,
+          depositedToday: 0,
+          onBreak: d.excluded_until * 1000 > Date.now(),
+          signedIn: true,
+          phoneVerified: Boolean(d.phone_verified),
+        },
+      }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [services.core.kind]);
 
-  if (authPage) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <AuthPages
-          kind={authPage}
-          locale={locale}
-          isDark={isDark}
-          signedIn={state.user.signedIn}
-          isAdmin={state.user.isAdmin}
-          onNavigate={navigatePage}
-          onSignIn={handleSignIn}
-          onSignUp={handleSignUp}
-          onAdminSignIn={async (phone, password, totpCode) => {
-            if (services.core.kind === 'backend') {
-              const result = await services.core.adminLogin({ phone, password, totpCode });
-              if (!result.ok) return { ok: false, error: result.error };
-              await syncBackendState();
-              return { ok: true };
-            }
-            const result = signInAccount(state, phone, password);
-            if (!result.ok) return { ok: false, error: result.error };
-            setState(switchDemoAccount(result.state, 'admin_reviewer'));
-            return { ok: true };
-          }}
-          onSignOut={handleSignOut}
-        />
-      </MotionConfig>
-    );
-  }
+  const performSignIn = async (
+    phone: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (services.core.kind === 'backend') {
+      const res = await services.core.login({ phone, password });
+      if (!res.ok) return { ok: false, error: res.error };
+      const name = await syncBackendSessionUser();
+      showToast(`${translate(locale, 'auth.signedInAs')} ${name ?? phone}`);
+      return { ok: true };
+    }
+    const res = signInAccount(stateRef.current, phone, password);
+    if (res.ok) {
+      setState(res.state);
+      showToast(`${translate(locale, 'auth.signedInAs')} ${res.state.user.name}`);
+    }
+    return { ok: res.ok, error: res.error };
+  };
+
+  const performSignUp = async (
+    name: string,
+    phone: string,
+    password: string,
+    adult = true
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (services.core.kind === 'backend') {
+      const res = await services.core.register({ name, phone, password, adult });
+      if (!res.ok) return { ok: false, error: res.error };
+      const syncedName = await syncBackendSessionUser();
+      showToast(`${translate(locale, 'auth.signedInAs')} ${syncedName ?? name}`);
+      return { ok: true };
+    }
+    const res = registerAccount(stateRef.current, name, phone, password);
+    if (res.ok) {
+      setState(res.state);
+      showToast(`${translate(locale, 'auth.signedInAs')} ${res.state.user.name}`);
+    }
+    return { ok: res.ok, error: res.error };
+  };
+
+  const performAdminSignIn = async (
+    phone: string,
+    password: string,
+    totpCode?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await services.core.adminLogin({ phone, password, totpCode });
+    if (!res.ok) return { ok: false, error: res.error };
+    if (services.core.kind === 'backend') {
+      const adminMe = await services.core.getAdminMe();
+      if (adminMe.ok && adminMe.data) {
+        const d = adminMe.data;
+        setState((prev) => ({
+          ...prev,
+          user: {
+            ...prev.user,
+            id: String(d.id),
+            name: d.name,
+            phone: d.phone,
+            isAdmin: true,
+            signedIn: true,
+          },
+        }));
+      }
+    }
+    showToast(translate(locale, 'auth.switchedToAdmin'));
+    return { ok: true };
+  };
+
+  const performSignOut = async (navigateToSignOutPage = false) => {
+    if (services.core.kind === 'backend') {
+      await services.core.logout();
+    }
+    setState((prev) => signOutAccount(prev));
+    showToast(translate(locale, 'auth.signedOut'));
+    if (navigateToSignOutPage) {
+      setRoute({ view: 'auth', mode: 'signout' });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -658,21 +628,23 @@ export default function App() {
         {/* TOP BAR — Desktop & Mobile */}
         <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--bg)]/95 backdrop-blur-md">
           <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-3 px-4 lg:h-[64px] lg:gap-6 lg:px-6">
-            {/* Left: Mobile Menu button + Official Esekoko SVG lockup + Desktop Nav */}
+            {/* Left: Mobile Menu button + Official Esekoko SVG lockup + Desktop Nav (Authenticated only) */}
             <div className="flex shrink-0 items-center gap-2.5 md:gap-6">
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                aria-label="Open account menu"
-                className="flex h-9 w-9 items-center justify-center rounded-[8px] text-[var(--text)] transition-colors hover:bg-[var(--field)] md:hidden"
-              >
-                <Menu className="h-5 w-5" />
-              </button>
+              {state.user.signedIn && (
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  aria-label="Open account menu"
+                  className="flex h-9 w-9 items-center justify-center rounded-[8px] text-[var(--text)] transition-colors hover:bg-[var(--field)] md:hidden"
+                >
+                  <Menu className="h-5 w-5" />
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={() => {
-                  setRoute({ view: 'home' });
+                  setRoute(state.user.signedIn ? { view: 'home' } : { view: 'auth', mode: 'signin' });
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 aria-label="Esekoko"
@@ -685,133 +657,131 @@ export default function App() {
                 />
               </button>
 
-              <nav className="hidden items-center gap-5 md:flex">
-                <button
-                  type="button"
-                  onClick={() => setRoute({ view: 'home' })}
-                  className={`whitespace-nowrap text-sm font-bold transition-colors ${
-                    route.view === 'home' || route.view === 'market' || route.view === 'event'
-                      ? 'text-[var(--text)]'
-                      : 'text-[var(--muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {translate(locale, 'nav.markets')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRoute({ view: 'suggestions', tab: 'explore' })}
-                  className={`whitespace-nowrap text-sm font-bold transition-colors ${
-                    route.view === 'suggestions'
-                      ? 'text-[var(--text)]'
-                      : 'text-[var(--muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {translate(locale, 'nav.suggest')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRoute({ view: 'portfolio' })}
-                  className={`whitespace-nowrap text-sm font-bold transition-colors ${
-                    route.view === 'portfolio'
-                      ? 'text-[var(--text)]'
-                      : 'text-[var(--muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {translate(locale, 'nav.portfolio')}
-                </button>
-                {state.user.isAdmin && (
+              {state.user.signedIn && (
+                <nav className="hidden items-center gap-5 md:flex">
                   <button
                     type="button"
-                    onClick={() => setRoute({ view: 'admin-suggestions' })}
+                    onClick={() => setRoute({ view: 'home' })}
                     className={`whitespace-nowrap text-sm font-bold transition-colors ${
-                      route.view === 'admin-suggestions'
-                        ? 'text-[var(--primary)]'
+                      effectiveRoute.view === 'home' || effectiveRoute.view === 'market' || effectiveRoute.view === 'event'
+                        ? 'text-[var(--text)]'
                         : 'text-[var(--muted)] hover:text-[var(--text)]'
                     }`}
                   >
-                    {translate(locale, 'nav.admin')}
+                    {translate(locale, 'nav.markets')}
                   </button>
-                )}
-              </nav>
-            </div>
-
-            {/* Center: Wide Search Bar (Desktop) */}
-            <div className="hidden min-w-0 max-w-[460px] flex-1 md:block">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    if (route.view !== 'home') setRoute({ view: 'home' });
-                  }}
-                  placeholder={translate(locale, 'search')}
-                  className="h-10 w-full rounded-[8px] bg-[var(--field)] pl-10 pr-8 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
-                />
-                {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
-                    aria-label={translate(locale, 'home.clearSearch')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--text)]"
+                    onClick={() => setRoute({ view: 'suggestions', tab: 'explore' })}
+                    className={`whitespace-nowrap text-sm font-bold transition-colors ${
+                      effectiveRoute.view === 'suggestions'
+                        ? 'text-[var(--text)]'
+                        : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
                   >
-                    <X className="h-4 w-4" />
+                    {translate(locale, 'nav.suggest')}
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setRoute({ view: 'portfolio' })}
+                    className={`whitespace-nowrap text-sm font-bold transition-colors ${
+                      effectiveRoute.view === 'portfolio'
+                        ? 'text-[var(--text)]'
+                        : 'text-[var(--muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {translate(locale, 'nav.portfolio')}
+                  </button>
+                  {state.user.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setRoute({ view: 'admin-suggestions' })}
+                      className={`whitespace-nowrap text-sm font-bold transition-colors ${
+                        effectiveRoute.view === 'admin-suggestions'
+                          ? 'text-[var(--primary)]'
+                          : 'text-[var(--muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      {translate(locale, 'nav.admin')}
+                    </button>
+                  )}
+                </nav>
+              )}
             </div>
+
+            {/* Center: Wide Search Bar (Authenticated Desktop only) */}
+            {state.user.signedIn && (
+              <div className="hidden min-w-0 max-w-[460px] flex-1 md:block">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--muted)]" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      if (effectiveRoute.view !== 'home') setRoute({ view: 'home' });
+                    }}
+                    placeholder={translate(locale, 'search')}
+                    className="h-10 w-full rounded-[8px] bg-[var(--field)] pl-10 pr-8 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label={translate(locale, 'home.clearSearch')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--muted)] hover:text-[var(--text)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Right: Language switcher, Theme toggle, Balance & Account */}
             <div className="flex shrink-0 items-center gap-1.5 lg:gap-3">
-              {/* Mobile primary CTA: Deposit / Balance or Sign in (matching Kalshi IMG_1483) */}
-              <div className="flex items-center gap-2 md:hidden">
-                {state.user.signedIn ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setRoute({ view: 'wallet' })}
-                      className="hidden whitespace-nowrap px-1.5 text-xs font-extrabold tabular-nums tracking-[-0.01em] text-[var(--text)] sm:inline-flex"
-                    >
-                      {formatMoney(availableCash, locale)}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDepositOpen(true)}
-                      className="h-8 whitespace-nowrap rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-3 text-[11px] font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/20"
-                    >
-                      {translate(locale, 'kalshi.addFunds')}
-                    </button>
-                  </>
-                ) : (
+              {/* Mobile primary CTA: Deposit / Balance when signed in */}
+              {state.user.signedIn && (
+                <div className="flex items-center gap-2 md:hidden">
                   <button
                     type="button"
-                    onClick={() => navigatePage('/login')}
-                    className="h-8 whitespace-nowrap rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-3 text-xs font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/20"
+                    onClick={() => setRoute({ view: 'wallet' })}
+                    className="hidden whitespace-nowrap px-1.5 text-xs font-extrabold tabular-nums tracking-[-0.01em] text-[var(--text)] sm:inline-flex"
                   >
-                    {translate(locale, 'nav.signIn')}
+                    {formatMoney(availableCash, locale)}
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setDepositOpen(true)}
+                    className="h-8 whitespace-nowrap rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-3 text-[11px] font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/20"
+                  >
+                    {translate(locale, 'kalshi.addFunds')}
+                  </button>
+                </div>
+              )}
 
-              {/* Language selector (desktop header; also in mobile AccountDrawer) */}
+              {/* Language selector (always visible when signed out; desktop header when signed in) */}
               <button
                 type="button"
                 onClick={cycleLocale}
                 title="Language: RW / EN / FR"
-                className="hidden h-9 min-w-[38px] items-center justify-center rounded-[8px] px-2 text-xs font-bold uppercase text-[var(--text)] transition-colors hover:bg-[var(--field)] md:flex"
+                className={`${
+                  state.user.signedIn ? 'hidden md:flex' : 'flex'
+                } h-9 min-w-[38px] items-center justify-center rounded-[8px] px-2 text-xs font-bold uppercase text-[var(--text)] transition-colors hover:bg-[var(--field)]`}
               >
                 {locale.toUpperCase()}
               </button>
 
-              {/* Theme switch (desktop header; also in mobile AccountDrawer) */}
+              {/* Theme switch (always visible when signed out; desktop header when signed in) */}
               <button
                 type="button"
                 onClick={() => setIsDark((d) => !d)}
                 aria-label={
                   isDark ? translate(locale, 'nav.themeLight') : translate(locale, 'nav.themeDark')
                 }
-                className="hidden h-9 w-9 items-center justify-center rounded-[8px] text-[var(--muted)] transition-colors hover:bg-[var(--field)] hover:text-[var(--text)] md:flex"
+                className={`${
+                  state.user.signedIn ? 'hidden md:flex' : 'flex'
+                } h-9 w-9 items-center justify-center rounded-[8px] text-[var(--muted)] transition-colors hover:bg-[var(--field)] hover:text-[var(--text)]`}
               >
                 {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
@@ -834,9 +804,9 @@ export default function App() {
               )}
 
               {/* Desktop Balance & Account Menu trigger */}
-              <div className="hidden items-center gap-2 md:flex">
-                {state.user.signedIn ? (
-                  <>
+              {state.user.signedIn ? (
+                <>
+                  <div className="hidden items-center gap-2 md:flex">
                     <button
                       type="button"
                       onClick={() => setRoute({ view: 'wallet' })}
@@ -851,41 +821,41 @@ export default function App() {
                     >
                       {translate(locale, 'kalshi.addFunds')}
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => navigatePage('/login')}
-                      className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
-                    >
-                      {translate(locale, 'nav.signIn')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigatePage('/signup')}
-                      className="h-9 whitespace-nowrap rounded-[8px] bg-[var(--primary)] px-4 text-sm font-bold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
-                    >
-                      {translate(locale, 'nav.signUp')}
-                    </button>
-                  </>
-                )}
-              </div>
+                  </div>
 
-              {/* Kalshi-style Account Drawer Menu Button (desktop right side) */}
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                aria-label="Open account menu"
-                className="hidden h-9 w-9 items-center justify-center rounded-[8px] text-[var(--text)] transition-colors hover:bg-[var(--field)] md:flex"
-              >
-                <Menu className="h-5 w-5" />
-              </button>
+                  {/* Kalshi-style Account Drawer Menu Button (desktop right side) */}
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    aria-label="Open account menu"
+                    className="hidden h-9 w-9 items-center justify-center rounded-[8px] text-[var(--text)] transition-colors hover:bg-[var(--field)] md:flex"
+                  >
+                    <Menu className="h-5 w-5" />
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setRoute({ view: 'auth', mode: 'signin' })}
+                    className="h-9 whitespace-nowrap rounded-[8px] px-3 text-xs font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)] sm:text-sm"
+                  >
+                    {translate(locale, 'nav.signIn')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoute({ view: 'auth', mode: 'signup' })}
+                    className="h-9 whitespace-nowrap rounded-[8px] bg-[var(--primary)] px-3.5 text-xs font-bold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)] sm:px-4 sm:text-sm"
+                  >
+                    {translate(locale, 'nav.signUp')}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Category Tabs row (Home only) */}
-          {route.view === 'home' && (
+          {/* Category Tabs row (Authenticated Home only) */}
+          {state.user.signedIn && effectiveRoute.view === 'home' && (
             <div className="border-t border-[var(--line)]/60">
               <div className="no-scrollbar mx-auto flex max-w-[1280px] items-center gap-6 overflow-x-auto px-4 lg:px-6">
                 {CATEGORIES.map((cat) => {
@@ -924,8 +894,8 @@ export default function App() {
         {/* MAIN CONTENT */}
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 pt-5 lg:px-6 lg:pt-7">
           <AnimatePresence mode="wait">
-            {/* HOME / DISCOVERY & CATEGORY EXPLORER */}
-            {route.view === 'home' && (
+            {/* HOME / DISCOVERY & CATEGORY EXPLORER (Authenticated only) */}
+            {state.user.signedIn && effectiveRoute.view === 'home' && (
               <div key="home-wrapper">
                 {/* Mobile search bar */}
                 <div className="relative mb-4 md:hidden">
@@ -975,14 +945,14 @@ export default function App() {
                     setRoute({ view: 'suggestions', tab: 'explore' });
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  onOpenAuth={() => navigatePage('/login')}
+                  onOpenAuth={() => setAuthModal('signin')}
                   onNotify={showToast}
                 />
               </div>
             )}
 
-            {/* EVENT / MARKET DETAIL VIEW */}
-            {(route.view === 'market' || route.view === 'event') && activeMarket && (
+            {/* EVENT / MARKET DETAIL VIEW (Authenticated only) */}
+            {state.user.signedIn && (effectiveRoute.view === 'market' || effectiveRoute.view === 'event') && activeMarket && (
               <MarketDetailView
                 key={`detail-${activeMarket.id}`}
                 state={state}
@@ -999,7 +969,7 @@ export default function App() {
                 onToggleWatch={toggleWatch}
                 onOpenAlertModal={(market) => {
                   if (!state.user.signedIn) {
-                    navigatePage('/login');
+                    setAuthModal('signin');
                     return;
                   }
                   setAlertModalMarket(market);
@@ -1029,8 +999,8 @@ export default function App() {
               />
             )}
 
-            {/* PORTFOLIO VIEW */}
-            {route.view === 'portfolio' && (
+            {/* PORTFOLIO VIEW (Authenticated only) */}
+            {state.user.signedIn && effectiveRoute.view === 'portfolio' && (
               <PortfolioView
                 key="portfolio"
                 state={state}
@@ -1047,23 +1017,23 @@ export default function App() {
               />
             )}
 
-            {/* SUGGEST A MARKET PUBLIC VIEW */}
-            {route.view === 'suggestions' && (
+            {/* SUGGEST A MARKET VIEW (Authenticated only) */}
+            {state.user.signedIn && effectiveRoute.view === 'suggestions' && (
               <SuggestionsView
-                key={`suggestions-${route.tab ?? 'explore'}-${route.suggestionId ?? ''}`}
+                key={`suggestions-${effectiveRoute.tab ?? 'explore'}-${effectiveRoute.suggestionId ?? ''}`}
                 state={state}
                 locale={locale}
-                initialTab={route.tab}
-                focusSuggestionId={route.suggestionId}
+                initialTab={effectiveRoute.tab}
+                focusSuggestionId={effectiveRoute.suggestionId}
                 onStateChange={setState}
                 onNotify={showToast}
-                onRequireAuth={() => navigatePage('/login')}
+                onRequireAuth={() => setAuthModal('signin')}
                 onOpenMarket={handleOpenMarket}
               />
             )}
 
-            {/* ADMIN MARKET SUGGESTIONS DASHBOARD */}
-            {route.view === 'admin-suggestions' && (
+            {/* ADMIN MARKET SUGGESTIONS DASHBOARD (Authenticated Admin only) */}
+            {state.user.signedIn && effectiveRoute.view === 'admin-suggestions' && (
               <AdminSuggestionsView
                 key="admin-suggestions"
                 state={state}
@@ -1078,8 +1048,8 @@ export default function App() {
               />
             )}
 
-            {/* ADMIN EXCHANGE OPERATIONS (KYC, Lifecycle, 2-Admin Determinations, Disputes, Liquidity Bot) */}
-            {route.view === 'admin-ops' && (
+            {/* ADMIN EXCHANGE OPERATIONS (Authenticated Admin only) */}
+            {state.user.signedIn && effectiveRoute.view === 'admin-ops' && (
               <AdminOpsView
                 key="admin-ops"
                 state={state}
@@ -1091,11 +1061,64 @@ export default function App() {
                   setState((prev) => switchDemoAccount(prev, 'admin_reviewer'));
                   showToast(translate(locale, 'auth.switchedToAdmin'));
                 }}
+                onOpenAdminAuth={() => {
+                  setRoute({ view: 'auth', mode: 'admin-login' });
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
               />
             )}
 
-            {/* WALLET VIEW */}
-            {route.view === 'wallet' && (
+            {/* FULL-PAGE AUTHENTICATION, RECOVERY, ADMIN LOGIN & SIGN-OUT */}
+            {effectiveRoute.view === 'auth' && (
+              <AuthView
+                key={`auth-${effectiveRoute.mode}`}
+                mode={effectiveRoute.mode}
+                state={state}
+                services={services}
+                locale={locale}
+                isDark={isDark}
+                onChangeMode={(mode: AuthPageMode) => setRoute({ view: 'auth', mode })}
+                onSignIn={performSignIn}
+                onSignUp={performSignUp}
+                onAdminSignIn={performAdminSignIn}
+                onSignOut={() => performSignOut(false)}
+                onQuickSwitchAccount={(accountId) => {
+                  setState((prev) => {
+                    const next = switchDemoAccount(prev, accountId);
+                    showToast(`${translate(locale, 'auth.signedInAs')} ${next.user.name}`);
+                    return next;
+                  });
+                }}
+                onBackToMarkets={() => setRoute({ view: 'home' })}
+                onGoToPortfolio={() => setRoute({ view: 'portfolio' })}
+                onGoToAdminOps={() => setRoute({ view: 'admin-ops' })}
+                onOpenLegal={(page) => {
+                  setRoute({ view: 'legal', page });
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            )}
+
+            {/* LEGAL & MARKET RULES PAGES */}
+            {effectiveRoute.view === 'legal' && (
+              <LegalView
+                key={`legal-${effectiveRoute.page}`}
+                page={effectiveRoute.page}
+                locale={locale}
+                signedIn={state.user.signedIn}
+                onSelectPage={(page: LegalPageKey) => setRoute({ view: 'legal', page })}
+                onBack={() =>
+                  setRoute(
+                    state.user.signedIn
+                      ? { view: 'home' }
+                      : { view: 'auth', mode: 'signin' }
+                  )
+                }
+              />
+            )}
+
+            {/* WALLET VIEW (Authenticated only) */}
+            {state.user.signedIn && effectiveRoute.view === 'wallet' && (
               <WalletView
                 key="wallet"
                 state={state}
@@ -1154,8 +1177,8 @@ export default function App() {
                 }}
               />
             )}
-            {/* ACCOUNT & SECURITY VIEW (matching Kalshi web screenshot 2) */}
-            {route.view === 'account' && (
+            {/* ACCOUNT & SECURITY VIEW (Authenticated only) */}
+            {state.user.signedIn && effectiveRoute.view === 'account' && (
               <AccountView
                 key="account"
                 state={state}
@@ -1176,7 +1199,7 @@ export default function App() {
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onOpenNotifications={() => setNotifOpen(true)}
-                onOpenAuth={(mode) => navigatePage(mode === 'signup' ? '/signup' : '/login')}
+                onOpenAuth={(mode) => setAuthModal(mode)}
                 onSwitchAccount={(accountId) => {
                   setState((prev) => {
                     const next = switchDemoAccount(prev, accountId);
@@ -1208,7 +1231,7 @@ export default function App() {
                   showToast(translate(locale, 'wallet.resetDone'));
                 }}
                 onSignOut={() => {
-                  navigatePage('/logout');
+                  void performSignOut(true);
                 }}
                 onNotify={showToast}
               />
@@ -1216,162 +1239,216 @@ export default function App() {
           </AnimatePresence>
         </main>
 
-        {/* MULTI-COLUMN FOOTER (desktop, Kalshi-inspired & strictly wired) */}
-        <footer className="hidden border-t border-[var(--line)] bg-[var(--surface-subtle)] md:block">
-          <div className="mx-auto max-w-[1280px] px-6 py-10">
-            <div className="grid grid-cols-4 gap-8">
-              <div>
-                <img src={logoSrc} alt="Esekoko" className="h-[22px] w-auto" />
-                <p className="mt-3 max-w-[240px] text-xs leading-relaxed text-[var(--muted)]">
-                  {translate(locale, 'banner.play')}. {translate(locale, 'footer.adult')}.
-                </p>
-              </div>
-              <div>
-                <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
-                  {translate(locale, 'nav.markets')}
+        {/* MULTI-COLUMN FOOTER (Authenticated shows full exchange links; Signed-out shows minimal legal links only) */}
+        {state.user.signedIn ? (
+          <footer className="hidden border-t border-[var(--line)] bg-[var(--surface-subtle)] md:block">
+            <div className="mx-auto max-w-[1280px] px-6 py-10">
+              <div className="grid grid-cols-4 gap-8">
+                <div>
+                  <img src={logoSrc} alt="Esekoko" className="h-[22px] w-auto" />
+                  <p className="mt-3 max-w-[240px] text-xs leading-relaxed text-[var(--muted)]">
+                    {translate(locale, 'banner.play')}. {translate(locale, 'footer.adult')}.
+                  </p>
                 </div>
-                <ul className="mt-3 space-y-2 text-xs text-[var(--muted)]">
-                  {CATEGORIES.map((cat) => (
-                    <li key={cat}>
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
+                    {translate(locale, 'nav.markets')}
+                  </div>
+                  <ul className="mt-3 space-y-2 text-xs text-[var(--muted)]">
+                    {CATEGORIES.map((cat) => (
+                      <li key={cat}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory(cat);
+                            setRoute({ view: 'home' });
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="hover:text-[var(--text)]"
+                        >
+                          {cat === 'All'
+                            ? translate(locale, 'nav.trending')
+                            : translate(locale, CATEGORY_LABELS[cat])}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
+                    {translate(locale, 'nav.portfolio')}
+                  </div>
+                  <ul className="mt-3 space-y-2 text-xs text-[var(--muted)]">
+                    <li>
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedCategory(cat);
+                          setRoute({ view: 'portfolio' });
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="hover:text-[var(--text)]"
+                      >
+                        {translate(locale, 'kalshi.portfolioActivity')}
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoute({ view: 'wallet' });
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="hover:text-[var(--text)]"
+                      >
+                        {translate(locale, 'kalshi.transfersLimits')}
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('Watchlist');
                           setRoute({ view: 'home' });
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         className="hover:text-[var(--text)]"
                       >
-                        {cat === 'All'
-                          ? translate(locale, 'nav.trending')
-                          : translate(locale, CATEGORY_LABELS[cat])}
+                        {translate(locale, 'kalshi.watchlist')}
                       </button>
                     </li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
-                  {translate(locale, 'nav.portfolio')}
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoute({ view: 'suggestions', tab: 'explore' });
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="hover:text-[var(--text)]"
+                      >
+                        {translate(locale, 'nav.suggest')}
+                      </button>
+                    </li>
+                  </ul>
                 </div>
-                <ul className="mt-3 space-y-2 text-xs text-[var(--muted)]">
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoute({ view: 'portfolio' });
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="hover:text-[var(--text)]"
-                    >
-                      {translate(locale, 'kalshi.portfolioActivity')}
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoute({ view: 'wallet' });
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="hover:text-[var(--text)]"
-                    >
-                      {translate(locale, 'kalshi.transfersLimits')}
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCategory('Watchlist');
-                        setRoute({ view: 'home' });
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="hover:text-[var(--text)]"
-                    >
-                      {translate(locale, 'kalshi.watchlist')}
-                    </button>
-                  </li>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoute({ view: 'suggestions', tab: 'explore' });
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      className="hover:text-[var(--text)]"
-                    >
-                      {translate(locale, 'nav.suggest')}
-                    </button>
-                  </li>
-                </ul>
-              </div>
-              <div>
-                <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
-                  {translate(locale, 'market.rules')}
+                <div>
+                  <div className="text-xs font-extrabold uppercase tracking-[0.04em] text-[var(--text)]">
+                    {translate(locale, 'market.rules')}
+                  </div>
+                  <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--muted)]">
+                    {(
+                      [
+                        ['terms', 'legal.termsTitle'],
+                        ['rules', 'legal.rulesTitle'],
+                        ['privacy', 'legal.privacyTitle'],
+                        ['responsible-play', 'legal.responsibleTitle'],
+                      ] as const
+                    ).map(([page, labelKey]) => (
+                      <li key={page}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRoute({ view: 'legal', page });
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="hover:text-[var(--text)]"
+                        >
+                          {translate(locale, labelKey)}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--muted)]">
-                  <li>{translate(locale, 'footer.rulesNote')}</li>
-                  <li>{translate(locale, 'wallet.feeNote')}</li>
-                  <li>{translate(locale, 'wallet.collateralNote')}</li>
-                </ul>
+              </div>
+              <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-5 text-[11px] text-[var(--muted)]">
+                <span>
+                  Esekoko · {translate(locale, 'banner.play')} · {translate(locale, 'footer.rulesNote')}
+                </span>
+                <span>{translate(locale, 'market.rulesAuthNote')}</span>
               </div>
             </div>
-            <div className="mt-8 flex items-center justify-between border-t border-[var(--line)] pt-5 text-[11px] text-[var(--muted)]">
-              <span>Esekoko · {translate(locale, 'banner.play')}</span>
-              <span>{translate(locale, 'market.rulesAuthNote')}</span>
+          </footer>
+        ) : (
+          <footer className="border-t border-[var(--line)] bg-[var(--surface-subtle)]">
+            <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-[11px] text-[var(--muted)] lg:px-6">
+              <span>
+                Esekoko · {translate(locale, 'banner.play')} · {translate(locale, 'footer.adult')}
+              </span>
+              <div className="flex flex-wrap items-center gap-4">
+                {(
+                  [
+                    ['terms', 'legal.termsTitle'],
+                    ['rules', 'legal.rulesTitle'],
+                    ['privacy', 'legal.privacyTitle'],
+                    ['responsible-play', 'legal.responsibleTitle'],
+                  ] as const
+                ).map(([page, labelKey]) => (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() => {
+                      setRoute({ view: 'legal', page });
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="hover:text-[var(--text)]"
+                  >
+                    {translate(locale, labelKey)}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        </footer>
+          </footer>
+        )}
 
-        {/* MOBILE FIXED BOTTOM NAVIGATION (compact h-16, 4 destinations) */}
-        <nav
-          aria-label="Primary"
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-16 grid-cols-4 border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md pb-safe md:hidden"
-        >
-          <button
-            type="button"
-            onClick={() => setRoute({ view: 'home' })}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
-              route.view === 'home' || route.view === 'market' || route.view === 'event'
-                ? 'text-[var(--primary)]'
-                : 'text-[var(--muted)]'
-            }`}
+        {/* MOBILE FIXED BOTTOM NAVIGATION (Authenticated only) */}
+        {state.user.signedIn && (
+          <nav
+            aria-label="Primary"
+            className="fixed bottom-0 left-0 right-0 z-40 grid h-16 grid-cols-4 border-t border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-md pb-safe md:hidden"
           >
-            <TrendingUp className="h-5 w-5" />
-            <span>{translate(locale, 'nav.markets')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setRoute({ view: 'suggestions', tab: 'explore' })}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
-              route.view === 'suggestions' ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-            }`}
-          >
-            <MessageSquarePlus className="h-5 w-5" />
-            <span className="max-w-[76px] truncate">{translate(locale, 'nav.suggest')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setRoute({ view: 'portfolio' })}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
-              route.view === 'portfolio' ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-            }`}
-          >
-            <Briefcase className="h-5 w-5" />
-            <span>{translate(locale, 'nav.portfolio')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setRoute({ view: 'wallet' })}
-            className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
-              route.view === 'wallet' ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-            }`}
-          >
-            <WalletIcon className="h-5 w-5" />
-            <span>{translate(locale, 'nav.wallet')}</span>
-          </button>
-        </nav>
+            <button
+              type="button"
+              onClick={() => setRoute({ view: 'home' })}
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+                effectiveRoute.view === 'home' || effectiveRoute.view === 'market' || effectiveRoute.view === 'event'
+                  ? 'text-[var(--primary)]'
+                  : 'text-[var(--muted)]'
+              }`}
+            >
+              <TrendingUp className="h-5 w-5" />
+              <span>{translate(locale, 'nav.markets')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoute({ view: 'suggestions', tab: 'explore' })}
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+                effectiveRoute.view === 'suggestions' ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
+              }`}
+            >
+              <MessageSquarePlus className="h-5 w-5" />
+              <span className="max-w-[76px] truncate">{translate(locale, 'nav.suggest')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoute({ view: 'portfolio' })}
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+                effectiveRoute.view === 'portfolio' ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
+              }`}
+            >
+              <Briefcase className="h-5 w-5" />
+              <span>{translate(locale, 'nav.portfolio')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoute({ view: 'wallet' })}
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+                effectiveRoute.view === 'wallet' ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
+              }`}
+            >
+              <WalletIcon className="h-5 w-5" />
+              <span>{translate(locale, 'nav.wallet')}</span>
+            </button>
+          </nav>
+        )}
 
         {/* BET TICKET SHEET (Bottom sheet on mobile, crisp modal on desktop) */}
         <AnimatePresence>
@@ -1450,6 +1527,8 @@ export default function App() {
                   setRoute({ view: 'home' });
                 } else if (view === 'suggestions') {
                   setRoute({ view: 'suggestions', tab: 'explore' });
+                } else if (view === 'legal') {
+                  setRoute({ view: 'legal', page: 'rules' });
                 } else {
                   setRoute({ view });
                 }
@@ -1457,12 +1536,12 @@ export default function App() {
               }}
               onOpenDeposit={() => setDepositOpen(true)}
               onOpenNotifications={() => setNotifOpen(true)}
-              onOpenAuth={(mode) => navigatePage(mode === 'signup' ? '/signup' : '/login')}
+              onOpenAuth={(mode) => setAuthModal(mode)}
               onToggleViewMode={() =>
                 setViewMode((m) => (m === 'prediction' ? 'trader' : 'prediction'))
               }
               onSignOut={() => {
-                navigatePage('/logout');
+                void performSignOut(true);
               }}
               onCycleLocale={cycleLocale}
               onToggleTheme={() => setIsDark((d) => !d)}
@@ -1573,32 +1652,28 @@ export default function App() {
               isDark={isDark}
               onClose={() => setAuthModal(null)}
               onSwitchMode={(m) => setAuthModal(m)}
-              onSignIn={async (phone, password) => {
-                const res = await handleSignIn(phone, password);
-                if (res.ok) showToast(translate(locale, 'auth.signedInAs'));
-                return res;
+              onOpenFullPage={(mode) => {
+                setRoute({ view: 'auth', mode });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              onSignUp={async (name, phone, password) => {
-                const res = await handleSignUp(name, phone, password);
-                if (res.ok) showToast(translate(locale, 'auth.signedInAs'));
-                return res;
-              }}
-              onAdminSignIn={async (phone, password, totpCode) => {
-                if (services.core.kind === 'backend') {
-                  const result = await services.core.adminLogin({ phone, password, totpCode });
-                  if (!result.ok) return { ok: false, error: result.error };
-                  await syncBackendState();
-                  showToast(translate(locale, 'auth.signedInAs'));
-                  return { ok: true };
+              onSignIn={(phone, password) => {
+                const res = signInAccount(state, phone, password);
+                if (res.ok) {
+                  setState(res.state);
+                  showToast(`${translate(locale, 'auth.signedInAs')} ${res.state.user.name}`);
                 }
-                const result = signInAccount(state, phone, password);
-                if (!result.ok) return { ok: false, error: result.error };
-                setState(switchDemoAccount(result.state, 'admin_reviewer'));
-                showToast(translate(locale, 'auth.signedInAs'));
-                return { ok: true };
+                return res;
+              }}
+              onSignUp={(name, phone, password) => {
+                const res = registerAccount(state, name, phone, password);
+                if (res.ok) {
+                  setState(res.state);
+                  showToast(`${translate(locale, 'auth.signedInAs')} ${res.state.user.name}`);
+                }
+                return res;
               }}
               onSignOut={() => {
-                navigatePage('/logout');
+                void performSignOut(true);
               }}
               onQuickSwitchAccount={(accountId) => {
                 setState((prev) => {

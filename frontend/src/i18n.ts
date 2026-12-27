@@ -93,6 +93,8 @@ interface ExtraMessages {
   'limits.pauseHint': string;
   'auth.demoAccount': string;
   'auth.signInTitle': string;
+  'auth.signInBackendNote': string;
+  'auth.signOutBackendSuccessDesc': string;
   'auth.signUpTitle': string;
   'auth.switchToSignUp': string;
   'auth.switchToSignIn': string;
@@ -265,6 +267,42 @@ interface ExtraMessages {
   'alerts.pushBannerTitle': string;
   'alerts.pushBannerBody': string;
   'alerts.manage': string;
+  'auth.forgotPassword': string;
+  'auth.resetTitle': string;
+  'auth.resetDesc': string;
+  'auth.resetRequestBtn': string;
+  'auth.resetTokenLabel': string;
+  'auth.resetNewPassword': string;
+  'auth.resetConfirmBtn': string;
+  'auth.resetSuccess': string;
+  'auth.adminSignInTitle': string;
+  'auth.adminSignInDesc': string;
+  'auth.totpCodeLabel': string;
+  'auth.openFullPage': string;
+  'auth.signOutTitle': string;
+  'auth.signOutConfirmDesc': string;
+  'auth.signOutSuccessTitle': string;
+  'auth.signOutSuccessDesc': string;
+  'auth.signInAgain': string;
+  'auth.backToMarkets': string;
+  'auth.backToSignIn': string;
+  'account.phoneVerifyTitle': string;
+  'account.phoneVerifyDesc': string;
+  'account.phoneVerified': string;
+  'account.sendCode': string;
+  'account.codeLabel': string;
+  'account.verifyBtn': string;
+  'account.demoCodeShown': string;
+  'legal.draftEyebrow': string;
+  'legal.draftNotice': string;
+  'legal.termsTitle': string;
+  'legal.termsBody': string;
+  'legal.rulesTitle': string;
+  'legal.rulesBody': string;
+  'legal.privacyTitle': string;
+  'legal.privacyBody': string;
+  'legal.responsibleTitle': string;
+  'legal.responsibleBody': string;
 }
 
 export type MessageKey = keyof BaseMessages | keyof ExtraMessages;
@@ -357,6 +395,8 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'limits.pauseHint': 'Pause new orders whenever you want to step back.',
     'auth.demoAccount': 'Demo account',
     'auth.signInTitle': 'Sign in to Esekoko',
+    'auth.signInBackendNote': 'Use your registered phone number and password. This session is secured by the Isoko play-money server.',
+    'auth.signOutBackendSuccessDesc': 'Your server session has ended. Sign back in with your registered account.',
     'auth.signUpTitle': 'Create your Esekoko account',
     'auth.switchToSignUp': 'Need an account? Create one',
     'auth.switchToSignIn': 'Already have an account? Sign in',
@@ -529,6 +569,42 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'alerts.pushBannerTitle': 'Get browser alerts',
     'alerts.pushBannerBody': 'Receive instant push alerts when target probabilities hit.',
     'alerts.manage': 'Manage alerts',
+    'auth.forgotPassword': 'Forgot your password?',
+    'auth.resetTitle': 'Reset your password',
+    'auth.resetDesc': 'Demo reset tokens are shown on screen. Production sends them by SMS.',
+    'auth.resetRequestBtn': 'Request reset token',
+    'auth.resetTokenLabel': 'Demo reset token',
+    'auth.resetNewPassword': 'New password (min 8 characters)',
+    'auth.resetConfirmBtn': 'Set new password',
+    'auth.resetSuccess': 'Password updated. You can now sign in with your new password.',
+    'auth.adminSignInTitle': 'Administrator sign-in',
+    'auth.adminSignInDesc': 'Admin accounts cannot place trades. TOTP two-factor code is required once enabled.',
+    'auth.totpCodeLabel': 'TOTP 6-digit code (if enabled)',
+    'auth.openFullPage': 'Open full-page view',
+    'auth.signOutTitle': 'Sign out of Esekoko',
+    'auth.signOutConfirmDesc': 'End your active play-money session on this device. Open resting orders remain safely tracked.',
+    'auth.signOutSuccessTitle': 'You are signed out',
+    'auth.signOutSuccessDesc': 'Your session has ended cleanly. Sign back in or switch to another demo account anytime.',
+    'auth.signInAgain': 'Sign in again',
+    'auth.backToMarkets': 'Back to markets',
+    'auth.backToSignIn': 'Back to sign in',
+    'account.phoneVerifyTitle': 'Phone verification',
+    'account.phoneVerifyDesc': 'Demo SMS verification uses code 123456. Production delivers OTP codes via SMS.',
+    'account.phoneVerified': 'Phone number verified.',
+    'account.sendCode': 'Send demo code',
+    'account.codeLabel': '6-digit verification code',
+    'account.verifyBtn': 'Verify phone',
+    'account.demoCodeShown': 'Demo SMS code: {code}',
+    'legal.draftEyebrow': 'Draft · Needs legal review',
+    'legal.draftNotice': 'This document is a working draft for play-money demonstration and requires legal counsel review before public launch.',
+    'legal.termsTitle': 'Terms of use',
+    'legal.termsBody': 'These draft terms govern a play-money prediction exchange demonstration. Balances carry no monetary value and cannot be redeemed for cash.',
+    'legal.rulesTitle': 'Market rules',
+    'legal.rulesBody': 'Each contract settles at RWF 100 when the objective YES condition is verified by the stated official source, and RWF 0 otherwise. Voided markets return RWF 50 on each side.',
+    'legal.privacyTitle': 'Privacy & audit records',
+    'legal.privacyBody': 'Esekoko stores account profile data, encrypted connector credentials, and append-only audit logs required for two-admin resolution integrity. No real-money card numbers are stored.',
+    'legal.responsibleTitle': 'Responsible play',
+    'legal.responsibleBody': 'Set daily deposit limits, verify your identity, or activate self-exclusion from Account & security whenever you want to step back.',
   },
   rw: {
     'nav.trending': 'Bigezweho',
@@ -616,6 +692,8 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'limits.pauseHint': 'Hagarika gucuruza igihe cyose ushaka kwitekerezaho.',
     'auth.demoAccount': 'Konti yo kwitoza',
     'auth.signInTitle': 'Injira muri Esekoko',
+    'auth.signInBackendNote': 'Koresha nimero ya terefone wanditse n’ijambo ry’ibanga. Iyi sesiyo ishinzwe n’iseriveri ya Isoko y’amafaranga yo kwitoza.',
+    'auth.signOutBackendSuccessDesc': 'Sesiyo yawe ku mugaragaro yarangiye. Ongera winjire ukoreshe konti wanditsemo.',
     'auth.signUpTitle': 'Fungura konti yawe muri Esekoko',
     'auth.switchToSignUp': 'Nta konti ufite? Yifungure',
     'auth.switchToSignIn': 'Usanganywe konti? Injira',
@@ -788,6 +866,42 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'alerts.pushBannerTitle': 'Akira ubutumwa bwa push',
     'alerts.pushBannerBody': 'Menyeshwa ako kanya amahirwe ugamije nagerwaho.',
     'alerts.manage': 'Genzura integuza',
+    'auth.forgotPassword': 'Wibagiwe ijambo ry\'ibanga?',
+    'auth.resetTitle': 'Hindura ijambo ry\'ibanga',
+    'auth.resetDesc': 'Muri iri gerageza, ikimenyetso cyo guhindura ijambo ry\'ibanga kigaragara hano. Mu buzima busanzwe cyoherezwa kuri SMS.',
+    'auth.resetRequestBtn': 'Saba ikimenyetso',
+    'auth.resetTokenLabel': 'Ikimenyetso cyo guhindura',
+    'auth.resetNewPassword': 'Ijambo ry\'ibanga rishya ( nibura inyuguti 8)',
+    'auth.resetConfirmBtn': 'Emeza ijambo rishya',
+    'auth.resetSuccess': 'Ijambo ry\'ibanga ryahinduwe. Ubu ushobora kwinjira.',
+    'auth.adminSignInTitle': 'Kwinjira kw\'abayobozi',
+    'auth.adminSignInDesc': 'Konti z\'abayobozi ntizemerewe gucuruza. Kode ya TOTP irasabwa iyo yafunguwe.',
+    'auth.totpCodeLabel': 'Kode ya TOTP y\'imibare 6 (iyo ihari)',
+    'auth.openFullPage': 'Fungura ku rupapuro rwose',
+    'auth.signOutTitle': 'Sohoka muri Esekoko',
+    'auth.signOutConfirmDesc': 'Hagarika iyi sesiyo yo kwitoza kuri iki gikoresho. Ibyifuzo byawe bikomeza kubikwa neza.',
+    'auth.signOutSuccessTitle': 'Wasohotse neza',
+    'auth.signOutSuccessDesc': 'Sesiyo yawe yarangiye neza. Ushobora kongera kwinjira igihe icyo ari cyo cyose.',
+    'auth.signInAgain': 'Ongera winjire',
+    'auth.backToMarkets': 'Subira ku masoko',
+    'auth.backToSignIn': 'Subira ku kwinjira',
+    'account.phoneVerifyTitle': 'Kwemeza nimero ya telefoni',
+    'account.phoneVerifyDesc': 'Muri iri gerageza kode ni 123456. Mu buzima busanzwe yoherezwa kuri SMS.',
+    'account.phoneVerified': 'Nimero ya telefoni yemejwe.',
+    'account.sendCode': 'Ohereza kode y\'igerageza',
+    'account.codeLabel': 'Kode y\'imibare 6',
+    'account.verifyBtn': 'Emeza telefoni',
+    'account.demoCodeShown': 'Kode ya SMS y\'igerageza: {code}',
+    'legal.draftEyebrow': 'Inyandiko y\'agateganyo · Ikeneye isuzuma ry\'amategeko',
+    'legal.draftNotice': 'Iyi nyandiko ni iy\'igerageza ry\'amafaranga yo kwitoza kandi izasuzumwa n\'abanyamategeko mbere yo gutangira ku mugaragaro.',
+    'legal.termsTitle': 'Amategeko yo gukoresha',
+    'legal.termsBody': 'Aya mategeko agenga urubuga rwo kwitoza rwa Esekoko. Amafaranga yo kwitoza ntagira agaciro k\'amafaranga nyakuri.',
+    'legal.rulesTitle': 'Amabwiriza y\'amasoko',
+    'legal.rulesBody': 'Buri masezerano yishyura RWF 100 iyo igisubizo cya Yego cyemejwe n\'isoko ryemewe, na RWF 0 bitabaye ibyo. Isoko risheshejwe risubiza RWF 50 kuri buri ruhande.',
+    'legal.privacyTitle': 'Ibanga n\'amateka y\'igenzura',
+    'legal.privacyBody': 'Esekoko ibika amakuru ya konti n\'amateka adashobora gusibwa kugira ngo isesengura rikorwe mu mucyo. Nta makuru y\'amakarita nyakuri abikwa.',
+    'legal.responsibleTitle': 'Gucuruza mu buryo bufite inshingano',
+    'legal.responsibleBody': 'Shyiraho imipaka ya buri munsi, emeza umwirondoro wawe, cyangwa ufate ikiruhuko igihe cyose wumva ubikeneye.',
   },
   fr: {
     'nav.trending': 'Tendances',
@@ -875,6 +989,8 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'limits.pauseHint': 'Mettez les nouveaux ordres en pause à tout moment.',
     'auth.demoAccount': 'Compte démo',
     'auth.signInTitle': 'Connexion à Esekoko',
+    'auth.signInBackendNote': 'Utilisez votre numéro de téléphone enregistré et votre mot de passe. Cette session est sécurisée par le serveur Isoko en argent fictif.',
+    'auth.signOutBackendSuccessDesc': 'Votre session serveur est terminée. Reconnectez-vous avec votre compte enregistré.',
     'auth.signUpTitle': 'Créer un compte Esekoko',
     'auth.switchToSignUp': 'Pas de compte ? En créer un',
     'auth.switchToSignIn': 'Déjà un compte ? Se connecter',
@@ -1047,6 +1163,42 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'alerts.pushBannerTitle': 'Activer les alertes push',
     'alerts.pushBannerBody': 'Recevez une alerte instantanée dès qu’un seuil est atteint.',
     'alerts.manage': 'Gérer les alertes',
+    'auth.forgotPassword': 'Mot de passe oublié ?',
+    'auth.resetTitle': 'Réinitialiser le mot de passe',
+    'auth.resetDesc': 'En mode démo, le jeton s’affiche à l’écran. En production, il est envoyé par SMS.',
+    'auth.resetRequestBtn': 'Demander un jeton',
+    'auth.resetTokenLabel': 'Jeton de réinitialisation démo',
+    'auth.resetNewPassword': 'Nouveau mot de passe (min 8 caractères)',
+    'auth.resetConfirmBtn': 'Enregistrer le mot de passe',
+    'auth.resetSuccess': 'Mot de passe mis à jour. Vous pouvez maintenant vous connecter.',
+    'auth.adminSignInTitle': 'Connexion administrateur',
+    'auth.adminSignInDesc': 'Les comptes administrateurs ne peuvent pas trader. Le code TOTP est requis s’il est activé.',
+    'auth.totpCodeLabel': 'Code TOTP à 6 chiffres (si activé)',
+    'auth.openFullPage': 'Ouvrir en pleine page',
+    'auth.signOutTitle': 'Se déconnecter d’Esekoko',
+    'auth.signOutConfirmDesc': 'Terminez votre session fictive sur cet appareil. Vos ordres ouverts restent suivis.',
+    'auth.signOutSuccessTitle': 'Vous êtes déconnecté',
+    'auth.signOutSuccessDesc': 'Votre session s’est fermée proprement. Reconnectez-vous ou changez de compte démo à tout moment.',
+    'auth.signInAgain': 'Se reconnecter',
+    'auth.backToMarkets': 'Retour aux marchés',
+    'auth.backToSignIn': 'Retour à la connexion',
+    'account.phoneVerifyTitle': 'Vérification du téléphone',
+    'account.phoneVerifyDesc': 'La vérification démo utilise le code 123456. En production, le code est envoyé par SMS.',
+    'account.phoneVerified': 'Numéro de téléphone vérifié.',
+    'account.sendCode': 'Envoyer le code démo',
+    'account.codeLabel': 'Code à 6 chiffres',
+    'account.verifyBtn': 'Vérifier le numéro',
+    'account.demoCodeShown': 'Code SMS démo : {code}',
+    'legal.draftEyebrow': 'Brouillon · Relecture juridique requise',
+    'legal.draftNotice': 'Ce document est un brouillon pour la démonstration en argent fictif et doit être validé par un conseil juridique avant lancement public.',
+    'legal.termsTitle': 'Conditions d’utilisation',
+    'legal.termsBody': 'Ces conditions provisoires encadrent une démonstration de marché de prédiction en argent fictif sans valeur monétaire réelle.',
+    'legal.rulesTitle': 'Règlement des marchés',
+    'legal.rulesBody': 'Chaque contrat paie 100 RWF si la condition Oui officielle est vérifiée et 0 RWF sinon. Un marché annulé rembourse 50 RWF de chaque côté.',
+    'legal.privacyTitle': 'Confidentialité et piste d’audit',
+    'legal.privacyBody': 'Esekoko enregistre les profils de compte, les connecteurs chiffrés et les journaux d’audit immuables requis pour la gouvernance à deux administrateurs.',
+    'legal.responsibleTitle': 'Jeu responsable',
+    'legal.responsibleBody': 'Configurez vos limites quotidiennes de dépôt, vérifiez votre identité ou activez une pause depuis Compte et sécurité.',
   },
 };
 
@@ -1137,5 +1289,7 @@ export const CATEGORY_LABELS: Record<string, MessageKey> = {
   Economy: 'category.economy',
   Sports: 'category.sports',
   'Weather & farming': 'category.weather',
+  Finance: 'category.finance',
+  Companies: 'category.companies',
   'Tech & business': 'category.business',
 };

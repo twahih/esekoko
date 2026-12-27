@@ -1,0 +1,6 @@
+{
+  "name": "Esekoko Markets",
+  "description": "Prediction market and event trading platform with mobile-first design, community market suggestions, and simulated wallet transfers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

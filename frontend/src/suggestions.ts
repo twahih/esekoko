@@ -564,7 +564,7 @@ export function addAdminReviewNote(
 function mapSuggestionCategoryToMarketCategory(cat: SuggestionCategory): Category {
   if (cat === 'Economy') return 'Economy';
   if (cat === 'Sports') return 'Sports';
-  if (cat === 'Business' || cat === 'Technology') return 'Tech & business';
+  if (cat === 'Business' || cat === 'Technology') return 'Companies';
   return 'Economy';
 }
 

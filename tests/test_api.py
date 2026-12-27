@@ -1,6 +1,8 @@
 import sqlite3
 import time
 import json
+import asyncio
+from contextlib import suppress
 
 import pytest
 from fastapi.testclient import TestClient
@@ -327,15 +329,53 @@ def test_quote_quick_bet_and_cashout(app, tmp_path):
 
 
 def test_market_stream_sends_a_live_snapshot(app):
-    with TestClient(app) as test_client:
-        with test_client.stream("GET", "/api/markets/stream") as response:
-            assert response.status_code == 200
-            assert response.headers["content-type"].startswith("text/event-stream")
-            lines = response.iter_lines()
-            assert next(lines) == "event: markets"
-            payload = next(lines)
-            assert payload.startswith("data: ")
-            assert json.loads(payload.removeprefix("data: "))
+    async def exercise_stream():
+        sent = []
+        first_body = asyncio.Event()
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+            if message["type"] == "http.response.body" and message.get("body"):
+                first_body.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/markets/stream",
+            "raw_path": b"/api/markets/stream",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        }
+        task = asyncio.create_task(app(scope, receive, send))
+        await asyncio.wait_for(first_body.wait(), timeout=5)
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        return sent
+
+    sent = asyncio.run(exercise_stream())
+    start = next(message for message in sent if message["type"] == "http.response.start")
+    assert start["status"] == 200
+    headers = {key.decode(): value.decode() for key, value in start["headers"]}
+    assert headers["content-type"].startswith("text/event-stream")
+    body = b"".join(
+        message.get("body", b"")
+        for message in sent
+        if message["type"] == "http.response.body"
+    ).decode()
+    lines = body.splitlines()
+    assert "event: markets" in lines
+    payload = next(line for line in lines if line.startswith("data: "))
+    assert json.loads(payload.removeprefix("data: "))
 
 
 def test_grouped_events_and_play_only_liquidity_bot(app, tmp_path):

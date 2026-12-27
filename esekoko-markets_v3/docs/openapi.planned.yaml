@@ -1,0 +1,270 @@
+openapi: 3.1.0
+info:
+  title: Isoko / Esekoko Exchange API (Existing + Planned Integration Contracts)
+  version: 1.1.0
+  description: >
+    Documents all 79 FastAPI HTTP + SSE endpoints from /temp_esekoko/app/main.py alongside
+    remaining planned endpoints for community market suggestions, multi-rail payment providers,
+    server-side provider webhooks, and WebSocket transport. Play-money mode only.
+servers:
+  - url: http://localhost:8000
+    description: Local FastAPI backend (play mode)
+paths:
+  # --- PUBLIC & STREAMING ---
+  /api/csrf:
+    get:
+      summary: Bootstrap CSRF token cookie + token value for X-CSRF-Token header
+      tags: [Security]
+      responses: { "200": { description: "{ token }" } }
+  /api/config:
+    get:
+      summary: Public exchange configuration, fee, licence, and brand tokens
+      tags: [Public]
+      responses: { "200": { description: Config payload } }
+  /api/health:
+    get:
+      summary: Health check and SQLite database status
+      tags: [Public]
+      responses: { "200": { description: "{ status, database }" } }
+  /api/markets:
+    get:
+      summary: List public markets (excluding drafts)
+      tags: [Discovery]
+      responses: { "200": { description: Array of market summaries } }
+  /api/v1/markets:
+    get:
+      summary: Read-only Partner API list markets (API key bearer)
+      tags: [PartnerAPI]
+      responses: { "200": { description: Array of market summaries } }
+  /api/v1/markets/{market_id}:
+    get:
+      summary: Read-only Partner API market detail
+      tags: [PartnerAPI]
+      parameters:
+        - { name: market_id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: Market detail } }
+  /api/events:
+    get:
+      summary: List grouped events with constituent markets
+      tags: [Discovery]
+      responses: { "200": { description: Array of events } }
+  /api/markets/stream:
+    get:
+      summary: Server-Sent Events stream emitting named "markets" probability frames
+      tags: [Realtime]
+      responses: { "200": { description: text/event-stream } }
+  /api/markets/{market_id}:
+    get:
+      summary: Market detail with order book, history, determination, disputes, clarifications, and audit trail
+      tags: [Discovery]
+      parameters:
+        - { name: market_id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: Detailed market view } }
+
+  # --- AUTH, PHONE VERIFICATION, PASSWORD RESET & ACCOUNT ---
+  /api/register:
+    post: { summary: Register a new play-money trader account, tags: [Auth], responses: { "200": { description: Session cookie issued } } }
+  /api/login:
+    post: { summary: Authenticate with phone and password, tags: [Auth], responses: { "200": { description: Session cookie issued } } }
+  /api/logout:
+    post: { summary: Revoke current session cookie, tags: [Auth], responses: { "200": { description: Logged out } } }
+  /api/phone-verification/start:
+    post: { summary: Start SMS phone verification (demo code 123456), tags: [Auth], responses: { "200": { description: Code issued } } }
+  /api/phone-verification/verify:
+    post: { summary: Verify phone number with 6-digit code, tags: [Auth], responses: { "200": { description: Verified } } }
+  /api/password-reset/request:
+    post: { summary: Request password reset token, tags: [Auth], responses: { "200": { description: Reset token returned in play demo } } }
+  /api/password-reset/confirm:
+    post: { summary: Confirm password reset with token and new password, tags: [Auth], responses: { "200": { description: Password updated } } }
+  /api/me:
+    get: { summary: Current user profile, balance, positions, orders, ledger, and payments, tags: [Account], responses: { "200": { description: Account snapshot } } }
+  /api/portfolio:
+    get: { summary: Live portfolio mark-to-market value, cashout estimates, open orders, and settled markets, tags: [Account], responses: { "200": { description: Portfolio snapshot } } }
+  /api/notifications:
+    get: { summary: List live fill, closing-soon, and settlement notifications, tags: [Account], responses: { "200": { description: Array of notifications } } }
+  /api/kyc:
+    post: { summary: Submit Rwandan 16-digit National ID for verification, tags: [Account], responses: { "200": { description: Pending or verified } } }
+  /api/limits/deposit:
+    post: { summary: Lower daily deposit limit, tags: [Account], responses: { "200": { description: Limit updated } } }
+  /api/limits/exclude:
+    post: { summary: Self-exclude account and cancel all open orders, tags: [Account], responses: { "200": { description: Excluded } } }
+
+  # --- TRADING & WALLET ---
+  /api/quote:
+    post: { summary: Indicative buy quote against visible order book depth, tags: [Trading], responses: { "200": { description: Quote summary } } }
+  /api/quote/cashout:
+    post: { summary: Indicative cash-out quote for existing position, tags: [Trading], responses: { "200": { description: Cash-out quote summary } } }
+  /api/orders:
+    post: { summary: Place a GTC limit order buying Yes or No, tags: [Trading], responses: { "200": { description: Order summary } } }
+  /api/orders/{order_id}:
+    delete:
+      summary: Cancel an open user order
+      tags: [Trading]
+      parameters:
+        - { name: order_id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: Cancelled } }
+  /api/quick-bets:
+    post: { summary: Execute IOC quick bet up to max_price, tags: [Trading], responses: { "200": { description: Execution summary } } }
+  /api/positions/cashout:
+    post: { summary: Cash out held contracts as IOC contra-side order, tags: [Trading], responses: { "200": { description: Cash-out summary } } }
+  /api/deposit:
+    post: { summary: Initiate MTN MoMo or fake play-money deposit, tags: [Wallet], responses: { "200": { description: Payment ID and status } } }
+  /api/withdraw:
+    post: { summary: Initiate MTN MoMo or fake play-money withdrawal, tags: [Wallet], responses: { "200": { description: Payment ID and status } } }
+  /api/payments/{payment_id}/refresh:
+    post:
+      summary: Poll payment provider status once
+      tags: [Wallet]
+      parameters:
+        - { name: payment_id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: Latest status } }
+  /api/markets/{market_id}/disputes:
+    post:
+      summary: File a dispute during the active determination dispute window
+      tags: [Governance]
+      parameters:
+        - { name: market_id, in: path, required: true, schema: { type: integer } }
+      responses: { "200": { description: Dispute filed } }
+
+  # --- ADMIN AUTH, TOTP & OPS ---
+  /api/admin/login:
+    post: { summary: Admin login with optional TOTP 6-digit code, tags: [AdminAuth], responses: { "200": { description: Admin session } } }
+  /api/admin/me:
+    get: { summary: Current admin profile, RBAC role, and TOTP status, tags: [AdminAuth], responses: { "200": { description: Admin account } } }
+  /api/admin/totp/setup:
+    post: { summary: Generate TOTP secret and otpauth URI, tags: [AdminAuth], responses: { "200": { description: Secret and URI } } }
+  /api/admin/totp/enable:
+    post: { summary: Verify TOTP code and enable 2FA, tags: [AdminAuth], responses: { "200": { description: Enabled } } }
+  /api/admin/overview:
+    get: { summary: Pending KYC queue, system accounts, and pending payment count, tags: [Admin], responses: { "200": { description: Overview } } }
+  /api/admin/dashboard:
+    get: { summary: Executive metrics, ledger invariants, pending tasks, and integrations status, tags: [Admin], responses: { "200": { description: Dashboard } } }
+  /api/admin/kyc/{user_id}/{decision}:
+    post: { summary: Approve or reject pending KYC submission, tags: [Admin], responses: { "200": { description: Updated } } }
+  /api/admin/reconcile:
+    post: { summary: Reconcile all pending payments, tags: [Admin], responses: { "200": { description: Results } } }
+
+  # --- ADMIN MARKET LIFECYCLE & TWO-ADMIN GOVERNANCE ---
+  /api/admin/markets:
+    get: { summary: List all markets including drafts, tags: [AdminMarkets], responses: { "200": { description: Market list } } }
+    post: { summary: Create a new draft market, tags: [AdminMarkets], responses: { "200": { description: Draft created } } }
+  /api/admin/markets/{market_id}:
+    put: { summary: Edit draft or scheduled market, tags: [AdminMarkets], responses: { "200": { description: Updated } } }
+  /api/admin/markets/{market_id}/clone:
+    post: { summary: Clone existing market as new draft, tags: [AdminMarkets], responses: { "200": { description: Cloned } } }
+  /api/admin/markets/import:
+    post: { summary: Bulk import draft markets from CSV, tags: [AdminMarkets], responses: { "200": { description: Imported IDs } } }
+  /api/admin/events:
+    post: { summary: Create a new event group, tags: [AdminMarkets], responses: { "200": { description: Event ID } } }
+  /api/admin/markets/{market_id}/schedule:
+    post: { summary: Schedule draft market, tags: [AdminMarkets], responses: { "200": { description: Scheduled } } }
+  /api/admin/markets/{market_id}/open:
+    post: { summary: Open scheduled market, tags: [AdminMarkets], responses: { "200": { description: Open } } }
+  /api/admin/markets/{market_id}/pause:
+    post: { summary: Pause open market, tags: [AdminMarkets], responses: { "200": { description: Paused } } }
+  /api/admin/markets/{market_id}/resume:
+    post: { summary: Resume paused market, tags: [AdminMarkets], responses: { "200": { description: Open } } }
+  /api/admin/markets/{market_id}/close:
+    post: { summary: Close market and cancel open orders, tags: [AdminMarkets], responses: { "200": { description: Closed } } }
+  /api/admin/markets/{market_id}/clarifications:
+    post: { summary: Append immutable rule clarification, tags: [AdminGovernance], responses: { "200": { description: Added } } }
+  /api/admin/markets/{market_id}/determine:
+    post: { summary: Propose Yes/No/Void determination with evidence (admin 1), tags: [AdminGovernance], responses: { "200": { description: Proposed } } }
+  /api/admin/markets/{market_id}/determinations/{determination_id}/approve:
+    post: { summary: Approve determination (different admin 2), tags: [AdminGovernance], responses: { "200": { description: Determined } } }
+  /api/admin/markets/{market_id}/determinations/{determination_id}/reject:
+    post: { summary: Reject determination (different admin 2), tags: [AdminGovernance], responses: { "200": { description: Rejected } } }
+  /api/admin/markets/{market_id}/disputes/{dispute_id}:
+    post: { summary: Dismiss or uphold open dispute, tags: [AdminGovernance], responses: { "200": { description: Resolved } } }
+  /api/admin/markets/{market_id}/adjustments:
+    post: { summary: Propose post-settlement ledger adjustment, tags: [AdminGovernance], responses: { "200": { description: Proposed } } }
+  /api/admin/markets/{market_id}/adjustments/{adjustment_id}/approve:
+    post: { summary: Approve post-settlement adjustment (different admin), tags: [AdminGovernance], responses: { "200": { description: Approved } } }
+
+  # --- ADMIN USERS, RBAC, FINANCE, RISK & LIQUIDITY ---
+  /api/admin/users:
+    get: { summary: Search users by name or phone, tags: [AdminUsers], responses: { "200": { description: Users array } } }
+  /api/admin/users/{user_id}:
+    get: { summary: Inspect user profile, positions, orders, and ledger, tags: [AdminUsers], responses: { "200": { description: User detail } } }
+  /api/admin/users/{user_id}/limits:
+    post: { summary: Override user daily deposit limit, tags: [AdminUsers], responses: { "200": { description: Updated limit } } }
+  /api/admin/users/{user_id}/suspend:
+    post: { summary: Suspend or unsuspend user account, tags: [AdminUsers], responses: { "200": { description: Updated exclusion } } }
+  /api/admin/roles:
+    get: { summary: List supported RBAC roles, tags: [AdminUsers], responses: { "200": { description: Roles array } } }
+  /api/admin/users/{user_id}/role:
+    post: { summary: Assign RBAC role to user, tags: [AdminUsers], responses: { "200": { description: Assigned } } }
+  /api/admin/finance:
+    get: { summary: System accounts, ledger entries, and payments log, tags: [AdminFinance], responses: { "200": { description: Finance snapshot } } }
+  /api/admin/risk:
+    get: { summary: Surveillance trades, position limits, and emergency stop state, tags: [AdminRisk], responses: { "200": { description: Risk snapshot } } }
+  /api/admin/risk/limits:
+    post: { summary: Set per-market user position limit, tags: [AdminRisk], responses: { "200": { description: Saved } } }
+  /api/admin/risk/emergency-stop:
+    post: { summary: Toggle global emergency trading stop, tags: [AdminRisk], responses: { "200": { description: Updated } } }
+  /api/admin/settings:
+    get: { summary: Read exchange runtime configuration settings, tags: [Admin], responses: { "200": { description: Settings } } }
+  /api/admin/audit:
+    get: { summary: Read append-only admin and market audit trails, tags: [AdminAudit], responses: { "200": { description: Audit logs } } }
+  /api/admin/liquidity:
+    get: { summary: Liquidity bot status and market risk headroom, tags: [AdminRisk], responses: { "200": { description: Liquidity status } } }
+  /api/admin/liquidity/markets:
+    post: { summary: Configure per-market maker parameters, tags: [AdminRisk], responses: { "200": { description: Saved } } }
+  /api/admin/liquidity/kill:
+    post: { summary: Enable or kill liquidity bot and cancel all bot orders, tags: [AdminRisk], responses: { "200": { description: Updated } } }
+
+  # --- ADMIN CONNECTORS, WEBHOOKS & PARTNER API KEYS ---
+  /api/admin/connectors:
+    get: { summary: List connector registry and configured instances, tags: [AdminIntegrations], responses: { "200": { description: Registry + instances } } }
+    post: { summary: Create external data connector instance, tags: [AdminIntegrations], responses: { "200": { description: Created connector ID } } }
+  /api/admin/connectors/{connector_id}:
+    put: { summary: Update connector config, tags: [AdminIntegrations], responses: { "200": { description: Updated } } }
+  /api/admin/connectors/{connector_id}/test:
+    post: { summary: Test external data connector live, tags: [AdminIntegrations], responses: { "200": { description: Test output } } }
+  /api/admin/connectors/{connector_id}/run:
+    post: { summary: Execute data connector and generate resolution proposal, tags: [AdminIntegrations], responses: { "200": { description: Run result } } }
+  /api/admin/connectors/{connector_id}/runs:
+    get: { summary: List connector run history, tags: [AdminIntegrations], responses: { "200": { description: Runs array } } }
+  /api/admin/connectors/proposals:
+    get: { summary: List automated connector resolution proposals, tags: [AdminIntegrations], responses: { "200": { description: Proposals array } } }
+  /api/admin/webhooks:
+    get: { summary: List outbound HMAC-signed webhooks, tags: [AdminIntegrations], responses: { "200": { description: Webhooks array } } }
+    post: { summary: Create outbound signed webhook subscription, tags: [AdminIntegrations], responses: { "200": { description: Webhook ID } } }
+  /api/admin/webhooks/{webhook_id}/test:
+    post: { summary: Deliver a signed test webhook event, tags: [AdminIntegrations], responses: { "200": { description: Delivery status } } }
+  /api/admin/api-keys:
+    get: { summary: List read-only Partner API keys, tags: [AdminIntegrations], responses: { "200": { description: API keys array } } }
+    post: { summary: Mint a new read-only Partner API key (raw token returned once), tags: [AdminIntegrations], responses: { "200": { description: ID + raw key } } }
+  /api/admin/api-keys/{key_id}:
+    delete: { summary: Revoke a Partner API key, tags: [AdminIntegrations], responses: { "200": { description: Revoked } } }
+
+  # --- PLANNED (Currently Mock-Backed in Frontend) ---
+  /api/suggestions:
+    get:
+      summary: "[PLANNED] List community market suggestions with pagination/filters"
+      tags: [Planned]
+      responses: { "200": { description: Paginated suggestions } }
+    post:
+      summary: "[PLANNED] Submit a new community market suggestion"
+      tags: [Planned]
+      responses: { "201": { description: Created suggestion } }
+  /api/suggestions/{id}/interest:
+    post:
+      summary: "[PLANNED] Toggle authenticated user's interest vote (non-financial)"
+      tags: [Planned]
+      responses: { "200": { description: Updated interest count } }
+  /api/webhooks/momo/collection:
+    post:
+      summary: "[PLANNED SERVER-TO-SERVER] MTN MoMo Collection callback (verify signature, idempotent)"
+      tags: [PlannedWebhooks]
+      responses: { "200": { description: Acknowledged } }
+  /api/webhooks/momo/disbursement:
+    post:
+      summary: "[PLANNED SERVER-TO-SERVER] MTN MoMo Disbursement callback (verify signature, idempotent)"
+      tags: [PlannedWebhooks]
+      responses: { "200": { description: Acknowledged } }
+  /ws/exchange:
+    get:
+      summary: "[PLANNED] WebSocket stream for sub-second orderbook and fill updates"
+      tags: [PlannedRealtime]
+      responses: { "101": { description: Switching Protocols } }
