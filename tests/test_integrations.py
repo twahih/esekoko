@@ -277,6 +277,36 @@ def test_sportscore_live_job_stops_when_budget_is_exhausted(tmp_path, monkeypatc
     assert runs[0]["outcome"] == "budget_exhausted"
 
 
+def test_data_source_runs_are_capped_at_latest_20(tmp_path):
+    path = str(tmp_path / "runs_limit.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "dummy",
+        "name": "Run limit",
+        "enabled": True,
+        "config": {"label": "test"},
+    })
+    source_id = created.json()["id"]
+    con = db.connect(path)
+    now = time.time()
+    con.executemany(
+        "INSERT INTO sync_runs "
+        "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        [(source_id, "scheduled-live", now + i, now + i + 1,
+          "success", 200, 1, 0) for i in range(25)])
+    con.commit()
+    con.close()
+    runs = owner.get(f"/api/admin/data-sources/{source_id}/runs").json()
+    assert len(runs) == 20
+
+
 def test_sportscore_backoff_does_not_retry_forever(monkeypatch):
     import app.sources.sportscore as sportscore
 

@@ -1955,7 +1955,7 @@ def create_app(settings=None):
     def data_source_runs(source_id: int,
                          user=Depends(admin_roles("read_only")), con=Depends(conn)):
         rows = con.execute(
-            "SELECT * FROM sync_runs WHERE source_id=? ORDER BY id DESC LIMIT 100",
+            "SELECT * FROM sync_runs WHERE source_id=? ORDER BY id DESC LIMIT 20",
             (source_id,)).fetchall()
         return [dict(row) for row in rows]
 

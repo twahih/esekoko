@@ -2288,26 +2288,45 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
             )}
             {selectedDataSourceRuns && (
               <div className="border-t border-[var(--line)] bg-[var(--surface-subtle)] px-5 py-3 text-[11px]">
-                <div className="font-bold text-[var(--text)]">
-                  Run history (Source #{selectedDataSourceRuns.sourceId})
-                </div>
-                {selectedDataSourceRuns.runs.map((run, index) => (
-                  <div key={index} className="mt-2 grid gap-0.5 text-[var(--muted)]">
-                    <span className="font-bold text-[var(--text)]">
-                      {String(run.job_type)} · {String(run.outcome)}
-                    </span>
-                    <span>
-                      Start: {run.started ? new Date(Number(run.started) * 1000).toLocaleString() : '—'}
-                      {' · Duration: '}
-                      {run.started && run.ended
-                        ? `${Math.max(0, Number(run.ended) - Number(run.started)).toFixed(1)}s`
-                        : '—'}
-                      {' · Requests: '}{String(run.requests_used ?? 0)}
-                      {' · Records changed: '}{String(run.records_changed ?? 0)}
-                    </span>
-                    {run.error ? <span>Error: {String(run.error)}</span> : null}
+                <div className="flex items-center justify-between">
+                  <div className="font-bold text-[var(--text)]">
+                    Latest run history
                   </div>
-                ))}
+                  <span className="text-[var(--muted)]">
+                    Latest {selectedDataSourceRuns.runs.length}
+                  </span>
+                </div>
+                <div className="mt-2 max-h-64 overflow-y-auto pr-1">
+                  {selectedDataSourceRuns.runs.map((run, index) => (
+                    <div
+                      key={index}
+                      className="mb-1.5 grid gap-0.5 rounded-[7px] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-[var(--muted)]"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-bold text-[var(--text)]">
+                          {String(run.job_type)}
+                        </span>
+                        <span className={run.outcome === 'success'
+                          ? 'font-bold text-[var(--primary)]'
+                          : 'font-bold text-[var(--no)]'}>
+                          {String(run.outcome)}
+                        </span>
+                      </div>
+                      <span>
+                        {run.started ? new Date(Number(run.started) * 1000).toLocaleString() : '—'}
+                        {' · '}{run.started && run.ended
+                          ? `${Math.max(0, Number(run.ended) - Number(run.started)).toFixed(1)}s`
+                          : '—'}
+                        {' · '}{String(run.requests_used ?? 0)} req
+                        {' · '}{String(run.records_changed ?? 0)} changed
+                      </span>
+                      {run.error ? <span>Error: {String(run.error)}</span> : null}
+                    </div>
+                  ))}
+                  {selectedDataSourceRuns.runs.length === 0 && (
+                    <div className="py-3 text-center text-[var(--muted)]">No runs yet.</div>
+                  )}
+                </div>
               </div>
             )}
           </section>
