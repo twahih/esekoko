@@ -2252,6 +2252,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       </button>
                       <button
                         type="button"
+                        aria-expanded={selectedDataSourceRuns?.sourceId === source.id}
                         onClick={async () => {
                           try {
                             await services.http.post(`/api/admin/data-sources/${source.id}/sync`);
@@ -2268,6 +2269,10 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
+                          if (selectedDataSourceRuns?.sourceId === source.id) {
+                            setSelectedDataSourceRuns(null);
+                            return;
+                          }
                           try {
                             const runs = await services.http.get<Array<Record<string, unknown>>>(
                               `/api/admin/data-sources/${source.id}/runs`
@@ -2279,7 +2284,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                         }}
                         className="h-7 rounded-[6px] border border-[var(--line)] px-2.5 text-[11px] font-bold"
                       >
-                        Runs
+                        {selectedDataSourceRuns?.sourceId === source.id ? 'Hide runs' : 'Runs'}
                       </button>
                     </div>
                   </div>

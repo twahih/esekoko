@@ -3,6 +3,7 @@
 
 /* Official Esekoko design tokens from esekoko-brand/tokens.css */
 :root {
+  color-scheme: light;
   --ink: #08140F;
   --green: #00875F;
   --mint: #2EE6A6;
@@ -35,6 +36,7 @@
 }
 
 :root.dark {
+  color-scheme: dark;
   --bg: #08140F;
   --surface: #111F19;
   --surface-subtle: #0D1914;
@@ -83,6 +85,31 @@
   :focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--line);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted);
   }
 }
 
