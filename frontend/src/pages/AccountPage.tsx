@@ -3,7 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { formatDate, localizedApiError, useI18n } from "@/i18n";
-import { excludeAccount, getAccount, logoutAccount, setDepositLimit } from "@/lib/api";
+import {
+  excludeAccount,
+  getAccount,
+  logoutAccount,
+  setDepositLimit,
+  startPhoneVerification,
+  verifyPhone,
+} from "@/lib/api";
 
 export default function AccountPage() {
   const { locale, t } = useI18n();
@@ -11,10 +18,20 @@ export default function AccountPage() {
   const queryClient = useQueryClient();
   const [limit, setLimit] = useState<number | null>(null);
   const [days, setDays] = useState(1);
+  const [verificationCode, setVerificationCode] = useState("");
+  const [demoCode, setDemoCode] = useState("");
   const accountQuery = useQuery({ queryKey: ["me"], queryFn: getAccount });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["me"] });
   const limitMutation = useMutation({ mutationFn: setDepositLimit, onSuccess: refresh });
   const excludeMutation = useMutation({ mutationFn: excludeAccount, onSuccess: refresh });
+  const startVerificationMutation = useMutation({
+    mutationFn: startPhoneVerification,
+    onSuccess: (result) => setDemoCode(result.code ?? ""),
+  });
+  const verifyMutation = useMutation({
+    mutationFn: () => verifyPhone(verificationCode),
+    onSuccess: refresh,
+  });
   const logoutMutation = useMutation({
     mutationFn: logoutAccount,
     onSuccess: async () => {
@@ -38,7 +55,8 @@ export default function AccountPage() {
   const depositLimit = account.deposit_limit ?? 50000;
   const limitValue = limit ?? depositLimit;
   const excluded = (account.excluded_until ?? 0) > Date.now() / 1000;
-  const error = limitMutation.error ?? excludeMutation.error ?? logoutMutation.error;
+  const error = limitMutation.error ?? excludeMutation.error ?? logoutMutation.error
+    ?? startVerificationMutation.error ?? verifyMutation.error;
   return (
     <div className="page-stack">
       <header className="page-heading">
@@ -46,6 +64,33 @@ export default function AccountPage() {
         <h1>{account.name}</h1>
         <p className="muted">{account.phone}</p>
       </header>
+      <section className="card-surface page-section">
+        <h2>Phone verification</h2>
+        {account.phone_verified ? (
+          <p className="success-message" role="status">Phone verified.</p>
+        ) : (
+          <>
+            <p className="muted">Demo verification uses code 123456. Production would send it by SMS.</p>
+            <Button variant="secondary" disabled={startVerificationMutation.isPending}
+              onClick={() => startVerificationMutation.mutate()}>
+              {startVerificationMutation.isPending ? t("state.loading") : "Send demo code"}
+            </Button>
+            {demoCode && <p className="success-message" role="status">Demo code: {demoCode}</p>}
+            <form className="form-inline" onSubmit={(event) => {
+              event.preventDefault();
+              verifyMutation.mutate();
+            }}>
+              <label className="form-field">
+                <span>Verification code</span>
+                <input inputMode="numeric" minLength={6} maxLength={6}
+                  value={verificationCode}
+                  onChange={(event) => setVerificationCode(event.target.value)} />
+              </label>
+              <Button type="submit" disabled={verifyMutation.isPending}>Verify phone</Button>
+            </form>
+          </>
+        )}
+      </section>
       <section className="card-surface page-section">
         <h2>{t("limits.title")}</h2>
         <p className="muted">{t("limits.explainer")}</p>

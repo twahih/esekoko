@@ -134,15 +134,23 @@
   response, unverified status, signed webhook delivery, API-key rate limiting and
   revocation. The full suite now passes 82 tests.
 
-### Phase 6 — Demo and production readiness
+### Phase 6 — Demo and production readiness — complete
 
-- Add data-preserving versioned migrations, phone verification, password reset, CSRF,
-  rate limiting, security headers, structured logs, health checks, and scheduled
-  backups with a restore test.
-- Add Docker Compose, HTTPS reverse proxy, `.env.example`, deployment guidance, demo
-  seed/reset commands, a five-minute walkthrough, and draft legal pages.
-- Run all tests, validate a clean-machine demo flow, and report what remains fake,
-  unverified, or blocked before real-money use.
+- Added ordered SQLite migrations with `schema_migrations`, preserving existing
+  users and balances. Phase 6 auth fields migrate in place.
+- Added demo phone verification with a visible fake code, password reset request/
+  confirmation, CSRF tokens, API write rate limiting, CSP/HSTS/security headers,
+  structured JSON request logs and request IDs.
+- Added `/api/health` database/ledger/schema checks and SQLite-consistent scheduled
+  backups with a tested restore round trip.
+- Added `python -m app.demo seed/reset`, play-only demo accounts and a closed
+  synthetic market ready for a two-admin determination.
+- Added Dockerfile, Docker Compose, Caddy HTTPS reverse proxy, `.env.example`,
+  deployment guide and five-minute demo walkthrough.
+- Added draft Terms, Market Rules, Privacy and Responsible Play pages marked for
+  legal review.
+- Full suite now passes 87 tests. The React production build and
+  `docker compose config` validation pass.
 
 ## Execution and acceptance
 

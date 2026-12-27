@@ -85,6 +85,16 @@ h2 {
   min-height: 100vh;
 }
 
+.legal-page {
+  max-width: 760px;
+  margin: 48px auto;
+  padding: 32px;
+}
+
+.legal-page p {
+  max-width: 680px;
+}
+
 .mode-banner {
   min-height: 34px;
   padding: 6px 16px;

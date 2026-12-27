@@ -74,6 +74,9 @@ export default function AuthPage({ mode, signedIn }: { mode: "login" | "register
           {mode === "register" ? t("nav.signIn") : t("nav.signUp")}
         </Link>
       </p>
+      {mode === "login" && (
+        <p className="auth-switch"><Link to="/reset">Forgot your password?</Link></p>
+      )}
     </section>
   );
 }

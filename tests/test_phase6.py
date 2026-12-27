@@ -1,0 +1,162 @@
+import sqlite3
+
+from fastapi.testclient import TestClient
+
+from app import backups, db, demo, main
+from app.config import Settings
+
+
+def make_app(tmp_path, csrf_required=0):
+    path = str(tmp_path / "phase6.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", csrf_required=csrf_required,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    return app, path
+
+
+def test_csrf_headers_health_and_request_id(tmp_path):
+    app, _ = make_app(tmp_path, csrf_required=1)
+    client = TestClient(app)
+
+    csrf = client.get("/api/csrf")
+    assert csrf.status_code == 200
+    token = csrf.json()["token"]
+    assert csrf.cookies.get("csrf") == token
+
+    missing = client.post("/api/register", json={
+        "phone": "0781111001", "name": "Test", "password": "password1", "adult": True,
+    })
+    assert missing.status_code == 403
+
+    registered = client.post("/api/register", json={
+        "phone": "0781111001", "name": "Test", "password": "password1", "adult": True,
+    }, headers={"X-CSRF-Token": token})
+    assert registered.status_code == 200
+    assert "Content-Security-Policy" in registered.headers
+    assert "X-Request-ID" in registered.headers
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "healthy"
+    assert health.json()["database"]["schema_version"] == 1
+
+
+def test_phone_verification_and_password_reset(tmp_path):
+    app, _ = make_app(tmp_path)
+    client = TestClient(app)
+    assert client.post("/api/register", json={
+        "phone": "0781111001", "name": "Test", "password": "password1", "adult": True,
+    }).status_code == 200
+
+    start = client.post("/api/phone-verification/start")
+    assert start.status_code == 200
+    code = start.json()["code"]
+    assert client.post("/api/phone-verification/verify", json={
+        "code": code,
+    }).status_code == 200
+    assert client.get("/api/me").json()["phone_verified"] == 1
+
+    reset = client.post("/api/password-reset/request", json={
+        "phone": "0781111001",
+    })
+    assert reset.status_code == 200
+    token = reset.json()["token"]
+    assert client.post("/api/password-reset/confirm", json={
+        "token": token, "password": "new-password",
+    }).status_code == 200
+
+    client.post("/api/logout")
+    assert client.post("/api/login", json={
+        "phone": "0781111001", "password": "password1",
+    }).status_code == 401
+    assert client.post("/api/login", json={
+        "phone": "0781111001", "password": "new-password",
+    }).status_code == 200
+
+
+def test_versioned_migration_preserves_existing_user(tmp_path):
+    path = str(tmp_path / "migration.db")
+    con = sqlite3.connect(path)
+    con.executescript(
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+        "INSERT INTO meta VALUES ('mode','play');"
+        "CREATE TABLE users ("
+        "id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, name TEXT NOT NULL,"
+        "pw_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0,"
+        "kyc_status TEXT NOT NULL DEFAULT 'none', nid_hash TEXT UNIQUE, nid_last4 TEXT,"
+        "balance INTEGER NOT NULL DEFAULT 0, deposit_limit INTEGER NOT NULL,"
+        "excluded_until REAL NOT NULL DEFAULT 0, created REAL NOT NULL);"
+        "INSERT INTO users "
+        "(phone,name,pw_hash,is_admin,balance,deposit_limit,created)"
+        " VALUES ('250781111001','Existing','hash',0,50000,100000,1);"
+    )
+    con.close()
+
+    db.init(path, "play")
+    con = db.connect(path)
+    user = con.execute(
+        "SELECT balance,phone_verified FROM users WHERE phone='250781111001'"
+    ).fetchone()
+    version = con.execute(
+        "SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+    con.close()
+    assert user["balance"] == 50000
+    assert user["phone_verified"] == 0
+    assert version == 1
+
+
+def test_backup_and_restore_round_trip(tmp_path):
+    source = tmp_path / "source.db"
+    backup_dir = tmp_path / "backups"
+    con = sqlite3.connect(source)
+    con.execute("CREATE TABLE example (value TEXT)")
+    con.execute("INSERT INTO example VALUES ('before')")
+    con.commit()
+    con.close()
+
+    backup_path = backups.backup(str(source), str(backup_dir))
+    con = sqlite3.connect(source)
+    con.execute("UPDATE example SET value='after'")
+    con.commit()
+    con.close()
+
+    target = tmp_path / "restored.db"
+    backups.restore(str(backup_path), str(target))
+    con = sqlite3.connect(target)
+    value = con.execute("SELECT value FROM example").fetchone()[0]
+    con.close()
+    assert value == "before"
+
+
+def test_demo_seed_and_reset_are_play_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("ISOKO_MODE", "play")
+    path = str(tmp_path / "demo.db")
+    demo.seed_demo(path)
+    con = db.connect(path)
+    users = con.execute(
+        "SELECT phone,name,is_admin,phone_verified FROM users "
+        "WHERE phone LIKE '25078111100%' ORDER BY phone").fetchall()
+    ready = con.execute(
+        "SELECT m.status,d.status,d.outcome FROM markets m "
+        "JOIN determinations d ON d.market_id=m.id "
+        "WHERE m.title LIKE 'Demo:%'").fetchone()
+    con.close()
+    assert len(users) == 3
+    assert users[0]["is_admin"] == 1
+    assert users[2]["phone_verified"] == 1
+    assert ready["status"] == "closed"
+    assert ready["outcome"] == "yes"
+
+    demo.reset_demo(path)
+    con = db.connect(path)
+    assert con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 3
+    con.close()
+
+    monkeypatch.setenv("ISOKO_MODE", "real")
+    try:
+        demo.seed_demo(path)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Demo command allowed real mode")

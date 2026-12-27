@@ -11,6 +11,8 @@ import AuthPage from "@/pages/AuthPage";
 import NotificationsPage from "@/pages/NotificationsPage";
 import PortfolioPage from "@/pages/PortfolioPage";
 import WalletPage from "@/pages/WalletPage";
+import ResetPage from "@/pages/ResetPage";
+import LegalPage from "@/pages/LegalPage";
 import { AdminRoutes } from "@/admin/AdminPortal";
 import { formatRwf, I18nProvider, useI18n } from "@/i18n";
 import { getAccount, getConfig, type Market, type MarketEvent } from "@/lib/api";
@@ -222,6 +224,11 @@ function AppContent() {
           <Route path="/markets/:marketId" element={<EventPage signedIn={signedIn} />} />
           <Route path="/login" element={<AuthPage mode="login" signedIn={signedIn} />} />
           <Route path="/register" element={<AuthPage mode="register" signedIn={signedIn} />} />
+          <Route path="/reset" element={<ResetPage />} />
+          <Route path="/terms" element={<LegalPage page="terms" />} />
+          <Route path="/rules" element={<LegalPage page="rules" />} />
+          <Route path="/privacy" element={<LegalPage page="privacy" />} />
+          <Route path="/responsible-play" element={<LegalPage page="responsible-play" />} />
           <Route path="/portfolio" element={signedIn ? <PortfolioPage /> : <Navigate to="/login" replace />} />
           <Route path="/wallet" element={signedIn ? <WalletPage /> : <Navigate to="/login" replace />} />
           <Route path="/account" element={signedIn ? <AccountPage /> : <Navigate to="/login" replace />} />
@@ -232,6 +239,12 @@ function AppContent() {
       <footer className="site-footer">
         <span>{t("footer.adult")}</span>
         {configQuery.data?.mode === "play" && <span>{t("banner.play")}</span>}
+        <nav aria-label="Legal">
+          <Link to="/terms">Terms</Link>
+          <Link to="/rules">Rules</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/responsible-play">Responsible play</Link>
+        </nav>
       </footer>
     </div>
   );

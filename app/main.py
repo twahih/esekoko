@@ -378,7 +378,26 @@ def create_app(settings=None):
             cookie = request.cookies.get("csrf", "")
             header = request.headers.get("X-CSRF-Token", "")
             if not cookie or not header or not hmac.compare_digest(cookie, header):
-                raise HTTPException(403, "CSRF token required")
+                response = JSONResponse(
+                    {"detail": "CSRF token required", "code": "permission_denied"},
+                    status_code=403,
+                )
+                response.headers["X-Request-ID"] = request_id
+                response.headers["X-Content-Type-Options"] = "nosniff"
+                response.headers["X-Frame-Options"] = "DENY"
+                response.headers["Referrer-Policy"] = "same-origin"
+                response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+                response.headers["Content-Security-Policy"] = (
+                    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                    "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+                    "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+                log.info(
+                    "request_complete",
+                    extra={"request_id": request_id, "method": request.method,
+                           "path": request.url.path, "status": 403,
+                           "duration_ms": round((time.perf_counter() - started) * 1000, 2)},
+                )
+                return response
         if (request.method in ("POST", "PUT", "PATCH", "DELETE")
                 and request.url.path.startswith("/api/")
                 and request.url.path != "/api/csrf"):

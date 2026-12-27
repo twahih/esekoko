@@ -89,3 +89,24 @@
 - Airtel Money is reserved as a planned connector and is not presented as working.
 - Partner API keys default to `markets:read`, are stored only as hashes, and are
   rate limited per minute. The full key is returned once at creation.
+
+## Phase 6 production-readiness choices
+
+- SQLite migrations are ordered and recorded in `schema_migrations`. Existing
+  databases are upgraded in place; the migration test preserves an existing
+  balance and adds phone/reset fields.
+- Play-mode phone verification uses a visible fixed demo code. Real mode refuses
+  to provide a code and requires a real SMS provider before production use.
+- Password reset tokens are shown only in play mode. Real mode does not claim to
+  send SMS because the provider interface remains unverified.
+- CSRF protection is enabled by default and uses a same-site cookie plus
+  `X-CSRF-Token`. Test settings disable it only inside the test suite.
+- Structured logs contain request method, path, status, duration and request ID;
+  cookies, passwords, connector secrets and API keys are never logged.
+- SQLite backups use the Python backup API. Scheduled backups are written to
+  `BACKUP_DIRECTORY`; restore is a separate CLI command and is tested.
+- Docker Compose uses Caddy for HTTPS, a named data volume and a named backup
+  volume. `DOMAIN=localhost` is suitable for local HTTPS; public DNS and certificate
+  handling remain deployment decisions.
+- Demo seed/reset are play-only and create synthetic accounts and evidence. They
+  must never run against a real database.

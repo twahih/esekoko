@@ -93,6 +93,17 @@ Set PAYMENT_PROVIDER=momo, and for each of COLLECTION and DISBURSEMENT set
 MOMO_<PRODUCT>_SUBSCRIPTION_KEY, MOMO_<PRODUCT>_API_USER and MOMO_<PRODUCT>_API_KEY.
 This adapter has NOT been run against MTN. Airtel Money is not included.
 
+## Phase 6 operations
+
+- `python -m app.demo seed --db <db>` creates a play-only demo.
+- `python -m app.demo reset --db <db>` recreates a play-only demo database.
+- `python -m app.backups backup --db <db> --dir <dir>` creates a SQLite backup.
+- `python -m app.backups restore --backup <file> --db <db>` restores one.
+- `GET /api/health` reports database and ledger invariant health.
+- `docker compose up --build` starts the React app behind Caddy HTTPS.
+
+See `docs/DEMO.md` and `docs/DEPLOYMENT.md`.
+
 ## Real money: do not switch on yet
 `ISOKO_MODE=real` refuses to start without LICENCE_REFERENCE, a live MoMo environment,
 MOMO_CURRENCY=RWF, COOKIE_SECURE=1 and a secret ID_PEPPER. Those checks cannot tell whether

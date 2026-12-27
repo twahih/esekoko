@@ -99,6 +99,7 @@ export interface Account {
   deposit_limit?: number;
   excluded_until?: number;
   kyc_status?: string;
+  phone_verified?: boolean;
   payments?: { id: number; direction: string; amount: number; status: string }[];
 }
 
@@ -384,14 +385,30 @@ export class ApiError extends Error {
   }
 }
 
+let csrfToken = "";
+
+async function ensureCsrf() {
+  if (csrfToken) return;
+  const response = await fetch("/api/csrf", { credentials: "include" });
+  if (!response.ok) throw new ApiError("Could not create CSRF token", response.status, "csrf");
+  const body = await response.json() as { token: string };
+  csrfToken = body.token;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init?.headers);
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    await ensureCsrf();
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+  if (init?.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(path, {
     credentials: "include",
     ...init,
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...init?.headers,
-    },
+    headers,
   });
   const bodyText = await response.text();
   let body: unknown = bodyText;
@@ -401,6 +418,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       body = bodyText;
     }
+
   }
   if (!response.ok) {
     const responseBody = typeof body === "object" && body !== null ? body : null;
@@ -470,6 +488,33 @@ export function loginAccount(input: { phone: string; password: string }) {
   return request<{ ok: boolean }>("/api/login", {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+export function startPhoneVerification() {
+  return request<{ ok: boolean; code?: string }>("/api/phone-verification/start", {
+    method: "POST",
+  });
+}
+
+export function verifyPhone(code: string) {
+  return request<{ ok: boolean }>("/api/phone-verification/verify", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+export function requestPasswordReset(phone: string) {
+  return request<{ ok: boolean; token?: string }>("/api/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ phone }),
+  });
+}
+
+export function confirmPasswordReset(token: string, password: string) {
+  return request<{ ok: boolean }>("/api/password-reset/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token, password }),
   });
 }
 
