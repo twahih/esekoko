@@ -45,11 +45,24 @@ LAUNCH = [
 ]
 
 
-def insert(con, category, title, rules, source, closes_at, event_id=None):
-    return con.execute(
-        "INSERT INTO markets (event_id, category, title, rules, source, closes_at, created) "
-        "VALUES (?,?,?,?,?,?,?)",
-        (event_id, category, title, rules, source, closes_at, time.time())).lastrowid
+def insert(con, category, title, rules, source, closes_at, event_id=None, *,
+           status="open", open_at=0, expected_publication_at=None,
+           latest_determination_at=None, delay_policy="Follow the published market rules.",
+           revision_policy="Use the first official publication unless the rules say otherwise.",
+           cancellation_policy="Void if the event is cancelled and the rules do not define another outcome."):
+    created = time.time()
+    latest_determination_at = latest_determination_at or closes_at + 60 * 86400
+    market_id = con.execute(
+        "INSERT INTO markets (event_id, category, title, rules, source, closes_at, created, status, "
+        "open_at, expected_publication_at, latest_determination_at, delay_policy, revision_policy, "
+        "cancellation_policy) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (event_id, category, title, rules, source, closes_at, created, status, open_at,
+         expected_publication_at, latest_determination_at, delay_policy, revision_policy,
+         cancellation_policy)).lastrowid
+    con.execute(
+        "INSERT INTO market_audit (market_id, action, from_status, to_status, details, created) "
+        "VALUES (?,'created',NULL,?,'{}',?)", (market_id, status, created))
+    return market_id
 
 
 def markets(path):

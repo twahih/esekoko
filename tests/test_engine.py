@@ -85,6 +85,9 @@ def test_no_self_trade_and_void(tmp_path):
     order(con, b, m, "yes", 55, 5)
     with db.tx(con):
         engine.resolve(con, m, "void", "source never published")
+    assert balance(con, a) == 9_995
+    assert balance(con, b) == 9_995
+    assert con.execute("SELECT status FROM markets WHERE id=?", (m,)).fetchone()[0] == "voided"
     with pytest.raises(engine.TradeError):
         with db.tx(con):
             engine.resolve(con, m, "yes", "second attempt")
@@ -139,7 +142,7 @@ def test_event_yes_settles_all_sibling_markets_atomically(tmp_path):
         "SELECT id, status, outcome FROM markets WHERE event_id=? ORDER BY id", (event_id,)
     ).fetchall()
     assert [(row["status"], row["outcome"]) for row in states] == [
-        ("resolved", "yes"), ("resolved", "no")
+        ("settled", "yes"), ("settled", "no")
     ]
     assert con.execute("SELECT COUNT(*) FROM positions WHERE market_id IN (?,?)",
                        (first, second)).fetchone()[0] == 0

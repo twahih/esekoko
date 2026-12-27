@@ -1,7 +1,10 @@
+import sqlite3
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, main
+from app import db, engine, main
 from app.config import Settings
 
 
@@ -24,17 +27,65 @@ def make_admin(app_client, tmp_path, phone):
 
 
 def test_full_journey(app, tmp_path):
-    a, b, boss = client(app, "0781111111"), client(app, "0782222222"), client(app, "0783333333")
+    a, b, boss, resolver, spectator = (
+        client(app, "0781111111"), client(app, "0782222222"),
+        client(app, "0783333333"), client(app, "0784444444"),
+        client(app, "0785555555"))
     make_admin(boss, tmp_path, "250783333333")
-    m = a.get("/api/markets").json()[0]["id"]
+    make_admin(resolver, tmp_path, "250784444444")
+    event = next(e for e in a.get("/api/events").json() if "Premier League" in e["title"])
+    m = event["markets"][0]["id"]
     assert a.post("/api/orders", json={"market_id": m, "side": "yes", "price": 60, "qty": 10}).status_code == 200
     assert b.get(f"/api/markets/{m}").json()["ask_no"] == 40
     assert b.post("/api/orders", json={"market_id": m, "side": "no", "price": 40, "qty": 10}).json()["filled"] == 10
     assert boss.post("/api/orders", json={"market_id": m, "side": "no", "price": 40, "qty": 1}).status_code == 403
-    assert a.post(f"/api/admin/markets/{m}/resolve", json={"outcome": "yes", "evidence": "x" * 20}).status_code == 403
-    assert boss.post(f"/api/admin/markets/{m}/resolve",
-                     json={"outcome": "yes", "evidence": "NISR release, test"}).status_code == 200
+    make_admin(a, tmp_path, "250781111111")
+    assert boss.post(f"/api/admin/markets/{m}/close").status_code == 200
+    proposal = {"outcome": "yes", "observed_value": "Published result",
+                "source_url": "https://example.org/result",
+                "evidence_copy": "Saved official result evidence from the source"}
+    assert a.post(f"/api/admin/markets/{m}/determine", json=proposal).status_code == 403
+    proposed = boss.post(f"/api/admin/markets/{m}/determine", json=proposal)
+    assert proposed.status_code == 200, proposed.text
+    determination_id = proposed.json()["id"]
+    assert boss.post(
+        f"/api/admin/markets/{m}/determinations/{determination_id}/approve").status_code == 403
+    approved = resolver.post(
+        f"/api/admin/markets/{m}/determinations/{determination_id}/approve")
+    assert approved.status_code == 200, approved.text
+    dispute = a.post(f"/api/markets/{m}/disputes",
+                     json={"reason": "The source appears to show a different value"})
+    assert dispute.status_code == 200
+    second_dispute = b.post(f"/api/markets/{m}/disputes",
+                            json={"reason": "I found a contradictory official release"})
+    assert second_dispute.status_code == 200
+    assert a.post(f"/api/markets/{m}/disputes",
+                  json={"reason": "The same user cannot dispute twice"}).status_code == 409
+    assert spectator.post(f"/api/markets/{m}/disputes",
+                          json={"reason": "The source appears to show a different value"}).status_code == 403
+    public_details = TestClient(app).get(f"/api/markets/{m}").json()
+    assert public_details["disputes"] == []
+    assert "details" not in public_details["audit"][0]
+    assert boss.post(f"/api/admin/markets/{m}/disputes/1", json={
+        "action": "dismiss", "reason": "The cited source confirms the proposed value",
+    }).status_code == 200
+    assert a.get(f"/api/markets/{m}").json()["status"] == "disputed"
+    assert boss.post(f"/api/admin/markets/{m}/disputes/2", json={
+        "action": "dismiss", "reason": "The cited source confirms the proposed value",
+    }).status_code == 200
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        con.execute("UPDATE determinations SET dispute_until=? WHERE id=?",
+                    (0, determination_id))
+    con.close()
+    assert a.get(f"/api/markets/{m}").json()["status"] == "settled"
     assert a.get("/api/me").json()["balance"] == 50_390
+    assert a.get("/api/me").json()["balance"] == 50_390
+    final_markets = a.get("/api/events").json()
+    league = next(e for e in final_markets if e["id"] == event["id"])
+    assert [(market["status"], market["outcome"]) for market in league["markets"]] == [
+        ("settled", "yes"), ("settled", "no"), ("settled", "no"),
+    ]
 
 
 def test_money_and_limits(app):
@@ -101,12 +152,19 @@ def test_play_database_cannot_become_real(tmp_path):
 
 
 def test_admin_cannot_settle_a_market_they_hold(app, tmp_path):
-    a, b = client(app, "0781111111"), client(app, "0782222222")
+    a, b, boss = (client(app, "0781111111"), client(app, "0782222222"),
+                  client(app, "0783333333"))
     m = a.get("/api/markets").json()[0]["id"]
     a.post("/api/orders", json={"market_id": m, "side": "yes", "price": 50, "qty": 1})
     b.post("/api/orders", json={"market_id": m, "side": "no", "price": 50, "qty": 1})
     make_admin(a, tmp_path, "250781111111")
-    r = a.post(f"/api/admin/markets/{m}/resolve", json={"outcome": "yes", "evidence": "official figure"})
+    make_admin(boss, tmp_path, "250783333333")
+    assert boss.post(f"/api/admin/markets/{m}/close").status_code == 200
+    r = a.post(f"/api/admin/markets/{m}/determine", json={
+        "outcome": "yes", "observed_value": "official figure",
+        "source_url": "https://example.org/result",
+        "evidence_copy": "Official figure saved for review",
+    })
     assert r.status_code == 403
 
 
@@ -187,10 +245,10 @@ def test_settled_event_rejects_new_markets(app, tmp_path):
     make_admin(boss, tmp_path, "250783333333")
     event = next(e for e in user.get("/api/events").json() if "Premier League" in e["title"])
     market_id = event["markets"][0]["id"]
-    settled = boss.post(f"/api/admin/markets/{market_id}/resolve", json={
-        "outcome": "yes", "evidence": "Official final standings",
-    })
-    assert settled.status_code == 200
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        engine.resolve(con, market_id, "yes", "Official final standings")
+    con.close()
     created = boss.post("/api/admin/markets", json={
         "category": "Sports", "event_id": event["id"],
         "title": "A late-added outcome in the same event",
@@ -202,7 +260,9 @@ def test_settled_event_rejects_new_markets(app, tmp_path):
 
 @pytest.mark.parametrize("close_position", [False, True])
 def test_admin_cannot_settle_exclusive_event_after_sibling_trade(app, tmp_path, close_position):
-    trader, counterparty = client(app, "0781111111"), client(app, "0782222222")
+    trader, counterparty, resolver = (
+        client(app, "0781111111"), client(app, "0782222222"),
+        client(app, "0784444444"))
     events = trader.get("/api/events").json()
     event = next(e for e in events if "Premier League" in e["title"])
     sibling, target = [m["id"] for m in event["markets"][:2]]
@@ -223,8 +283,12 @@ def test_admin_cannot_settle_exclusive_event_after_sibling_trade(app, tmp_path, 
         assert trader.get("/api/me").json()["positions"] == []
 
     make_admin(trader, tmp_path, "250781111111")
-    response = trader.post(f"/api/admin/markets/{target}/resolve", json={
-        "outcome": "no", "evidence": "Source verified by test",
+    make_admin(counterparty, tmp_path, "250782222222")
+    assert counterparty.post(f"/api/admin/markets/{target}/close").status_code == 200
+    response = trader.post(f"/api/admin/markets/{target}/determine", json={
+        "outcome": "no", "observed_value": "No",
+        "source_url": "https://example.org/result",
+        "evidence_copy": "Source verified by test and saved",
     })
     assert response.status_code == 403
 
@@ -240,3 +304,212 @@ def test_event_exclusivity_is_explicit_and_independent_by_default(app, tmp_path)
         assert created.status_code == 200
         event = next(e for e in admin_client.get("/api/events").json() if e["title"] == title)
         assert event["mutually_exclusive"] is exclusive
+
+
+def test_nonexclusive_event_markets_are_settled_independently(app, tmp_path):
+    proposer, approver = client(app, "0783333333"), client(app, "0784444444")
+    make_admin(proposer, tmp_path, "250783333333")
+    make_admin(approver, tmp_path, "250784444444")
+    event = proposer.post("/api/admin/events", json={
+        "category": "Sports", "title": "Independent sports propositions",
+        "mutually_exclusive": False,
+    }).json()
+    now = time.time()
+    ids = []
+    for name in ("First proposition", "Second proposition"):
+        response = proposer.post("/api/admin/markets", json={
+            "category": "Sports", "event_id": event["id"],
+            "title": f"Will {name.lower()} happen?",
+            "rules": "Yes if the official source confirms the stated condition.",
+            "source": "Official source", "closes_at": now + 600,
+        })
+        assert response.status_code == 200, response.text
+        ids.append(response.json()["id"])
+    market = ids[0]
+    assert proposer.post(f"/api/admin/markets/{market}/close").status_code == 200
+    proposal = proposer.post(f"/api/admin/markets/{market}/determine", json={
+        "outcome": "yes", "observed_value": "Confirmed",
+        "source_url": "https://example.org/result",
+        "evidence_copy": "The published result confirms the condition",
+    })
+    assert proposal.status_code == 200, proposal.text
+    determination_id = proposal.json()["id"]
+    assert approver.post(
+        f"/api/admin/markets/{market}/determinations/{determination_id}/approve").status_code == 200
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        con.execute("UPDATE determinations SET dispute_until=0 WHERE id=?", (determination_id,))
+    con.close()
+    assert proposer.get(f"/api/markets/{market}").json()["status"] == "settled"
+    sibling = proposer.get(f"/api/markets/{ids[1]}").json()
+    assert (sibling["status"], sibling["outcome"]) == ("draft", None)
+
+
+def test_exclusive_event_approver_with_sibling_trade_is_conflicted(app, tmp_path):
+    trader, counterparty, proposer = (
+        client(app, "0781111111"), client(app, "0782222222"), client(app, "0783333333"))
+    make_admin(proposer, tmp_path, "250783333333")
+    event = next(e for e in trader.get("/api/events").json() if "Premier League" in e["title"])
+    sibling, target = [m["id"] for m in event["markets"][:2]]
+    assert counterparty.post("/api/orders", json={
+        "market_id": sibling, "side": "yes", "price": 50, "qty": 1,
+    }).status_code == 200
+    assert trader.post("/api/orders", json={
+        "market_id": sibling, "side": "no", "price": 50, "qty": 1,
+    }).json()["filled"] == 1
+    make_admin(counterparty, tmp_path, "250782222222")
+    assert proposer.post(f"/api/admin/markets/{target}/close").status_code == 200
+    proposal = proposer.post(f"/api/admin/markets/{target}/determine", json={
+        "outcome": "no", "observed_value": "No winner",
+        "source_url": "https://example.org/result",
+        "evidence_copy": "Saved source evidence for the test",
+    })
+    assert proposal.status_code == 200, proposal.text
+    determination_id = proposal.json()["id"]
+    response = counterparty.post(
+        f"/api/admin/markets/{target}/determinations/{determination_id}/approve")
+    assert response.status_code == 403
+
+
+def test_market_lifecycle_transitions_audit_and_rule_clarifications(app, tmp_path):
+    admin_client = client(app, "0783333333")
+    make_admin(admin_client, tmp_path, "250783333333")
+    now = time.time()
+    created = admin_client.post("/api/admin/markets", json={
+        "category": "Economy", "title": "Will the test inflation rate rise?",
+        "rules": "Yes only if the published rate rises from the stated baseline.",
+        "source": "National Statistics Institute", "closes_at": now + 600,
+        "expected_publication_at": now + 900, "latest_determination_at": now + 1800,
+    })
+    assert created.status_code == 200, created.text
+    market_id = created.json()["id"]
+    draft = admin_client.get(f"/api/markets/{market_id}").json()
+    assert draft["status"] == "draft"
+
+    bad_schedule = admin_client.post(f"/api/admin/markets/{market_id}/schedule", json={
+        "opens_at": now + 60, "closes_at": now + 1000,
+    })
+    assert bad_schedule.status_code == 400
+    scheduled = admin_client.post(f"/api/admin/markets/{market_id}/schedule", json={
+        "opens_at": now + 60, "closes_at": now + 500,
+    })
+    assert scheduled.json()["status"] == "scheduled"
+    assert admin_client.post(f"/api/admin/markets/{market_id}/pause").status_code == 409
+    assert admin_client.post(f"/api/admin/markets/{market_id}/open").json()["status"] == "open"
+    assert admin_client.post(f"/api/admin/markets/{market_id}/pause").json()["status"] == "paused"
+    assert admin_client.post(f"/api/admin/markets/{market_id}/pause").status_code == 409
+    assert admin_client.post(f"/api/admin/markets/{market_id}/resume").json()["status"] == "open"
+
+    clarification = admin_client.post(f"/api/admin/markets/{market_id}/clarifications", json={
+        "text": "The comparison is against the prior quarter's official rate.",
+    })
+    assert clarification.status_code == 200
+    assert admin_client.post(f"/api/admin/markets/{market_id}/close").json()["status"] == "closed"
+    details = admin_client.get(f"/api/markets/{market_id}").json()
+    assert details["clarifications"][0]["text"].startswith("The comparison")
+    actions = [entry["action"] for entry in details["audit"]]
+    assert {"market-scheduled", "market-opened", "market-paused", "market-resumed",
+            "market-closed", "clarification-added"}.issubset(actions)
+    con = db.connect(str(tmp_path / "api.db"))
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        con.execute("UPDATE market_audit SET action='tampered' WHERE market_id=?", (market_id,))
+    con.close()
+
+
+def test_close_time_and_latest_date_are_processed_automatically(app, tmp_path):
+    user = client(app, "0781111111")
+    market_id = user.get("/api/markets").json()[0]["id"]
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        con.execute("UPDATE markets SET closes_at=?, latest_determination_at=? WHERE id=?",
+                    (0, 0, market_id))
+    con.close()
+    details = user.get(f"/api/markets/{market_id}").json()
+    assert details["status"] == "closed"
+    assert details["void_due"] == 1
+    assert any(entry["action"] == "latest-determination-date-missed"
+               for entry in details["audit"])
+
+
+def test_late_yes_proposal_must_be_rejected_before_void_can_be_approved(app, tmp_path):
+    proposer, approver = client(app, "0783333333"), client(app, "0784444444")
+    make_admin(proposer, tmp_path, "250783333333")
+    make_admin(approver, tmp_path, "250784444444")
+    market_id = proposer.get("/api/markets").json()[0]["id"]
+    assert proposer.post(f"/api/admin/markets/{market_id}/close").status_code == 200
+    proposal = {
+        "outcome": "yes", "observed_value": "Reported before deadline",
+        "source_url": "https://example.org/old-result",
+        "evidence_copy": "Evidence captured before the determination deadline",
+    }
+    first = proposer.post(f"/api/admin/markets/{market_id}/determine", json=proposal)
+    assert first.status_code == 200
+    assert proposer.post(f"/api/admin/markets/{market_id}/determine", json=proposal).status_code == 409
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        con.execute("UPDATE markets SET latest_determination_at=0 WHERE id=?", (market_id,))
+    con.close()
+    approve = approver.post(
+        f"/api/admin/markets/{market_id}/determinations/{first.json()['id']}/approve")
+    assert approve.status_code == 409
+    con = db.connect(str(tmp_path / "api.db"))
+    assert con.execute("SELECT void_due FROM markets WHERE id=?", (market_id,)).fetchone()[0] == 1
+    con.close()
+    rejected = approver.post(
+        f"/api/admin/markets/{market_id}/determinations/{first.json()['id']}/reject",
+        json={"reason": "Latest determination date has passed; propose Void"},
+    )
+    assert rejected.status_code == 200
+    proposal["outcome"] = "void"
+    second = proposer.post(f"/api/admin/markets/{market_id}/determine", json=proposal)
+    assert second.status_code == 200, second.text
+    approved = approver.post(
+        f"/api/admin/markets/{market_id}/determinations/{second.json()['id']}/approve")
+    assert approved.status_code == 200, approved.text
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        con.execute("UPDATE determinations SET dispute_until=0 WHERE id=?", (second.json()["id"],))
+    con.close()
+    assert proposer.get(f"/api/markets/{market_id}").json()["status"] == "voided"
+
+
+def test_settlement_adjustment_requires_second_admin_and_preserves_ledger(app, tmp_path):
+    user, proposer, approver = (
+        client(app, "0781111111"), client(app, "0783333333"), client(app, "0784444444"))
+    make_admin(proposer, tmp_path, "250783333333")
+    make_admin(approver, tmp_path, "250784444444")
+    market_id = user.get("/api/markets").json()[0]["id"]
+    con = db.connect(str(tmp_path / "api.db"))
+    with db.tx(con):
+        engine.resolve(con, market_id, "void", "Saved official cancellation evidence")
+    con.close()
+    proposed = proposer.post(f"/api/admin/markets/{market_id}/adjustments", json={
+        "user_id": 1, "amount": 25, "reason": "Correct a verified settlement rounding error",
+    })
+    assert proposed.status_code == 200, proposed.text
+    adjustment_id = proposed.json()["id"]
+    assert proposer.post(
+        f"/api/admin/markets/{market_id}/adjustments/{adjustment_id}/approve").status_code == 403
+    before = user.get("/api/me").json()["balance"]
+    approved = approver.post(
+        f"/api/admin/markets/{market_id}/adjustments/{adjustment_id}/approve")
+    assert approved.status_code == 200, approved.text
+    assert user.get("/api/me").json()["balance"] == before + 25
+    correction = proposer.post(f"/api/admin/markets/{market_id}/adjustments", json={
+        "user_id": 1, "amount": -10, "reason": "Reverse an over-correction from the first review",
+    })
+    assert correction.status_code == 200, correction.text
+    correction_id = correction.json()["id"]
+    assert approver.post(
+        f"/api/admin/markets/{market_id}/adjustments/{correction_id}/approve").status_code == 200
+    assert user.get("/api/me").json()["balance"] == before + 15
+    con = db.connect(str(tmp_path / "api.db"))
+    assert con.execute("SELECT SUM(amount) FROM ledger").fetchone()[0] == 0
+    assert con.execute("SELECT SUM(amount) FROM ledger WHERE user_id=1").fetchone()[0] == \
+        con.execute("SELECT balance FROM users WHERE id=1").fetchone()[0]
+    balance_now = con.execute("SELECT balance FROM users WHERE id=1").fetchone()[0]
+    assert engine.reserved(con, 1, 1) <= balance_now
+    yes, no = con.execute("SELECT COALESCE(SUM(yes),0), COALESCE(SUM(no),0) FROM positions").fetchone()
+    collateral = con.execute("SELECT balance FROM system_accounts WHERE name='collateral'").fetchone()[0]
+    assert collateral == yes * 100 == no * 100
+    con.close()

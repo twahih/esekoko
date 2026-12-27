@@ -19,6 +19,7 @@ class Settings:
     fee_per_contract: int = _env("FEE_PER_CONTRACT", 1)  # RWF, per side
     signup_bonus: int = _env("SIGNUP_BONUS", 50_000)     # play money only
     daily_deposit_limit: int = _env("DAILY_DEPOSIT_LIMIT", 100_000)
+    dispute_window_seconds: int = _env("DISPUTE_WINDOW_SECONDS", 86400)
 
     momo_base_url: str = _env("MOMO_BASE_URL", "https://sandbox.momodeveloper.mtn.com")
     momo_target: str = _env("MOMO_TARGET_ENVIRONMENT", "sandbox")
@@ -30,6 +31,8 @@ class Settings:
         if self.fee_per_contract not in (0, 1):
             # A higher fee would break the collateral guarantee in engine.py
             raise RuntimeError("FEE_PER_CONTRACT must be 0 or 1")
+        if self.dispute_window_seconds < 1:
+            raise RuntimeError("DISPUTE_WINDOW_SECONDS must be positive")
         if self.mode == "real":
             problems = []
             if not self.licence_reference:

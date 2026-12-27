@@ -9,11 +9,14 @@ no side and charges RWF 1 per contract per side.
     python -m app.admin demo          # optional: sample traders, INVENTED prices
     uvicorn --factory app.main:create_app --port 8000
 
-Open http://localhost:8000. To get an admin account, register in the app, then:
+Open http://localhost:8000. To get two independent admin accounts, register each in
+the app, then promote each from the same play database:
 
     python -m app.admin make-admin 0781234567
+    python -m app.admin make-admin 0787654321
 
-Use a separate admin account that never trades.
+Keep both admin accounts separate from trading accounts. The first admin proposes a
+result; the second approves it.
 Tests: `python -m pytest`
 
 ## How trading works
@@ -24,8 +27,8 @@ Tests: `python -m pytest`
 - `void` pays RWF 50 per contract.
 
 ## Events, quick bets, and liquidity
-- Related outcomes can be grouped into an event. When an event market is settled Yes,
-  its open sibling markets settle No in the same transaction.
+- Related outcomes can be grouped into an event. Only events explicitly marked
+  mutually exclusive settle sibling markets No when one is settled Yes.
 - Quick bets quote the visible book depth by amount, show estimated cost and payout,
   and execute as immediate-or-cancel at the submitted maximum price. The quote is
   indicative; the max price is enforced by the matcher.
@@ -33,9 +36,49 @@ Tests: `python -m pytest`
   amount after the RWF 1 fee. Any unfilled quantity does not become an open order.
 - An admin can configure and enable a play-money market maker in the account page.
   It uses the normal order book and a funded demo account. Its per-market risk cap
-  conservatively counts cumulative contract spend plus fees; it is not a live P&L
-  measure. The global kill switch cancels its open orders. The bot cannot be enabled
-  in real mode.
+  uses worst-case net loss after returns and guaranteed position value; open-order
+  risk is shown as remaining headroom. The global kill switch cancels its open
+  orders. The bot cannot be enabled in real mode.
+
+## Market lifecycle and settlement
+
+- New admin markets start as drafts. Schedule them with an opening and closing time;
+  the worker opens scheduled markets and closes trading at the closing time.
+- Rules, exact Yes conditions, official sources, expected publication, latest
+  determination date, and delay/revision/cancellation policies are shown with the
+  market. Append clarifications rather than editing the original rules.
+- A resolver closes the market, records Yes/No/Void, the observed value, a source
+  URL, and a saved evidence copy. A different admin must approve. Both admins must
+  be free of positions and trade history for the market (and the full event if
+  mutually exclusive).
+- Users who traded can dispute during the default 24-hour window. For a short demo,
+  start with `DISPUTE_WINDOW_SECONDS=120`. Dismissal restarts the window; upheld
+  disputes return the market to closed for a new proposal. Settlement runs
+  automatically once the window expires and is idempotent.
+- Correct Yes/No contracts pay RWF 100; a Void pays RWF 50 per contract on either
+  side. Post-settlement ledger adjustments require a reason and a second admin.
+- Every lifecycle action is recorded in an append-only audit history. Existing open
+  markets remain open during schema migration; legacy resolved outcomes become
+  settled (or voided for a prior Void), preserving evidence and ledger entries.
+
+### Run a full two-admin play-money settlement demo
+
+1. Start with a play database and a short dispute window (PowerShell):
+   `$env:DISPUTE_WINDOW_SECONDS="120"; uvicorn --factory app.main:create_app --port 8000`.
+   Set `ISOKO_DB` in that same shell too if you are using a non-default database; use
+   the same database setting when running the admin promotion command.
+2. Register one trader and two admin accounts. Promote both admins with
+   `python -m app.admin make-admin <phone>`. Do not trade with either admin account.
+3. Sign in as an admin, create an event and market, then open the draft and schedule
+   it. Open it for trading; sign in as the trader and place a limit order or quick
+   bet (configure the play liquidity bot if the book is empty).
+4. Return to the market as an admin and close trading. Propose Yes, No, or Void with
+   the observed value, official URL, and a saved evidence excerpt.
+5. Sign in as the other admin to approve. A user who traded can file a dispute during
+   the displayed countdown. An admin dismisses it to restart the window, or upholds
+   it to return the market to closed for a revised proposal.
+6. After the configured window expires, refresh the market. The background worker
+   settles it once and records the payout and audit entry.
 
 ## Layout
     app/engine.py    matching, collateral, settlement

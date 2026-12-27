@@ -173,7 +173,7 @@ def resolve(con, market_id, outcome, evidence):
     ).fetchone() if market["event_id"] is not None else None
     if outcome == "yes" and event and event["mutually_exclusive"]:
         settled = con.execute(
-            "SELECT 1 FROM markets WHERE event_id=? AND id<>? AND status='resolved' "
+            "SELECT 1 FROM markets WHERE event_id=? AND id<>? AND status='settled' "
             "AND outcome='yes' LIMIT 1", (market["event_id"], market_id)).fetchone()
         if settled:
             raise TradeError("Another market in this event has already been settled")
@@ -195,8 +195,9 @@ def _settle_market(con, market_id, outcome, evidence):
         post(con, -due, "settlement", account="collateral", ref=f"market:{market_id}")
         post(con, due, "settlement", user_id=p["user_id"], ref=f"market:{market_id}")
     con.execute("DELETE FROM positions WHERE market_id=?", (market_id,))
-    con.execute("UPDATE markets SET status='resolved', outcome=?, evidence=? WHERE id=?",
-                (outcome, evidence, market_id))
+    status = "voided" if outcome == "void" else "settled"
+    con.execute("UPDATE markets SET status=?, outcome=?, evidence=? WHERE id=?",
+                (status, outcome, evidence, market_id))
 
 
 def book(con, market_id):

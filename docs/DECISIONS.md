@@ -18,3 +18,16 @@
   current worst-case loss and remaining headroom.
 - Do not claim MTN MoMo, data-source, SMS, identity, or legal verification that has not
   been checked against primary documentation or actually exercised.
+- New markets start as drafts and move through explicit lifecycle endpoints. Market
+  terms are immutable in this phase; clarifications are timestamped append-only rows.
+- Determination evidence is saved as a bounded text copy/excerpt alongside its source
+  URL. File uploads and evidence storage management remain out of scope for Phase 2.
+- Settlement approval is a two-admin workflow with conflict checks across the complete
+  exclusive event. A 24-hour dispute window is the default; `DISPUTE_WINDOW_SECONDS`
+  shortens it for an isolated demo.
+- Lifecycle work is performed by a one-second background worker and also processed
+  synchronously on market reads and trading actions, so due closes and payouts are
+  not dependent on a browser being open.
+- Existing SQLite data is migrated in place: open markets remain open; legacy
+  `resolved` outcomes become `settled`, except `void` outcomes become `voided`.
+  Existing rules and evidence are preserved and receive a migration audit baseline.

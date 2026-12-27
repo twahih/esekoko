@@ -1,4 +1,5 @@
 """HTTP API and static web app."""
+import asyncio
 import datetime as dt
 import hashlib
 import hmac
@@ -8,14 +9,16 @@ import secrets
 import time
 import uuid
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import db, engine, payments, seed
+from . import db, engine, lifecycle, payments, seed
 from .config import Settings
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -78,6 +81,49 @@ class NewMarket(BaseModel):
     source: str = Field(min_length=3, max_length=200)
     closes_at: float
     event_id: int | None = None
+    opens_at: float = 0
+    expected_publication_at: float | None = None
+    latest_determination_at: float | None = None
+    delay_policy: str = Field(default="Follow the published market rules.", max_length=1000)
+    revision_policy: str = Field(
+        default="Use the first official publication unless the rules say otherwise.", max_length=1000)
+    cancellation_policy: str = Field(
+        default="Void if cancelled unless the rules define another outcome.", max_length=1000)
+
+
+class ScheduleMarket(BaseModel):
+    opens_at: float
+    closes_at: float
+
+
+class DeterminationProposal(BaseModel):
+    outcome: str
+    observed_value: str = Field(min_length=1, max_length=1000)
+    source_url: str = Field(min_length=8, max_length=2000)
+    evidence_copy: str = Field(min_length=10, max_length=20_000)
+
+
+class Clarification(BaseModel):
+    text: str = Field(min_length=5, max_length=2000)
+
+
+class Dispute(BaseModel):
+    reason: str = Field(min_length=10, max_length=2000)
+
+
+class DisputeDecision(BaseModel):
+    action: str
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class ReviewReason(BaseModel):
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class Adjustment(BaseModel):
+    user_id: int
+    amount: int = Field(ge=-5_000_000, le=5_000_000)
+    reason: str = Field(min_length=10, max_length=1000)
 
 
 class NewEvent(BaseModel):
@@ -98,11 +144,6 @@ class LiquidityMarket(BaseModel):
 
 class LiquiditySwitch(BaseModel):
     enabled: bool
-
-
-class Resolution(BaseModel):
-    outcome: str
-    evidence: str = Field(min_length=10, max_length=1000)
 
 
 def normalise_phone(raw):
@@ -135,7 +176,22 @@ def create_app(settings=None):
     db.init(s.db_path, s.mode)
     seed.markets(s.db_path)
     pay = payments.provider(s)
-    app = FastAPI(title="Isoko", docs_url=None if s.mode == "real" else "/docs", redoc_url=None)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        task = asyncio.create_task(lifecycle_worker())
+        app.state.lifecycle_task = task
+        try:
+            yield
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    app = FastAPI(title="Isoko", docs_url=None if s.mode == "real" else "/docs",
+                  redoc_url=None, lifespan=lifespan)
     attempts = defaultdict(deque)
 
     @app.exception_handler(engine.TradeError)
@@ -170,6 +226,47 @@ def create_app(settings=None):
         if not user["is_admin"]:
             raise HTTPException(403, "Admins only")
         return user
+
+    def lifecycle_tick(con):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+
+    def market_scope(con, market_id):
+        market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+        if not market:
+            raise HTTPException(404, "No such market")
+        event = con.execute("SELECT * FROM events WHERE id=?", (market["event_id"],)).fetchone() \
+            if market["event_id"] is not None else None
+        if event and event["mutually_exclusive"]:
+            ids = [row["id"] for row in con.execute(
+                "SELECT id FROM markets WHERE event_id=?", (event["id"],)).fetchall()]
+        else:
+            ids = [market_id]
+        return market, event, ids
+
+    def has_traded(con, user_id, market_ids):
+        placeholders = ",".join("?" for _ in market_ids)
+        return bool(con.execute(
+            f"SELECT 1 FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
+            f"WHERE o.user_id=? AND o.market_id IN ({placeholders}) LIMIT 1",
+            [user_id, *market_ids]).fetchone())
+
+    def has_position(con, user_id, market_ids):
+        placeholders = ",".join("?" for _ in market_ids)
+        return bool(con.execute(
+            f"SELECT 1 FROM positions WHERE user_id=? AND market_id IN ({placeholders}) "
+            "AND (yes>0 OR no>0) LIMIT 1", [user_id, *market_ids]).fetchone())
+
+    async def lifecycle_worker():
+        while True:
+            con = db.connect(s.db_path)
+            try:
+                lifecycle_tick(con)
+            except Exception:
+                log.exception("market lifecycle worker failed")
+            finally:
+                con.close()
+            await asyncio.sleep(1)
 
     def throttle(key, limit=8, window=300):
         q = attempts[key]
@@ -206,11 +303,16 @@ def create_app(settings=None):
         volume = con.execute("SELECT COALESCE(SUM(qty),0) FROM trades WHERE market_id=?",
                              (m["id"],)).fetchone()[0]
         status = "closed" if m["status"] == "open" and m["closes_at"] <= time.time() else m["status"]
-        event = con.execute("SELECT title FROM events WHERE id=?", (m["event_id"],)).fetchone() \
+        event = con.execute("SELECT title, mutually_exclusive FROM events WHERE id=?",
+                            (m["event_id"],)).fetchone() \
             if m["event_id"] is not None else None
-        return {**{k: m[k] for k in ("id", "event_id", "category", "title", "rules", "source", "closes_at",
-                                     "outcome", "evidence")},
+        return {**{k: m[k] for k in (
+                    "id", "event_id", "category", "title", "rules", "source", "closes_at",
+                    "open_at", "expected_publication_at", "latest_determination_at",
+                    "delay_policy", "revision_policy", "cancellation_policy", "void_due",
+                    "outcome", "evidence")},
                 "event_title": event["title"] if event else None,
+                "event_mutually_exclusive": bool(event["mutually_exclusive"]) if event else False,
                 "status": status, "volume": volume, "last": last[0] if last else None,
                 # cheapest price available right now = 100 - best bid on the other side
                 "ask_yes": 100 - b["no"][0][0] if b["no"] else None,
@@ -218,27 +320,77 @@ def create_app(settings=None):
 
     @app.get("/api/markets")
     def list_markets(con=Depends(conn)):
-        rows = con.execute("SELECT * FROM markets ORDER BY status, closes_at").fetchall()
+        lifecycle_tick(con)
+        rows = con.execute("SELECT * FROM markets WHERE status<>'draft' ORDER BY status, closes_at").fetchall()
         return [market_view(con, m) for m in rows]
 
     @app.get("/api/events")
     def list_events(con=Depends(conn)):
+        lifecycle_tick(con)
         events = con.execute("SELECT * FROM events ORDER BY id DESC").fetchall()
         return [{**{k: event[k] for k in ("id", "category", "title", "description")},
                  "mutually_exclusive": bool(event["mutually_exclusive"]),
                  "markets": [market_view(con, market) for market in con.execute(
-                     "SELECT * FROM markets WHERE event_id=? ORDER BY id", (event["id"],)).fetchall()]}
+                     "SELECT * FROM markets WHERE event_id=? AND status<>'draft' ORDER BY id",
+                     (event["id"],)).fetchall()]}
                 for event in events]
 
     @app.get("/api/markets/{market_id}")
-    def get_market(market_id: int, con=Depends(conn)):
+    def get_market(market_id: int, request: Request, con=Depends(conn)):
+        lifecycle_tick(con)
         m = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
         if not m:
             raise HTTPException(404, "No such market")
+        viewer = con.execute(
+            "SELECT u.id, u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id "
+            "WHERE s.token_hash=? AND s.expires>?",
+            (sha(request.cookies.get("session", "")), time.time())).fetchone()
+        is_admin = bool(viewer and viewer["is_admin"])
         history = con.execute("SELECT yes_price, created FROM trades WHERE market_id=? "
                               "ORDER BY id DESC LIMIT 200", (market_id,)).fetchall()
+        determination = con.execute(
+            "SELECT d.*, p.name AS proposer_name, a.name AS approver_name "
+            "FROM determinations d JOIN users p ON p.id=d.proposer_id "
+            "LEFT JOIN users a ON a.id=d.approver_id "
+            "WHERE d.market_id=? ORDER BY d.id DESC LIMIT 1",
+            (market_id,)).fetchone()
+        disputes_sql = (
+            "SELECT d.*, u.name AS user_name FROM disputes d JOIN users u ON u.id=d.user_id "
+            "WHERE d.market_id=?"
+        )
+        disputes_args = [market_id]
+        if viewer and not is_admin:
+            disputes_sql += " AND d.user_id=?"
+            disputes_args.append(viewer["id"])
+        elif not viewer:
+            disputes_sql += " AND 1=0"
+        disputes_sql += " ORDER BY d.id DESC"
+        adjustments_sql = "SELECT * FROM settlement_adjustments WHERE market_id=?"
+        adjustments_args = [market_id]
+        if viewer and not is_admin:
+            adjustments_sql += " AND user_id=?"
+            adjustments_args.append(viewer["id"])
+        elif not viewer:
+            adjustments_sql += " AND 1=0"
+        adjustments_sql += " ORDER BY id DESC"
+        audit = [dict(r) for r in con.execute(
+            "SELECT a.*, u.name AS actor_name FROM market_audit a "
+            "LEFT JOIN users u ON u.id=a.actor_id WHERE a.market_id=? "
+            "ORDER BY a.id DESC LIMIT 50", (market_id,)).fetchall()]
+        if not is_admin:
+            audit = [{k: row[k] for k in ("id", "action", "from_status", "to_status", "created")}
+                     for row in audit]
         return {**market_view(con, m), "book": engine.book(con, market_id),
-                "history": [[r["created"], r["yes_price"]] for r in reversed(history)]}
+                "history": [[r["created"], r["yes_price"]] for r in reversed(history)],
+                "determination": dict(determination) if determination else None,
+                "disputes": [dict(r) for r in con.execute(disputes_sql, disputes_args).fetchall()],
+                "adjustments": [dict(r) for r in con.execute(
+                    adjustments_sql, adjustments_args).fetchall()],
+                "clarifications": [dict(r) for r in con.execute(
+                    "SELECT c.*, u.name AS author_name FROM market_clarifications c "
+                    "JOIN users u ON u.id=c.author_id WHERE c.market_id=? ORDER BY c.id",
+                    (market_id,)).fetchall()],
+                "audit": audit}
 
     # ---------- account ----------
     @app.post("/api/register")
@@ -291,7 +443,7 @@ def create_app(settings=None):
                               "ORDER BY id DESC LIMIT 40", (uid,)).fetchall()
         pending = con.execute("SELECT id, direction, amount, status FROM payments WHERE user_id=? "
                               "ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
-        return {**{k: user[k] for k in ("name", "phone", "balance", "kyc_status", "deposit_limit",
+        return {**{k: user[k] for k in ("id", "name", "phone", "balance", "kyc_status", "deposit_limit",
                                         "excluded_until", "is_admin")},
                 "available": user["balance"] - engine.reserved(con, uid, s.fee_per_contract),
                 "positions": [dict(r) for r in positions], "orders": [dict(r) for r in orders],
@@ -349,6 +501,7 @@ def create_app(settings=None):
     @app.post("/api/orders")
     def order(body: Order, user=Depends(current), con=Depends(conn)):
         with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             may_play(fresh)
             result = engine.place_order(con, user["id"], body.market_id, body.side, body.price,
@@ -359,6 +512,7 @@ def create_app(settings=None):
     @app.post("/api/quick-bets")
     def quick_bet(body: QuickBet, user=Depends(current), con=Depends(conn)):
         with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             may_play(fresh)
             quote = engine.quote_buy(con, body.market_id, body.side, body.amount,
@@ -380,6 +534,7 @@ def create_app(settings=None):
     @app.post("/api/positions/cashout")
     def cashout(body: Cashout, user=Depends(current), con=Depends(conn)):
         with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             may_play(fresh)
             engine.quote_cashout(con, user["id"], body.market_id, body.side,
@@ -498,8 +653,13 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets")
     def new_market(body: NewMarket, user=Depends(admin), con=Depends(conn)):
-        if body.category not in seed.CATEGORIES or body.closes_at <= time.time():
-            raise HTTPException(400, "Pick a valid category and a future closing time")
+        if (body.category not in seed.CATEGORIES or body.closes_at <= time.time()
+                or body.closes_at <= body.opens_at
+                or (body.expected_publication_at is not None
+                    and body.expected_publication_at < body.closes_at)
+                or (body.latest_determination_at is not None
+                    and body.latest_determination_at < body.closes_at)):
+            raise HTTPException(400, "Pick a valid category and ordered future market times")
         with db.tx(con):
             if body.event_id is not None:
                 event = con.execute("SELECT category FROM events WHERE id=?", (body.event_id,)).fetchone()
@@ -508,11 +668,17 @@ def create_app(settings=None):
                 if event["category"] != body.category:
                     raise HTTPException(400, "Market and event categories must match")
                 if con.execute(
-                    "SELECT 1 FROM markets WHERE event_id=? AND status='resolved' LIMIT 1",
+                    "SELECT 1 FROM markets WHERE event_id=? AND status IN ('settled','voided') LIMIT 1",
                     (body.event_id,)).fetchone():
                     raise HTTPException(400, "Cannot add a market to a settled event")
-            return {"id": seed.insert(con, body.category, body.title, body.rules, body.source,
-                                      body.closes_at, body.event_id)}
+            market_id = seed.insert(
+                con, body.category, body.title, body.rules.strip(), body.source.strip(),
+                body.closes_at, body.event_id, status="draft", open_at=body.opens_at,
+                expected_publication_at=body.expected_publication_at,
+                latest_determination_at=body.latest_determination_at,
+                delay_policy=body.delay_policy.strip(), revision_policy=body.revision_policy.strip(),
+                cancellation_policy=body.cancellation_policy.strip())
+            return {"id": market_id, "status": "draft"}
 
     @app.post("/api/admin/events")
     def new_event(body: NewEvent, user=Depends(admin), con=Depends(conn)):
@@ -525,6 +691,359 @@ def create_app(settings=None):
                 (body.category, body.title, body.description.strip(),
                  int(body.mutually_exclusive), time.time())).lastrowid
         return {"id": event_id}
+
+    @app.get("/api/admin/markets")
+    def admin_markets(user=Depends(admin), con=Depends(conn)):
+        lifecycle_tick(con)
+        return [market_view(con, row) for row in con.execute(
+            "SELECT * FROM markets ORDER BY status, closes_at").fetchall()]
+
+    @app.post("/api/admin/markets/{market_id}/schedule")
+    def schedule_market(market_id: int, body: ScheduleMarket, user=Depends(admin), con=Depends(conn)):
+        now = time.time()
+        if body.opens_at < now or body.closes_at <= body.opens_at:
+            raise HTTPException(400, "Opening must be now or later, and before closing")
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] != "draft":
+                raise HTTPException(409, "Only a draft market can be scheduled")
+            if (market["expected_publication_at"] is not None
+                    and market["expected_publication_at"] < body.closes_at):
+                raise HTTPException(400, "Market must close before the expected result publication")
+            con.execute(
+                "UPDATE markets SET open_at=?, closes_at=?, latest_determination_at=MAX("
+                "COALESCE(latest_determination_at,0),?,COALESCE(expected_publication_at,0)) WHERE id=?",
+                (body.opens_at, body.closes_at, body.closes_at, market_id))
+            lifecycle.transition(con, market_id, "draft", "scheduled", "market-scheduled",
+                                 user["id"], {"opens_at": body.opens_at, "closes_at": body.closes_at})
+        return {"status": "scheduled"}
+
+    @app.post("/api/admin/markets/{market_id}/open")
+    def open_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] != "scheduled" or market["closes_at"] <= time.time():
+                raise HTTPException(409, "Market is not ready to open")
+            lifecycle.transition(con, market_id, "scheduled", "open", "market-opened",
+                                 user["id"], {"opened_at": time.time()})
+        return {"status": "open"}
+
+    @app.post("/api/admin/markets/{market_id}/pause")
+    def pause_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] != "open":
+                raise HTTPException(409, "Only an open market can be paused")
+            lifecycle.transition(con, market_id, "open", "paused", "market-paused", user["id"])
+        return {"status": "paused"}
+
+    @app.post("/api/admin/markets/{market_id}/resume")
+    def resume_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] != "paused":
+                raise HTTPException(409, "Only a paused market can resume")
+            lifecycle.transition(con, market_id, "paused", "open", "market-resumed", user["id"])
+        return {"status": "open"}
+
+    @app.post("/api/admin/markets/{market_id}/close")
+    def close_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] == "closed":
+                return {"status": "closed"}
+            if market["status"] not in ("draft", "scheduled", "open", "paused"):
+                raise HTTPException(409, "Market cannot be closed from its current state")
+            con.execute("UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
+                        (market_id,))
+            lifecycle.transition(con, market_id, market["status"], "closed", "market-closed",
+                                 user["id"], {"closed_at": time.time()})
+        return {"status": "closed"}
+
+    @app.post("/api/admin/markets/{market_id}/clarifications")
+    def add_clarification(market_id: int, body: Clarification,
+                          user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] in lifecycle.FINAL_STATES:
+                raise HTTPException(409, "Settled market rules cannot be changed")
+            now = time.time()
+            clarification_id = con.execute(
+                "INSERT INTO market_clarifications (market_id, author_id, text, created) "
+                "VALUES (?,?,?,?)", (market_id, user["id"], body.text.strip(), now)).lastrowid
+            lifecycle.audit(con, market_id, "clarification-added", market["status"],
+                            market["status"], user["id"], {"clarification_id": clarification_id})
+        return {"id": clarification_id}
+
+    @app.post("/api/admin/markets/{market_id}/determine")
+    def propose_determination(market_id: int, body: DeterminationProposal,
+                              user=Depends(admin), con=Depends(conn)):
+        if body.outcome not in ("yes", "no", "void"):
+            raise HTTPException(400, "Outcome must be yes, no or void")
+        parsed_url = urlparse(body.source_url)
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            raise HTTPException(400, "Evidence source must be an HTTP(S) URL")
+        lifecycle_tick(con)
+        with db.tx(con):
+            market, event, market_ids = market_scope(con, market_id)
+            if market["status"] != "closed":
+                raise HTTPException(409, "Only a closed market can be determined")
+            if market["void_due"] and body.outcome != "void":
+                raise HTTPException(409, "This market is past its latest determination date; propose Void")
+            if has_position(con, user["id"], market_ids) or has_traded(con, user["id"], market_ids):
+                raise HTTPException(403, "Admins who hold or have traded this market/event cannot determine it")
+            active_market = con.execute(
+                "SELECT 1 FROM determinations WHERE market_id=? "
+                "AND status IN ('proposed','approved','disputed') LIMIT 1", (market_id,)).fetchone()
+            if active_market:
+                raise HTTPException(409, "This market already has an active determination")
+            if event and event["mutually_exclusive"]:
+                active = con.execute(
+                    "SELECT 1 FROM determinations d JOIN markets m ON m.id=d.market_id "
+                    "WHERE m.event_id=? AND m.id<>? "
+                    "AND d.status IN ('proposed','approved','disputed') LIMIT 1",
+                    (event["id"], market_id)).fetchone()
+                if active:
+                    raise HTTPException(409, "Another determination is active for this event")
+                siblings = con.execute(
+                    "SELECT id, status FROM markets WHERE event_id=? AND id<>?",
+                    (event["id"], market_id)).fetchall()
+                for sibling in siblings:
+                    if sibling["status"] in lifecycle.FINAL_STATES:
+                        continue
+                    if sibling["status"] in ("determined", "disputed"):
+                        raise HTTPException(409, "A sibling market already has an active determination")
+                    if sibling["status"] != "closed":
+                        con.execute(
+                            "UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
+                            (sibling["id"],))
+                        lifecycle.transition(con, sibling["id"], sibling["status"], "closed",
+                                             "exclusive-event-market-closed", user["id"])
+            now = time.time()
+            determination_id = con.execute(
+                "INSERT INTO determinations (market_id,outcome,observed_value,source_url,evidence_copy,"
+                "proposer_id,status,proposed_at) VALUES (?,?,?,?,?,?,'proposed',?)",
+                (market_id, body.outcome, body.observed_value.strip(), body.source_url,
+                 body.evidence_copy.strip(), user["id"], now)).lastrowid
+            lifecycle.audit(con, market_id, "determination-proposed", "closed", "closed",
+                            user["id"], {"determination_id": determination_id,
+                                         "outcome": body.outcome})
+        return {"id": determination_id, "status": "proposed"}
+
+    @app.post("/api/admin/markets/{market_id}/determinations/{determination_id}/reject")
+    def reject_determination(market_id: int, determination_id: int, body: ReviewReason,
+                             user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            market, event, market_ids = market_scope(con, market_id)
+            determination = con.execute(
+                "SELECT * FROM determinations WHERE id=? AND market_id=? AND status='proposed'",
+                (determination_id, market_id)).fetchone()
+            if not determination:
+                raise HTTPException(409, "No proposed determination to reject")
+            if determination["proposer_id"] == user["id"]:
+                raise HTTPException(403, "A different admin must review this determination")
+            if (has_position(con, user["id"], market_ids)
+                    or has_traded(con, user["id"], market_ids)
+                    or has_position(con, determination["proposer_id"], market_ids)
+                    or has_traded(con, determination["proposer_id"], market_ids)):
+                raise HTTPException(403, "Neither admin may hold or have traded this market/event")
+            con.execute("UPDATE determinations SET status='rejected' WHERE id=?",
+                        (determination_id,))
+            lifecycle.audit(con, market_id, "determination-rejected", market["status"],
+                            market["status"], user["id"],
+                            {"determination_id": determination_id, "reason": body.reason.strip()})
+        return {"status": "rejected"}
+
+    @app.post("/api/admin/markets/{market_id}/determinations/{determination_id}/approve")
+    def approve_determination(market_id: int, determination_id: int,
+                              user=Depends(admin), con=Depends(conn)):
+        lifecycle_tick(con)
+        with db.tx(con):
+            market, event, market_ids = market_scope(con, market_id)
+            determination = con.execute(
+                "SELECT * FROM determinations WHERE id=? AND market_id=?",
+                (determination_id, market_id)).fetchone()
+            if not determination or determination["status"] != "proposed":
+                raise HTTPException(409, "No proposed determination to approve")
+            if determination["proposer_id"] == user["id"]:
+                raise HTTPException(403, "A different admin must approve this determination")
+            if market["status"] != "closed":
+                raise HTTPException(409, "Market must be closed before approval")
+            if market["void_due"] and determination["outcome"] != "void":
+                raise HTTPException(409, "This market is past its latest determination date; approve Void only")
+            if (has_position(con, user["id"], market_ids) or has_traded(con, user["id"], market_ids)
+                    or has_position(con, determination["proposer_id"], market_ids)
+                    or has_traded(con, determination["proposer_id"], market_ids)):
+                raise HTTPException(403, "Neither admin may hold or have traded this market/event")
+            if event and event["mutually_exclusive"] and determination["outcome"] == "yes":
+                winner = con.execute(
+                    "SELECT 1 FROM markets WHERE event_id=? AND id<>? AND status IN ('settled','voided') "
+                    "AND outcome='yes' LIMIT 1", (event["id"], market_id)).fetchone()
+                if winner:
+                    raise HTTPException(409, "A sibling event outcome is already Yes")
+            now = time.time()
+            dispute_until = now + s.dispute_window_seconds
+            con.execute(
+                "UPDATE determinations SET approver_id=?, approved_at=?, dispute_until=?, status='approved' "
+                "WHERE id=?", (user["id"], now, dispute_until, determination_id))
+            lifecycle.transition(con, market_id, "closed", "determined", "determination-approved",
+                                 user["id"], {"determination_id": determination_id,
+                                              "dispute_until": dispute_until})
+        return {"status": "determined", "dispute_until": dispute_until}
+
+    @app.post("/api/markets/{market_id}/disputes")
+    def file_dispute(market_id: int, body: Dispute,
+                     user=Depends(current), con=Depends(conn)):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market, event, market_ids = market_scope(con, market_id)
+            if market["status"] not in ("determined", "disputed"):
+                raise HTTPException(409, "There is no determination open for dispute")
+            determination = con.execute(
+                "SELECT * FROM determinations WHERE market_id=? AND status IN ('approved','disputed') "
+                "ORDER BY id DESC LIMIT 1", (market_id,)).fetchone()
+            if not determination or determination["dispute_until"] <= time.time():
+                raise HTTPException(409, "The dispute window has closed")
+            traded = has_traded(con, user["id"], market_ids if event and event["mutually_exclusive"]
+                                else [market_id])
+            if not traded:
+                raise HTTPException(403, "Only users who traded this market/event can dispute")
+            if con.execute(
+                    "SELECT 1 FROM disputes WHERE determination_id=? AND user_id=? LIMIT 1",
+                    (determination["id"], user["id"])).fetchone():
+                raise HTTPException(409, "You have already disputed this determination")
+            dispute_id = con.execute(
+                "INSERT INTO disputes (market_id,determination_id,user_id,reason,created) "
+                "VALUES (?,?,?,?,?)",
+                (market_id, determination["id"], user["id"], body.reason.strip(), time.time())).lastrowid
+            con.execute("UPDATE determinations SET status='disputed' WHERE id=?",
+                        (determination["id"],))
+            if market["status"] == "determined":
+                lifecycle.transition(con, market_id, "determined", "disputed",
+                                     "determination-disputed", user["id"],
+                                     {"dispute_id": dispute_id})
+            else:
+                lifecycle.audit(con, market_id, "additional-dispute-filed",
+                                "disputed", "disputed", user["id"],
+                                {"dispute_id": dispute_id})
+        return {"id": dispute_id, "status": "disputed"}
+
+    @app.post("/api/admin/markets/{market_id}/disputes/{dispute_id}")
+    def decide_dispute(market_id: int, dispute_id: int, body: DisputeDecision,
+                       user=Depends(admin), con=Depends(conn)):
+        if body.action not in ("dismiss", "uphold"):
+            raise HTTPException(400, "Action must be dismiss or uphold")
+        with db.tx(con):
+            dispute = con.execute(
+                "SELECT * FROM disputes WHERE id=? AND market_id=? AND status='open'",
+                (dispute_id, market_id)).fetchone()
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not dispute or not market or market["status"] != "disputed":
+                raise HTTPException(409, "No open dispute for this market")
+            determination = con.execute(
+                "SELECT * FROM determinations WHERE id=?", (dispute["determination_id"],)).fetchone()
+            now = time.time()
+            if body.action == "uphold":
+                con.execute(
+                    "UPDATE disputes SET status='upheld', resolved_by=?, resolved_at=? "
+                    "WHERE determination_id=? AND status='open'",
+                    (user["id"], now, determination["id"]))
+                con.execute("UPDATE determinations SET status='rejected' WHERE id=?",
+                            (determination["id"],))
+                lifecycle.transition(con, market_id, "disputed", "closed", "dispute-upheld",
+                                     user["id"], {"reason": body.reason.strip(),
+                                                  "determination_id": determination["id"]})
+            else:
+                con.execute(
+                    "UPDATE disputes SET status='dismissed', resolved_by=?, resolved_at=? WHERE id=?",
+                    (user["id"], now, dispute_id))
+                remaining = con.execute(
+                    "SELECT 1 FROM disputes WHERE determination_id=? AND status='open' LIMIT 1",
+                    (determination["id"],)).fetchone()
+                if not remaining:
+                    deadline = now + s.dispute_window_seconds
+                    con.execute(
+                        "UPDATE determinations SET status='approved', dispute_until=? WHERE id=?",
+                        (deadline, determination["id"]))
+                    lifecycle.transition(con, market_id, "disputed", "determined",
+                                         "dispute-dismissed", user["id"],
+                                         {"reason": body.reason.strip(), "dispute_until": deadline})
+                else:
+                    lifecycle.audit(con, market_id, "dispute-dismissed", "disputed", "disputed",
+                                    user["id"], {"reason": body.reason.strip(),
+                                                 "dispute_id": dispute_id})
+        return {"status": "resolved"}
+
+    @app.post("/api/admin/markets/{market_id}/adjustments")
+    def propose_adjustment(market_id: int, body: Adjustment,
+                           user=Depends(admin), con=Depends(conn)):
+        if body.amount == 0:
+            raise HTTPException(400, "Adjustment amount cannot be zero")
+        with db.tx(con):
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market or market["status"] not in lifecycle.FINAL_STATES:
+                raise HTTPException(409, "Adjustments are only available after settlement")
+            if not con.execute("SELECT 1 FROM users WHERE id=?", (body.user_id,)).fetchone():
+                raise HTTPException(404, "No such user")
+            adjustment_id = con.execute(
+                "INSERT INTO settlement_adjustments (market_id,user_id,amount,reason,proposer_id,created) "
+                "VALUES (?,?,?,?,?,?)",
+                (market_id, body.user_id, body.amount, body.reason.strip(), user["id"], time.time())
+            ).lastrowid
+            lifecycle.audit(con, market_id, "ledger-adjustment-proposed",
+                            market["status"], market["status"], user["id"],
+                            {"adjustment_id": adjustment_id, "user_id": body.user_id,
+                             "amount": body.amount, "reason": body.reason.strip()})
+        return {"id": adjustment_id, "status": "proposed"}
+
+    @app.post("/api/admin/markets/{market_id}/adjustments/{adjustment_id}/approve")
+    def approve_adjustment(market_id: int, adjustment_id: int,
+                           user=Depends(admin), con=Depends(conn)):
+        with db.tx(con):
+            adjustment = con.execute(
+                "SELECT * FROM settlement_adjustments WHERE id=? AND market_id=? AND status='proposed'",
+                (adjustment_id, market_id)).fetchone()
+            if not adjustment:
+                raise HTTPException(409, "No proposed adjustment to approve")
+            if adjustment["proposer_id"] == user["id"]:
+                raise HTTPException(403, "A different admin must approve the adjustment")
+            fresh = con.execute("SELECT balance FROM users WHERE id=?",
+                                (adjustment["user_id"],)).fetchone()
+            if adjustment["amount"] < 0 and (
+                    fresh["balance"] + adjustment["amount"] <
+                    engine.reserved(con, adjustment["user_id"], s.fee_per_contract)):
+                raise HTTPException(400, "Adjustment would make funds backing open orders unavailable")
+            ref = f"adjustment:{adjustment_id}"
+            db.post(con, adjustment["amount"], "settlement-adjustment",
+                    user_id=adjustment["user_id"], ref=ref)
+            db.post(con, -adjustment["amount"], "settlement-adjustment",
+                    account="external", ref=ref)
+            now = time.time()
+            con.execute(
+                "UPDATE settlement_adjustments SET status='approved', approver_id=?, approved_at=? "
+                "WHERE id=?", (user["id"], now, adjustment_id))
+            market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+            lifecycle.audit(con, market_id, "ledger-adjustment-approved",
+                            market["status"], market["status"], user["id"],
+                            {"adjustment_id": adjustment_id, "amount": adjustment["amount"]})
+        return {"status": "approved"}
 
     def ensure_maker_user(con):
         row = con.execute("SELECT id FROM users WHERE is_bot=1 LIMIT 1").fetchone()
@@ -551,10 +1070,8 @@ def create_app(settings=None):
         for row in configs:
             item = dict(row)
             item["loss_used"] = engine.worst_case_loss(con, row["user_id"], row["market_id"])
-            reserved_risk = con.execute(
-                "SELECT COALESCE(SUM(remaining*(price+?)),0) FROM orders "
-                "WHERE user_id=? AND market_id=? AND status='open'",
-                (s.fee_per_contract, row["user_id"], row["market_id"])).fetchone()[0]
+            reserved_risk = engine.liquidity_risk_reserved(
+                con, row["user_id"], row["market_id"], s.fee_per_contract)
             item["remaining_headroom"] = max(
                 0, row["max_loss"] - item["loss_used"] - reserved_risk)
             markets.append(item)
@@ -609,42 +1126,6 @@ def create_app(settings=None):
                 for row in con.execute("SELECT market_id FROM market_makers").fetchall():
                     engine.refresh_liquidity(con, row["market_id"], s.fee_per_contract)
         return {"enabled": body.enabled}
-
-    @app.post("/api/admin/markets/{market_id}/close")
-    def close_market(market_id: int, user=Depends(admin), con=Depends(conn)):
-        with db.tx(con):
-            con.execute("UPDATE markets SET closes_at=MIN(closes_at, ?) WHERE id=? AND status='open'",
-                        (time.time(), market_id))
-            con.execute("UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'", (market_id,))
-        return {"ok": True}
-
-    @app.post("/api/admin/markets/{market_id}/resolve")
-    def resolve(market_id: int, body: Resolution, user=Depends(admin), con=Depends(conn)):
-        with db.tx(con):
-            market = con.execute("SELECT event_id FROM markets WHERE id=?", (market_id,)).fetchone()
-            if not market:
-                raise HTTPException(404, "No such market")
-            scope = [market_id]
-            if market["event_id"] is not None:
-                event = con.execute(
-                    "SELECT mutually_exclusive FROM events WHERE id=?", (market["event_id"],)
-                ).fetchone()
-                if event and event["mutually_exclusive"]:
-                    scope = [r["id"] for r in con.execute(
-                        "SELECT id FROM markets WHERE event_id=?", (market["event_id"],)).fetchall()]
-            placeholders = ",".join("?" for _ in scope)
-            params = [user["id"], *scope]
-            position_conflict = con.execute(
-                f"SELECT 1 FROM positions WHERE user_id=? AND market_id IN ({placeholders}) "
-                "AND (yes>0 OR no>0) LIMIT 1", params).fetchone()
-            trade_conflict = con.execute(
-                f"SELECT 1 FROM trades t JOIN orders o ON o.id=t.taker_order OR o.id=t.maker_order "
-                f"WHERE o.user_id=? AND o.market_id IN ({placeholders}) LIMIT 1", params).fetchone()
-            if position_conflict or trade_conflict:
-                raise HTTPException(
-                    403, "Admins who hold or have traded this market/event cannot settle it")
-            engine.resolve(con, market_id, body.outcome, body.evidence)
-        return {"ok": True}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

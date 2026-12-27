@@ -42,13 +42,24 @@
 
 ### Phase 2 — Contract lifecycle and settlement
 
-- Add versioned market rules, lifecycle transitions, close-time enforcement, event
-  audit history, and append-only clarifications.
-- Add determination evidence, two-person approval, conflict-of-interest checks,
-  configurable disputes, idempotent settlement, overdue-market alerts, and
-  reasoned post-settlement adjustment workflows.
-- Preserve existing data and keep settlement and all ledger movements atomic.
-- Add tests for every transition and settlement/permission boundary.
+- Added draft, scheduled, open, paused, closed, determined, disputed, settled, and
+  voided lifecycle states. The worker opens scheduled markets, closes at close time,
+  flags missed determination dates, and settles after the configured dispute window.
+- Market terms, exact Yes condition, official source, expected publication, latest
+  determination date, and delay/revision/cancellation policies are shown to users.
+  Terms are not editable; append-only clarifications preserve later context.
+- Added evidence-backed Yes/No/Void proposals and different-admin approvals.
+  Proposers and approvers are blocked for positions or trade history in the market,
+  including any sibling of an explicitly exclusive event.
+- Added traded-user disputes, admin decisions, countdown display, idempotent payouts,
+  append-only audit history, and two-admin reasoned ledger adjustments.
+- SQLite upgrades preserve existing balances, ledger rows, open markets, outcomes,
+  and evidence; legacy resolved outcomes map to settled or voided. The migration
+  baseline is recorded in market audit history.
+- Tests cover lifecycle transitions, dispute and approval boundaries,
+  payout/adjustment invariants, exclusive and independent events, and legacy data
+  migration. Browser validation exercised the two-admin proposal/approval/dispute
+  flow at desktop and 360px phone width.
 
 ### Phase 3 — User interface
 

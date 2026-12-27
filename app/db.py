@@ -22,7 +22,10 @@ CREATE TABLE IF NOT EXISTS markets (
   id INTEGER PRIMARY KEY, event_id INTEGER, category TEXT NOT NULL, title TEXT NOT NULL,
   rules TEXT NOT NULL, source TEXT NOT NULL, closes_at REAL NOT NULL,
   status TEXT NOT NULL DEFAULT 'open', outcome TEXT, evidence TEXT,
-  created REAL NOT NULL);
+  created REAL NOT NULL, open_at REAL NOT NULL DEFAULT 0,
+  expected_publication_at REAL, latest_determination_at REAL,
+  delay_policy TEXT NOT NULL DEFAULT '', revision_policy TEXT NOT NULL DEFAULT '',
+  cancellation_policy TEXT NOT NULL DEFAULT '', void_due INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, market_id INTEGER NOT NULL,
   side TEXT NOT NULL CHECK (side IN ('yes','no')),
@@ -58,6 +61,36 @@ CREATE TABLE IF NOT EXISTS market_makers (
   inventory_cap INTEGER NOT NULL CHECK (inventory_cap BETWEEN 1 AND 100000),
   max_loss INTEGER NOT NULL CHECK (max_loss BETWEEN 1 AND 100000000),
   loss_used INTEGER NOT NULL DEFAULT 0 CHECK (loss_used >= 0));
+CREATE TABLE IF NOT EXISTS determinations (
+  id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, outcome TEXT NOT NULL
+    CHECK (outcome IN ('yes','no','void')), observed_value TEXT NOT NULL,
+  source_url TEXT NOT NULL, evidence_copy TEXT NOT NULL, proposer_id INTEGER NOT NULL,
+  approver_id INTEGER, status TEXT NOT NULL DEFAULT 'proposed',
+  proposed_at REAL NOT NULL, approved_at REAL, dispute_until REAL);
+CREATE INDEX IF NOT EXISTS ix_determination_market ON determinations (market_id, id);
+CREATE TABLE IF NOT EXISTS disputes (
+  id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, determination_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+  created REAL NOT NULL, resolved_by INTEGER, resolved_at REAL);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_one_open_dispute_per_user
+  ON disputes (determination_id, user_id) WHERE status='open';
+CREATE TABLE IF NOT EXISTS market_clarifications (
+  id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, author_id INTEGER NOT NULL,
+  text TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS market_audit (
+  id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, actor_id INTEGER,
+  action TEXT NOT NULL, from_status TEXT, to_status TEXT, details TEXT NOT NULL,
+  created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_market_audit ON market_audit (market_id, id);
+CREATE TRIGGER IF NOT EXISTS market_audit_no_update BEFORE UPDATE ON market_audit
+  BEGIN SELECT RAISE(ABORT, 'market audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS market_audit_no_delete BEFORE DELETE ON market_audit
+  BEGIN SELECT RAISE(ABORT, 'market audit is append-only'); END;
+CREATE TABLE IF NOT EXISTS settlement_adjustments (
+  id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount != 0), reason TEXT NOT NULL,
+  proposer_id INTEGER NOT NULL, approver_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL, approved_at REAL);
 """
 
 
@@ -87,6 +120,18 @@ def init(path, mode):
     market_columns = {row["name"] for row in con.execute("PRAGMA table_info(markets)")}
     if "event_id" not in market_columns:
         con.execute("ALTER TABLE markets ADD COLUMN event_id INTEGER REFERENCES events(id)")
+    additions = {
+        "open_at": "REAL NOT NULL DEFAULT 0",
+        "expected_publication_at": "REAL",
+        "latest_determination_at": "REAL",
+        "delay_policy": "TEXT NOT NULL DEFAULT ''",
+        "revision_policy": "TEXT NOT NULL DEFAULT ''",
+        "cancellation_policy": "TEXT NOT NULL DEFAULT ''",
+        "void_due": "INTEGER NOT NULL DEFAULT 0",
+    }
+    for name, declaration in additions.items():
+        if name not in market_columns:
+            con.execute(f"ALTER TABLE markets ADD COLUMN {name} {declaration}")
     user_columns = {row["name"] for row in con.execute("PRAGMA table_info(users)")}
     if "is_bot" not in user_columns:
         con.execute("ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0")
@@ -97,6 +142,29 @@ def init(path, mode):
         con.execute("INSERT OR IGNORE INTO system_accounts VALUES ('collateral', 0), ('fees', 0)")
         con.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?)", (mode,))
         con.execute("INSERT OR IGNORE INTO meta VALUES ('liquidity_bot_enabled', '0')")
+        con.execute(
+            "UPDATE markets SET status=CASE WHEN outcome='void' THEN 'voided' ELSE 'settled' END "
+            "WHERE status='resolved'")
+        con.execute(
+            "UPDATE markets SET latest_determination_at=closes_at+5184000 "
+            "WHERE latest_determination_at IS NULL")
+        con.execute(
+            "UPDATE markets SET delay_policy='Follow the existing published market rules.' "
+            "WHERE delay_policy=''")
+        con.execute(
+            "UPDATE markets SET revision_policy='Follow the existing published market rules.' "
+            "WHERE revision_policy=''")
+        con.execute(
+            "UPDATE markets SET cancellation_policy='Follow the existing published market rules.' "
+            "WHERE cancellation_policy=''")
+        for market in con.execute(
+            "SELECT id, status FROM markets WHERE NOT EXISTS "
+            "(SELECT 1 FROM market_audit a WHERE a.market_id=markets.id)"
+        ).fetchall():
+            con.execute(
+                "INSERT INTO market_audit (market_id, action, from_status, to_status, details, created) "
+                "VALUES (?,'migration-baseline',NULL,?,'{}',?)",
+                (market["id"], market["status"], time.time()))
     stored = con.execute("SELECT value FROM meta WHERE key='mode'").fetchone()[0]
     con.close()
     if stored != mode:
