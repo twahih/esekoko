@@ -318,8 +318,21 @@ def create_app(settings=None):
     pay = payments.provider(s)
     next_backup = time.time() + s.backup_interval_seconds
 
+    def reset_data_source_jobs_for_startup():
+        con = db.connect(s.db_path)
+        try:
+            now = time.time()
+            con.execute(
+                "UPDATE sync_jobs SET next_run=?,lease_owner=NULL,lease_expiry=NULL "
+                "WHERE job_type='live'",
+                (now,))
+            con.commit()
+        finally:
+            con.close()
+
     @asynccontextmanager
     async def lifespan(app):
+        reset_data_source_jobs_for_startup()
         task = asyncio.create_task(lifecycle_worker())
         app.state.lifecycle_task = task
         try:
@@ -591,7 +604,7 @@ def create_app(settings=None):
                     "INSERT INTO sync_jobs "
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
                     "VALUES (?,?,?,?,NULL,NULL)",
-                    (source["id"], "live", 900, now + 900))
+                    (source["id"], "live", 900, now))
                 con.execute(
                     "INSERT INTO sync_jobs "
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
@@ -610,6 +623,29 @@ def create_app(settings=None):
             started = time.time()
             try:
                 payload = sportscore.live()
+                today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+                used = source["requests_used_today"] if source["request_day"] == today else 0
+                if used + 1 > source["request_limit"]:
+                    with db.tx(con):
+                        con.execute(
+                            "UPDATE data_sources SET health='paused',last_error=?,updated=? WHERE id=?",
+                            ("Request budget exhausted", time.time(), source["id"]))
+                        con.execute(
+                            "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
+                            "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                            (time.time(), used + 1, today, time.time(), source["id"]))
+                        con.execute(
+                            "UPDATE sync_jobs SET schedule_seconds=?,next_run=?,"
+                            "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
+                            (900, time.time() + 900, job["id"]))
+                        con.execute(
+                            "INSERT INTO sync_runs "
+                            "(source_id,job_type,started,ended,outcome,http_status,"
+                            "requests_used,error) "
+                            "VALUES (?,?,?,?,?,?,?,?)",
+                            (source["id"], "scheduled-live", started, time.time(),
+                             "budget_exhausted", 429, 0, "Request budget exhausted"))
+                    continue
                 records = [
                     r for r in sportscore.normalize_matches(payload)
                     if any(m.get("url") == r["provider_ref"]
@@ -658,6 +694,9 @@ def create_app(settings=None):
                          "success", 200, 1, len(records)))
             except Exception as exc:
                 with db.tx(con):
+                    con.execute(
+                        "UPDATE data_sources SET health='error',last_error=?,updated=? WHERE id=?",
+                        (str(exc)[:500], time.time(), source["id"]))
                     con.execute(
                         "UPDATE sync_jobs SET next_run=?,lease_owner=NULL,"
                         "lease_expiry=NULL WHERE id=?",

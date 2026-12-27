@@ -326,6 +326,57 @@ def test_scheduled_sportscore_job_is_created_and_history(tmp_path, monkeypatch):
     assert job["next_run"] > time.time()
 
 
+def test_lifespan_scheduler_runs_once_then_waits_60_seconds(tmp_path, monkeypatch):
+    path = str(tmp_path / "lifespan.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "sportscore",
+        "name": "SportScore NBA",
+        "enabled": True,
+        "config": {"competition_slug": "national-basketball-association"},
+        "request_limit": 3000,
+    })
+    source_id = created.json()["id"]
+    calls = []
+
+    def live():
+        calls.append(time.time())
+        return {
+            "matches": [{
+                "home": "Houston Rockets", "away": "Oklahoma City Thunder",
+                "home_score": "74", "away_score": "76", "status": "live",
+                "status_text": "3rd quarter", "time": "2026-12-27T20:30:00+00:00",
+                "url": "/basketball/match/houston-rockets-vs-oklahoma-city-thunder/",
+                "competition_slug": "national-basketball-association",
+                "home_slug": "houston-rockets", "away_slug": "oklahoma-city-thunder",
+            }]
+        }
+
+    monkeypatch.setattr(sportscore, "live", live)
+    with TestClient(app):
+        time.sleep(1.5)
+    con = db.connect(path)
+    runs = con.execute(
+        "SELECT * FROM sync_runs WHERE source_id=? AND job_type='scheduled-live'",
+        (source_id,)).fetchall()
+    job = con.execute(
+        "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='live'",
+        (source_id,)).fetchone()
+    con.close()
+    assert len(calls) == 1
+    assert len(runs) == 1
+    assert runs[0]["requests_used"] == 1
+    assert job["schedule_seconds"] == 60
+
+
+
+
 def test_scheduled_live_job_uses_60_seconds_for_nba_live(monkeypatch):
     payload = {
         "matches": [{
