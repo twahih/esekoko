@@ -36,7 +36,7 @@ def test_api_errors_include_stable_codes(app):
     assert invalid.json()["code"] == "invalid_request"
 
 
-def test_react_client_is_served_at_root_and_legacy_is_preserved(app, tmp_path, monkeypatch):
+def test_react_client_is_served_at_root_and_legacy_is_removed(app, tmp_path, monkeypatch):
     dist = tmp_path / "dist"
     (dist / "assets").mkdir(parents=True)
     (dist / "index.html").write_text("<main>Esekoko React</main>", encoding="utf-8")
@@ -47,7 +47,9 @@ def test_react_client_is_served_at_root_and_legacy_is_preserved(app, tmp_path, m
     assert "Esekoko React" in browser.get("/").text
     assert "Esekoko React" in browser.get("/events/42").text
     assert browser.get("/assets/client.js").text == "export const app = true;"
-    assert 'id="view"' in browser.get("/legacy").text
+    assert browser.get("/legacy").status_code == 404
+    assert browser.get("/legacy/#/account").status_code == 404
+    assert browser.get("/static/app.js").status_code == 404
     missing_api = browser.get("/api/missing")
     assert missing_api.status_code == 404
     assert missing_api.json()["code"] == "not_found"

@@ -54,12 +54,6 @@ export default defineConfig({
     fs: { allow: [fileURLToPath(new URL("..", import.meta.url))] },
     proxy: {
       "/api": { target: apiTarget, changeOrigin: true },
-      "/legacy": {
-        target: apiTarget,
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/legacy/, "") || "/",
-      },
-      "/static": { target: apiTarget, changeOrigin: true },
       "/brand-logo": { target: apiTarget, changeOrigin: true },
       "/brand-assets": { target: apiTarget, changeOrigin: true },
     },

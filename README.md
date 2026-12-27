@@ -86,7 +86,7 @@ Tests: `python -m pytest`
     app/payments.py  fake provider and MTN MoMo
     app/db.py        schema and money ledger
     app/seed.py      launch markets
-    static/          web app
+    frontend/        React/TypeScript production client
 
 ## MoMo sandbox
 Set PAYMENT_PROVIDER=momo, and for each of COLLECTION and DISBURSEMENT set

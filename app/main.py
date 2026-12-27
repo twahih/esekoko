@@ -1,4 +1,4 @@
-"""HTTP API and static web app."""
+"""HTTP API and React web app."""
 import asyncio
 import base64
 import csv
@@ -27,7 +27,6 @@ from pydantic import BaseModel, Field
 from . import branding, db, engine, lifecycle, payments, seed
 from .config import Settings
 
-STATIC = Path(__file__).resolve().parent.parent / "static"
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 log = logging.getLogger("isoko")
 
@@ -1993,16 +1992,9 @@ def create_app(settings=None):
 
     app.mount("/brand-logo", StaticFiles(directory=branding.BRAND_LOGO_DIRECTORY),
               name="brand-logo")
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
-
     @app.get("/brand-assets/tokens.css")
     def brand_tokens():
         return FileResponse(branding.BRAND_DIRECTORY / "tokens.css", media_type="text/css")
-
-    @app.get("/legacy", include_in_schema=False)
-    @app.get("/legacy/{legacy_path:path}", include_in_schema=False)
-    def legacy_client(legacy_path=""):
-        return FileResponse(STATIC / "index.html")
 
     @app.get("/")
     def index():
@@ -2013,7 +2005,9 @@ def create_app(settings=None):
 
     @app.get("/{path:path}", include_in_schema=False)
     def frontend_client(path: str):
-        if path == "api" or path.startswith("api/"):
+        if (path == "api" or path.startswith("api/")
+                or path == "legacy" or path.startswith("legacy/")
+                or path == "static" or path.startswith("static/")):
             raise HTTPException(404, "Not found")
         dist_root = FRONTEND_DIST.resolve()
         candidate = (dist_root / path).resolve()

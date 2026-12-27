@@ -40,17 +40,14 @@
 - Kinyarwanda (`rw`) is the default locale. English and French use the same keyed
   locale structure; new Kinyarwanda and French copy remains explicitly marked for
   fluent-speaker review.
-- The new React client is served at `/`; the existing static client stays available
-  at `/legacy` until the replacement completes the same bet, cash-out, dispute, and
-  payout walkthrough.
 - The React client uses real API event/market data, including quotes and prices.
   Seed titles and rules use the supplied locale files, while existing database
   content is backfilled and preserved by a migration.
 - Database-localized event/market titles, rules and clarifications are published only
   when all three locales are complete. The CSV tool records review state separately
   from content completeness.
-- The React client is served at `/`, while `/legacy` remains available for the
-  existing static client and admin screens until a later release removes it.
+- The React client is the only client and is served at `/`. `/legacy` and the
+  obsolete static-client assets are removed.
 - Desktop and 360px phone layouts were checked for all three locales, both themes,
   home, event, bet-sheet and portfolio screens. The isolated two-admin demo also
   passed quick bet, cash-out, limit order, propose, approve, dispute, background
@@ -58,8 +55,7 @@
 
 ## Phase 4 admin portal choices
 
-- The React admin portal is served at `/admin`; `/legacy` remains available for
-  the existing static client and is not removed in this phase.
+- The React admin portal is served at `/admin`; it is the only admin UI.
 - Existing `is_admin` accounts migrate to the `owner` role, preserving existing
   operator access. New role checks are server-side and owner always retains full
   access. `read_only` is intentionally view-only.

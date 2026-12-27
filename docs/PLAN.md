@@ -77,20 +77,21 @@
   preserving migrations, publish validation, and reviewed-status CSV export/import.
 - Added RW/EN/FR UI strings and lifecycle labels. New Kinyarwanda and French copy is
   marked for fluent-speaker review.
-- Preserved the existing static client at `/legacy`. The React client is served at
-  `/`; unknown `/api` paths return JSON rather than falling through to the SPA.
+- The React client is the only client and is served at `/`; unknown `/api` paths
+  return JSON rather than falling through to the SPA. `/legacy` and the obsolete
+  static client assets have been removed.
 - Browser validation covered 360px phone and desktop layouts, all three locales,
-  both themes, home/event/bet-sheet/portfolio, and the legacy admin language tabs.
+  both themes, home/event/bet-sheet/portfolio and the current admin portal.
   The isolated two-admin walkthrough exercised quick bet, cash-out, limit order,
   propose, approve, dispute, background expiry, and payout. No horizontal overflow
   was observed in the checked layouts.
-- The full suite now passes 76 tests. The React production build, legacy JavaScript
-  syntax check, and translation CLI help check also pass.
+- The full suite now passes 79 tests. The React production build and translation
+  CLI help check also pass.
 
 ### Phase 4 — Admin portal — complete
 
-- Added a separate `/admin/login` and responsive `/admin` React portal while keeping
-  the existing `/legacy` admin client available.
+- Added a separate `/admin/login` and responsive `/admin` React portal. The React
+  client is now the only user and admin UI.
 - Added server-enforced roles: owner, market creator, resolver, support, finance,
   and read-only. Existing admin accounts migrate to owner; admin accounts cannot
   use the normal user login or trade.

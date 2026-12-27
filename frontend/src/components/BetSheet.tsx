@@ -212,7 +212,7 @@ export function BetSheet({
             ) : !signedIn ? (
               <div className="ticket-message">
                 <p>{t("trade.signIn")}</p>
-                <a href="/legacy/#/login">{t("nav.signIn")}</a>
+                <a href="/login">{t("nav.signIn")}</a>
               </div>
             ) : maxPrice === null ? (
               <p className="ticket-message">{t("trade.depthEmpty")}</p>
@@ -266,7 +266,7 @@ export function BetSheet({
             ) : !signedIn ? (
               <div className="ticket-message">
                 <p>{t("trade.signIn")}</p>
-                <a href="/legacy/#/login">{t("nav.signIn")}</a>
+                <a href="/login">{t("nav.signIn")}</a>
               </div>
             ) : (
               <>
