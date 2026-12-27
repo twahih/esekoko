@@ -27,6 +27,116 @@ def phase6_auth(con):
             con.execute(f"ALTER TABLE users ADD COLUMN {name} {declaration}")
 
 
+@migration(2, "data-source-framework")
+def data_source_framework(con):
+    statements = """
+    CREATE TABLE IF NOT EXISTS data_sources (
+      id INTEGER PRIMARY KEY,
+      source_key TEXT NOT NULL,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      config_encrypted TEXT NOT NULL,
+      health TEXT NOT NULL DEFAULT 'unknown',
+      last_success REAL,
+      last_error TEXT,
+      requests_used_today INTEGER NOT NULL DEFAULT 0,
+      request_day TEXT,
+      created REAL NOT NULL,
+      updated REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sync_jobs (
+      id INTEGER PRIMARY KEY,
+      source_id INTEGER NOT NULL,
+      job_type TEXT NOT NULL,
+      schedule_seconds INTEGER NOT NULL,
+      next_run REAL NOT NULL,
+      lease_owner TEXT,
+      lease_expiry REAL,
+      FOREIGN KEY(source_id) REFERENCES data_sources(id)
+    );
+    CREATE TABLE IF NOT EXISTS sync_runs (
+      id INTEGER PRIMARY KEY,
+      source_id INTEGER NOT NULL,
+      job_type TEXT NOT NULL,
+      started REAL NOT NULL,
+      ended REAL,
+      outcome TEXT,
+      http_status INTEGER,
+      requests_used INTEGER NOT NULL DEFAULT 0,
+      records_changed INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      FOREIGN KEY(source_id) REFERENCES data_sources(id)
+    );
+    CREATE TABLE IF NOT EXISTS raw_payloads (
+      id INTEGER PRIMARY KEY,
+      run_id INTEGER,
+      url TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      body TEXT NOT NULL,
+      fetched REAL NOT NULL,
+      FOREIGN KEY(run_id) REFERENCES sync_runs(id)
+    );
+    CREATE TABLE IF NOT EXISTS teams (
+      id INTEGER PRIMARY KEY,
+      sport TEXT NOT NULL,
+      league TEXT NOT NULL,
+      name TEXT NOT NULL,
+      abbreviation TEXT,
+      provider_ref TEXT,
+      updated REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS games (
+      id INTEGER PRIMARY KEY,
+      sport TEXT NOT NULL,
+      league TEXT NOT NULL,
+      provider_ref TEXT,
+      home_team_id INTEGER,
+      away_team_id INTEGER,
+      status TEXT,
+      start_time REAL,
+      home_score TEXT,
+      away_score TEXT,
+      updated REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS standings (
+      id INTEGER PRIMARY KEY,
+      sport TEXT NOT NULL,
+      league TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      updated REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS external_ids (
+      source TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      provider_id TEXT NOT NULL,
+      entity_id INTEGER NOT NULL,
+      PRIMARY KEY(source, entity_type, provider_id)
+    );
+    CREATE TABLE IF NOT EXISTS observations (
+      id INTEGER PRIMARY KEY,
+      series_code TEXT NOT NULL,
+      period TEXT,
+      value TEXT,
+      unit TEXT,
+      published REAL,
+      source TEXT NOT NULL,
+      updated REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS market_links (
+      id INTEGER PRIMARY KEY,
+      market_id INTEGER NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id INTEGER,
+      outcome TEXT,
+      comparison TEXT,
+      series_code TEXT
+    );
+    """
+    for statement in statements.split(";"):
+        if statement.strip():
+            con.execute(statement)
+
+
 def run(con):
     con.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations "

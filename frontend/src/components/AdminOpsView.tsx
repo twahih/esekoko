@@ -164,6 +164,19 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const [totpCode, setTotpCode] = useState('');
   const [connectorRegistry, setConnectorRegistry] = useState<BackendConnectorDefinition[]>([]);
   const [connectors, setConnectors] = useState<BackendConnectorInstance[]>([]);
+  const [dataSources, setDataSources] = useState<Array<{
+    id: number;
+    source_key: string;
+    name: string;
+    enabled: boolean;
+    health: string;
+    last_success: number | null;
+    last_error: string | null;
+  }>>([]);
+  const [dataSourceRegistry, setDataSourceRegistry] = useState<Record<string, {
+    name: string;
+    schema: Array<{ key: string; label: string; type: string; required?: boolean }>;
+  }>>({});
   const [connectorProposals, setConnectorProposals] = useState<BackendConnectorProposal[]>([]);
   const [selectedConnectorRuns, setSelectedConnectorRuns] = useState<{
     connectorId: number;
@@ -252,6 +265,17 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       services.core.adminGetWebhooks(),
       services.core.adminGetApiKeys(),
     ]);
+    try {
+      const dataSourcesRes = await services.http.get<{
+        registry: Record<string, { name: string; schema: Array<{ key: string; label: string; type: string; required?: boolean }> }>;
+        instances: typeof dataSources;
+      }>('/api/admin/data-sources');
+      setDataSourceRegistry(dataSourcesRes.registry);
+      setDataSources(dataSourcesRes.instances);
+    } catch {
+      setDataSourceRegistry({});
+      setDataSources([]);
+    }
     if (connRes.ok && connRes.data) {
       setConnectorRegistry(connRes.data.registry);
       setConnectors(connRes.data.instances);
@@ -1997,6 +2021,86 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               </section>
             )}
           </div>
+
+          <section className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)]">
+            <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
+              <div className="text-sm font-extrabold text-[var(--text)]">
+                Data sources
+              </div>
+              {dataSourceRegistry.dummy && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await services.http.post('/api/admin/data-sources', {
+                        source_key: 'dummy',
+                        name: 'Dummy source',
+                        enabled: true,
+                        config: { label: 'Framework check', api_token: 'demo-only' },
+                      });
+                      await loadIntegrations();
+                      onNotify('Dummy data source created.');
+                    } catch (error) {
+                      onNotify(error instanceof Error ? error.message : 'Could not create data source.');
+                    }
+                  }}
+                  className="h-8 rounded-[6px] bg-[var(--primary)] px-3 text-[11px] font-bold text-[var(--on-primary)]"
+                >
+                  Add dummy
+                </button>
+              )}
+            </div>
+            {dataSources.length === 0 ? (
+              <div className="px-5 py-5 text-xs text-[var(--muted)]">
+                No framework data sources configured.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--line)]">
+                {dataSources.map((source) => (
+                  <div key={source.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+                    <div className="text-xs">
+                      <div className="font-bold text-[var(--text)]">{source.name}</div>
+                      <div className="text-[var(--muted)]">
+                        {source.source_key} · {source.health}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await services.http.post(`/api/admin/data-sources/${source.id}/test`);
+                            await loadIntegrations();
+                            onNotify('Data source test passed.');
+                          } catch (error) {
+                            onNotify(error instanceof Error ? error.message : 'Test failed.');
+                          }
+                        }}
+                        className="h-7 rounded-[6px] border border-[var(--line)] px-2.5 text-[11px] font-bold"
+                      >
+                        Test
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await services.http.post(`/api/admin/data-sources/${source.id}/sync`);
+                            await loadIntegrations();
+                            onNotify('Dummy sync completed.');
+                          } catch (error) {
+                            onNotify(error instanceof Error ? error.message : 'Sync failed.');
+                          }
+                        }}
+                        className="h-7 rounded-[6px] border border-[var(--line)] px-2.5 text-[11px] font-bold"
+                      >
+                        Sync now
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
           {/* Data Connectors */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.2fr_1fr]">

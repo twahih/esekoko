@@ -39,7 +39,7 @@ def test_csrf_headers_health_and_request_id(tmp_path):
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "healthy"
-    assert health.json()["database"]["schema_version"] == 1
+    assert health.json()["database"]["schema_version"] == 2
 
 
 def test_phone_verification_and_password_reset(tmp_path):
@@ -103,7 +103,7 @@ def test_versioned_migration_preserves_existing_user(tmp_path):
     con.close()
     assert user["balance"] == 50000
     assert user["phone_verified"] == 0
-    assert version == 1
+    assert version == 2
 
 
 def test_backup_and_restore_round_trip(tmp_path):

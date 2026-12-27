@@ -83,6 +83,58 @@ def test_connector_registry_redacts_secrets_and_proposes_raw_result(tmp_path, mo
     assert proposals[0]["raw_response"] == '{"data":{"value":22.0}}'
 
 
+def test_reusable_data_source_framework_dummy(tmp_path):
+    path = str(tmp_path / "data_sources.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+
+    listed = owner.get("/api/admin/data-sources")
+    assert listed.status_code == 200
+    assert "dummy" in listed.json()["registry"]
+
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "dummy",
+        "name": "Framework dummy",
+        "enabled": True,
+        "config": {"label": "Framework check", "api_token": "never-return-this"},
+    })
+    assert created.status_code == 200, created.text
+    source_id = created.json()["id"]
+
+    listed = owner.get("/api/admin/data-sources").json()
+    instance = next(row for row in listed["instances"] if row["id"] == source_id)
+    assert "never-return-this" not in str(instance)
+    assert instance["config"]["api_token"] == "********"
+
+    tested = owner.post(f"/api/admin/data-sources/{source_id}/test")
+    assert tested.status_code == 200
+    synced = owner.post(f"/api/admin/data-sources/{source_id}/sync")
+    assert synced.status_code == 200
+    runs = owner.get(f"/api/admin/data-sources/{source_id}/runs").json()
+    assert [run["job_type"] for run in runs] == ["manual", "test"]
+
+
+def test_data_source_routes_require_admin(tmp_path):
+    path = str(tmp_path / "data_sources_permissions.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    client = TestClient(app)
+    client.post("/api/register", json={
+        "phone": "0789999000", "name": "Regular User",
+        "password": "password1", "adult": True,
+    })
+    assert client.get("/api/admin/data-sources").status_code in (401, 403)
+
+
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):
     path = str(tmp_path / "integrations.db")
     app = main.create_app(Settings(

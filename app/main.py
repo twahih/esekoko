@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import backups, branding, connectors, db, engine, lifecycle, payments, seed
+from . import backups, branding, connectors, db, engine, lifecycle, payments, seed, sources
 from .config import Settings
 from .logging import configure_logging
 
@@ -104,6 +104,13 @@ class ConnectorSave(BaseModel):
 class ConnectorUpdate(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     enabled: bool
+    config: dict
+
+
+class DataSourceSave(BaseModel):
+    source_key: str
+    name: str = Field(min_length=2, max_length=100)
+    enabled: bool = False
     config: dict
 
 
@@ -1349,6 +1356,96 @@ def create_app(settings=None):
             "registry": connectors.registry(),
             "instances": [connector_view(row) for row in rows],
         }
+
+    @app.get("/api/admin/data-sources")
+    def admin_data_sources(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        rows = con.execute(
+            "SELECT * FROM data_sources ORDER BY name").fetchall()
+        instances = []
+        for row in rows:
+            definition = sources.REGISTRY[row["source_key"]]
+            config = connectors.decrypt_config(
+                row["config_encrypted"], s.connector_secret_key)
+            for key in definition["secret_fields"]:
+                if key in config:
+                    config[key] = "********"
+            instances.append({
+                "id": row["id"], "source_key": row["source_key"], "name": row["name"],
+                "enabled": bool(row["enabled"]), "config": config,
+                "health": row["health"], "last_success": row["last_success"],
+                "last_error": row["last_error"],
+                "requests_used_today": row["requests_used_today"],
+            })
+        return {"registry": sources.registry(), "instances": instances}
+
+    @app.post("/api/admin/data-sources")
+    def save_data_source(body: DataSourceSave,
+                         user=Depends(admin_roles("owner")), con=Depends(conn)):
+        try:
+            config = sources.normalize_config(body.source_key, body.config)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        now = time.time()
+        with db.tx(con):
+            source_id = con.execute(
+                "INSERT INTO data_sources "
+                "(source_key,name,enabled,config_encrypted,health,created,updated) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (body.source_key, body.name.strip(), int(body.enabled),
+                 connectors.encrypt_config(config, s.connector_secret_key),
+                 "unknown", now, now)).lastrowid
+            audit_admin(con, user["id"], "data-source-created", "data_source",
+                        source_id, {"source_key": body.source_key,
+                                    "enabled": body.enabled})
+        return {"id": source_id}
+
+    @app.post("/api/admin/data-sources/{source_id}/test")
+    def test_data_source(source_id: int,
+                         user=Depends(admin_roles("owner")), con=Depends(conn)):
+        row = con.execute("SELECT * FROM data_sources WHERE id=?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such data source")
+        if row["source_key"] != "dummy":
+            raise HTTPException(501, "Provider is not implemented")
+        now = time.time()
+        with db.tx(con):
+            con.execute(
+                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,updated=? "
+                "WHERE id=?", (now, now, source_id))
+            con.execute(
+                "INSERT INTO sync_runs "
+                "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (source_id, "test", now, time.time(), "success", 200, 0, 0))
+        return {"ok": True, "status": "Dummy source is ready"}
+
+    @app.post("/api/admin/data-sources/{source_id}/sync")
+    def sync_data_source(source_id: int,
+                         user=Depends(admin_roles("owner")), con=Depends(conn)):
+        row = con.execute("SELECT * FROM data_sources WHERE id=?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such data source")
+        if row["source_key"] != "dummy":
+            raise HTTPException(501, "Provider is not implemented")
+        now = time.time()
+        with db.tx(con):
+            con.execute(
+                "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,updated=? "
+                "WHERE id=?", (now, now, source_id))
+            con.execute(
+                "INSERT INTO sync_runs "
+                "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (source_id, "manual", now, time.time(), "success", 200, 0, 0))
+        return {"ok": True, "status": "Dummy sync completed"}
+
+    @app.get("/api/admin/data-sources/{source_id}/runs")
+    def data_source_runs(source_id: int,
+                         user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        rows = con.execute(
+            "SELECT * FROM sync_runs WHERE source_id=? ORDER BY id DESC LIMIT 100",
+            (source_id,)).fetchall()
+        return [dict(row) for row in rows]
 
     @app.post("/api/admin/connectors")
     def save_connector(body: ConnectorSave,
