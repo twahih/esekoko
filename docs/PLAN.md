@@ -152,6 +152,47 @@
 - Full suite now passes 87 tests. The React production build and
   `docker compose config` validation pass.
 
+## SportScore NBA connector work
+
+Inspection and approval status: approved 27 December 2026. Work proceeds in
+four review gates: (A) reusable source framework and dummy connector/admin page,
+(B) NBA synchronization and backend API, (C) NBA frontend screens, and (D) NBA
+draft-market integration.
+
+### Pre-code findings
+
+- Baseline backend pytest passes 87 tests.
+- Baseline frontend production build passes and 10 integration tests pass.
+- SportScore's current terms do not explicitly prohibit this play-money
+  integration, but require visible “Powered by SportScore” attribution, lawful
+  use, and prohibit use for match-fixing or illegal gambling jurisdictions.
+- The terms require commercial/SLA review for deployments that cannot display
+  attribution or exceed public limits.
+- Real terms reviewed state approximately 10,000 requests/24h/IP; until a
+  deployed limit is confirmed, the implementation conservatively assumes 1,000
+  requests/day and enables only below an 80% budget.
+- Provider logos are not enabled initially because the reviewed terms do not
+  grant a clear separate logo right.
+- SportScore live data is polled, not pushed.
+
+### A — framework design and migration plan
+
+Create `app/sources/` with a connector contract/registry and Pydantic-style
+configuration. Fetching/storing/scheduling remain framework responsibilities;
+`normalize(payload)` is pure. Add migrations for source configuration/health,
+sync jobs/runs/leases, raw payload deduplication, sports teams/games/
+standings, external IDs, observations and market links. Reuse `app/lifecycle.py`
+or the existing lifespan scheduling loop with database leases. HTTP calls must
+not occur inside SQLite write transactions.
+
+No sports provider is enabled by default. A dummy connector will exercise
+schema-generated admin settings, test/sync controls, run history and secret
+redaction without provider network calls. Frontend form components must not
+need a code change for a later connector type.
+
+Stop at gate A for review. Gate B adds NBA sync/API, gate C adds NBA screens,
+and gate D is separate draft-market work.
+
 ## Execution and acceptance
 
 - Work in phase order. Before closing each implementation phase, run the full test
