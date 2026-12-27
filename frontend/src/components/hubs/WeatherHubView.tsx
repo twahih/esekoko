@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+﻿import React, { useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CloudRain, Star, Sun, Users } from 'lucide-react';
 import { formatKigaliDate, formatNumber, translate, type Locale } from '../../i18n';
 import {
@@ -199,14 +199,14 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                   High
                 </div>
                 <div className="relative mt-0.5 flex items-center justify-between gap-2">
-                  <span className="heading-tight text-[22px] leading-none tabular-nums text-[var(--text)]">
+                  <span className="heading-tight text-[22px] leading-none text-[var(--text)]">
                     {info.highRange}
                   </span>
-                  <span className="flex h-8 min-w-[44px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2 text-xs font-extrabold tabular-nums text-[var(--primary)]">
+                  <span className="flex h-8 min-w-[44px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2 text-xs font-extrabold text-[var(--primary)]">
                     {info.targetProb}%
                   </span>
                 </div>
-                <div className="relative mt-2.5 text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                <div className="relative mt-2.5 text-[11px] font-medium text-[var(--muted)]">
                   Low {info.lowRange} · Rain {info.rainProb}%
                 </div>
               </button>
@@ -275,7 +275,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                 }`}
               >
                 <span>All cities</span>
-                <span className="tabular-nums">{WEATHER_MARKETS.length}</span>
+                <span className="">{WEATHER_MARKETS.length}</span>
               </button>
               {RWANDA_CITIES.map((c) => {
                 const active = selectedCityId === c.id;
@@ -292,7 +292,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                     }`}
                   >
                     <span className="truncate">{c.name}</span>
-                    <span className="tabular-nums">{count}</span>
+                    <span className="">{count}</span>
                   </button>
                 );
               })}
@@ -309,7 +309,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                 <Star className="h-3.5 w-3.5" />
                 <span>{translate(locale, 'kalshi.watchlist')}</span>
               </span>
-              <span className="tabular-nums">{watchlistCount}</span>
+              <span className="">{watchlistCount}</span>
             </button>
           </div>
         </aside>
@@ -418,7 +418,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                               id: selId,
                               kind: 'market',
                               eventTitle: 'Where will it rain across Rwanda this weekend?',
-                              outcomeLabel: `${row.label} ≥ 10 mm`,
+                              outcomeLabel: `${row.label} â‰¥ 10 mm`,
                               teamCode: row.label.slice(0, 3).toUpperCase(),
                               logoSrc: '/assets/companies/meteo.png',
                               logoPad: true,
@@ -446,7 +446,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-3">
-                          <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                          <span className="text-xs font-medium text-[var(--muted)]">
                             {row.mult}
                           </span>
                           <button
@@ -458,7 +458,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                                   id: selId,
                                   kind: 'market',
                                   eventTitle: 'Where will it rain across Rwanda this weekend?',
-                                  outcomeLabel: `${row.label} ≥ 10 mm`,
+                                  outcomeLabel: `${row.label} â‰¥ 10 mm`,
                                   teamCode: row.label.slice(0, 3).toUpperCase(),
                                   logoSrc: '/assets/companies/meteo.png',
                                   logoPad: true,
@@ -470,7 +470,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                                 window.innerWidth < 1024
                               );
                             }}
-                            className={`flex h-8 min-w-[60px] items-center justify-center rounded-full border text-xs font-extrabold tabular-nums transition-colors ${
+                            className={`flex h-8 min-w-[60px] items-center justify-center rounded-full border text-xs font-extrabold transition-colors ${
                               active
                                 ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
                                 : 'border-[var(--primary)]/50 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)]/18'
@@ -488,7 +488,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                 <div className="rounded-[10px] border border-[var(--line)]/70 bg-[var(--surface-subtle)] p-3">
                   <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px] font-bold">
                     {WEATHER_WEEKEND_SERIES.map((s) => (
-                      <span key={s.id} className="inline-flex items-center gap-1.5 tabular-nums">
+                      <span key={s.id} className="inline-flex items-center gap-1.5">
                         <span
                           className="h-2 w-2 rounded-full"
                           style={{ backgroundColor: s.color }}
@@ -567,7 +567,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                       </div>
 
                       <div className="mt-4 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                        <span className="text-[11px] font-medium text-[var(--muted)]">
                           RWF {formatNumber(m.volumeContracts, locale)} vol
                         </span>
                         <div className="flex items-center gap-1.5">
@@ -577,7 +577,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                               e.stopPropagation();
                               onSelectLiveMarket(m, 'yes', window.innerWidth < 1024);
                             }}
-                            className="h-8 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]"
+                            className="h-8 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]"
                           >
                             {translate(locale, 'answer.yes')} {yAsk}%
                           </button>
@@ -587,7 +587,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                               e.stopPropagation();
                               onSelectLiveMarket(m, 'no', window.innerWidth < 1024);
                             }}
-                            className="h-8 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--no)] hover:bg-[var(--no-bg-hover)]"
+                            className="h-8 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold text-[var(--no)] hover:bg-[var(--no-bg-hover)]"
                           >
                             {translate(locale, 'answer.no')} {nAsk}%
                           </button>
@@ -660,7 +660,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2.5">
-                            <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                            <span className="text-xs font-medium text-[var(--muted)]">
                               {formatNbaMultiplier(outcome.prob)}
                             </span>
                             <button
@@ -669,7 +669,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                                 e.stopPropagation();
                                 onSelectPreviewOutcome(sel, window.innerWidth < 1024);
                               }}
-                              className={`flex h-8 min-w-[58px] items-center justify-center rounded-full border text-xs font-extrabold tabular-nums transition-colors ${
+                              className={`flex h-8 min-w-[58px] items-center justify-center rounded-full border text-xs font-extrabold transition-colors ${
                                 active
                                   ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
                                   : 'border-[var(--primary)]/50 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)]/18'
@@ -684,7 +684,7 @@ export const WeatherHubView: React.FC<WeatherHubViewProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between border-t border-[var(--line)]/60 px-4 py-2 text-[11px] font-medium text-[var(--muted)]">
-                    <span className="tabular-nums">
+                    <span className="">
                       RWF {formatNumber(card.volumeContracts, locale)} vol
                     </span>
                     <span className="inline-flex items-center gap-1 text-[10px]">

@@ -8,10 +8,14 @@ import httpx
 
 BASE_URL = "https://sportscore.com"
 ATTRIBUTION = {"text": "Powered by SportScore", "link": "https://sportscore.com/", "required": True}
+LAST_REQUEST_ATTEMPTS = 0
 
 
 def _get(url: str, timeout: float = 12.0, retries: int = 3):
+    global LAST_REQUEST_ATTEMPTS
+    LAST_REQUEST_ATTEMPTS = 0
     for attempt in range(retries):
+        LAST_REQUEST_ATTEMPTS += 1
         try:
             response = httpx.get(
                 url,

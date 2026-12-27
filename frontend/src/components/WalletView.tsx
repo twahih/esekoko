@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { QUICK_DEPOSIT_AMOUNTS, RWANDA_BANKS } from '../constants/payments';
 import { getAvailableCash, getReservedCash } from '../engine';
@@ -45,7 +45,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const [phoneInput, setPhoneInput] = useState(state.user.phone || '078 123 4567');
   const [bankName, setBankName] = useState<string>(RWANDA_BANKS[0]);
   const [bankAccount, setBankAccount] = useState('00040-00123456-78');
-  const [cardNumber, setCardNumber] = useState('4242 •••• •••• 4242');
+  const [cardNumber, setCardNumber] = useState('4242 â€¢â€¢â€¢â€¢ â€¢â€¢â€¢â€¢ 4242');
   const [cardExpiry, setCardExpiry] = useState('08/29');
   const [limitStr, setLimitStr] = useState(String(state.user.dailyDepositLimit));
   const [processing, setProcessing] = useState(false);
@@ -62,11 +62,11 @@ export const WalletView: React.FC<WalletViewProps> = ({
     if (method === 'momo' || method === 'airtel') return phoneInput.trim();
     if (method === 'bank') {
       const tail = bankAccount.replace(/\s+/g, '').slice(-4);
-      return tail ? `${bankName} · ••${tail}` : bankName;
+      return tail ? `${bankName} · â€¢â€¢${tail}` : bankName;
     }
     const digits = cardNumber.replace(/[^0-9]/g, '');
     const tail = digits.slice(-4) || '4242';
-    return `•••• ${tail}`;
+    return `â€¢â€¢â€¢â€¢ ${tail}`;
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -88,7 +88,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       className="mx-auto max-w-4xl space-y-6 pb-24 lg:pb-12"
     >
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -344,7 +344,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 text-xs font-bold tabular-nums ${
+                      className={`shrink-0 text-xs font-bold ${
                         item.amount >= 0 ? 'text-[var(--yes)]' : 'text-[var(--text)]'
                       }`}
                     >

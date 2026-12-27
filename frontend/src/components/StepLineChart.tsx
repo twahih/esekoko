@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+﻿import React, { useMemo, useRef, useState } from 'react';
 import monthsRw from '../locales/months.rw.json';
 import { formatKigaliDate, formatKigaliTime, type Locale } from '../i18n';
 import type { PricePoint } from '../types';
@@ -185,7 +185,7 @@ export const StepLineChart: React.FC<StepLineChartProps> = ({
                   y={y + 3.5}
                   fontSize="10.5"
                   fill="var(--muted)"
-                  className="font-medium tabular-nums"
+                  className="font-medium"
                 >
                   {lvl}%
                 </text>
@@ -272,8 +272,8 @@ export const StepLineChart: React.FC<StepLineChartProps> = ({
                   y={height - 4}
                   fontSize="10.5"
                   fill="var(--muted)"
-                  textAnchor={idx === 0 ? 'start' : 'middle'}
-                  className="font-medium tabular-nums"
+                 textAnchor={idx === 0 ? 'start' : 'middle'}
+                  className="font-medium"
                 >
                   {formatShortChartDate(ts, locale)}
                 </text>

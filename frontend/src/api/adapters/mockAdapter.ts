@@ -1,4 +1,4 @@
-import {
+﻿import {
   cancelUserOrder,
   depositPlayFunds,
   getAvailableCash,
@@ -1287,7 +1287,7 @@ export class MockAdapter implements ExchangeApiAdapter {
       market_id: numId,
       author_id: numericIdFromString(this.getState().user.id, 1),
       author_name: this.getState().user.name,
-      text: text.trim(),
+     text: text.trim(),
       created: Math.floor(Date.now() / 1000),
     });
     this.appendAudit(

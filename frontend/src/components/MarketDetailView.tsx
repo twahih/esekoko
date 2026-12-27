@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -60,7 +60,7 @@ const LIFECYCLE_STEPS = [
 ] as const;
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return '—';
+  if (ask <= 0) return 'â€”';
   const m = PAYOUT / ask;
   return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
 }
@@ -208,7 +208,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="pb-36 lg:pb-12"
     >
       {/* Back button */}
@@ -262,7 +262,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                 >
                   <BellPlus className="h-4 w-4" />
                   {activeAlertCount > 0 && (
-                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[10px] font-bold tabular-nums text-[var(--on-primary)]">
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[10px] font-bold text-[var(--on-primary)]">
                       {activeAlertCount}
                     </span>
                   )}
@@ -292,7 +292,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
           {/* Headline Odds + Chart Legend */}
           <div>
             <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="heading-tight text-[36px] leading-none tabular-nums text-[var(--text)]">
+              <span className="heading-tight text-[36px] leading-none text-[var(--text)]">
                 {market.lastYesPrice}%
               </span>
               <span className="text-sm font-bold text-[var(--yes)]">
@@ -301,14 +301,14 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
               </span>
               {delta !== 0 && (
                 <span
-                  className={`text-xs font-extrabold tabular-nums ${
+                  className={`text-xs font-extrabold ${
                     delta > 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
                   }`}
                 >
-                  {delta > 0 ? `▲ ${delta}` : `▼ ${Math.abs(delta)}`} pts
+                  {delta > 0 ? `â–² ${delta}` : `â–¼ ${Math.abs(delta)}`} pts
                 </span>
               )}
-              <span className="ml-auto text-xs font-medium tabular-nums text-[var(--muted)]">
+              <span className="ml-auto text-xs font-medium text-[var(--muted)]">
                 {formatNumber(market.volumeContracts, locale)} {translate(locale, 'kalshi.volShort')}
               </span>
             </div>
@@ -324,7 +324,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                         style={{ backgroundColor: s.color }}
                       />
                       <span className="text-[var(--muted)]">{s.label}</span>
-                      <span className="font-extrabold tabular-nums text-[var(--text)]">
+                      <span className="font-extrabold text-[var(--text)]">
                         {lastVal}%
                       </span>
                     </div>
@@ -341,7 +341,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                 activeSeriesId={event ? market.id : undefined}
               />
               <div className="mt-3 flex items-center justify-between border-t border-[var(--line)] pt-3">
-                <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                <span className="text-xs font-medium text-[var(--muted)]">
                   {translate(locale, 'chart.chance')}
                 </span>
                 <div className="flex items-center gap-1">
@@ -414,7 +414,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-3">
-                      <div className="text-right tabular-nums">
+                      <div className="text-right">
                         <div className="heading-tight text-lg leading-none text-[var(--text)]">
                           {m.lastYesPrice}%
                         </div>
@@ -424,7 +424,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                               mDelta > 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
                             }`}
                           >
-                            {mDelta > 0 ? `▲ ${mDelta}` : `▼ ${Math.abs(mDelta)}`}
+                            {mDelta > 0 ? `â–² ${mDelta}` : `â–¼ ${Math.abs(mDelta)}`}
                           </div>
                         )}
                       </div>
@@ -438,7 +438,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                             setTicketSide('yes');
                             if (window.innerWidth < 1024) onOpenMobileTicket(m, 'yes', 'buy');
                           }}
-                          className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-[8px] bg-[var(--yes-bg)] px-2.5 text-xs font-bold tabular-nums text-[var(--yes)] transition-colors hover:bg-[var(--yes-bg-hover)] whitespace-nowrap"
+                          className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-[8px] bg-[var(--yes-bg)] px-2.5 text-xs font-bold text-[var(--yes)] transition-colors hover:bg-[var(--yes-bg-hover)] whitespace-nowrap"
                         >
                           <span>{yesWord}</span>
                           <span>{yAsk}</span>
@@ -451,7 +451,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                             setTicketSide('no');
                             if (window.innerWidth < 1024) onOpenMobileTicket(m, 'no', 'buy');
                           }}
-                          className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-[8px] bg-[var(--no-bg)] px-2.5 text-xs font-bold tabular-nums text-[var(--no)] transition-colors hover:bg-[var(--no-bg-hover)] whitespace-nowrap"
+                          className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-[8px] bg-[var(--no-bg)] px-2.5 text-xs font-bold text-[var(--no)] transition-colors hover:bg-[var(--no-bg-hover)] whitespace-nowrap"
                         >
                           <span>{noWord}</span>
                           <span>{nAsk}</span>
@@ -472,12 +472,12 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                   {translate(locale, 'trade.holding')}:
                 </span>
                 {pos.yes > 0 && (
-                  <span className="font-bold tabular-nums text-[var(--yes)]">
+                  <span className="font-bold text-[var(--yes)]">
                     {formatNumber(pos.yes, locale)} {yesWord}
                   </span>
                 )}
                 {pos.no > 0 && (
-                  <span className="font-bold tabular-nums text-[var(--no)]">
+                  <span className="font-bold text-[var(--no)]">
                     {formatNumber(pos.no, locale)} {noWord}
                   </span>
                 )}
@@ -528,7 +528,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                 </button>
               </div>
               {activityTab === 'book' && spread !== null && (
-                <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                <span className="text-[11px] font-medium text-[var(--muted)]">
                   {translate(locale, 'book.spread')}: {spread} RWF
                 </span>
               )}
@@ -564,13 +564,13 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                                 className="pointer-events-none absolute inset-y-0 right-0 bg-[var(--yes-bg)] opacity-75"
                                 style={{ width: `${pct}%` }}
                               />
-                              <span className="relative font-bold tabular-nums text-[var(--yes)]">
+                              <span className="relative font-bold text-[var(--yes)]">
                                 {price} RWF
                               </span>
-                              <span className="relative text-center font-medium tabular-nums text-[var(--muted)]">
+                              <span className="relative text-center font-medium text-[var(--muted)]">
                                 {formatMult(price)}
                               </span>
-                              <span className="relative text-right font-medium tabular-nums text-[var(--text)]">
+                              <span className="relative text-right font-medium text-[var(--text)]">
                                 {qty}
                               </span>
                             </button>
@@ -607,13 +607,13 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                                 className="pointer-events-none absolute inset-y-0 right-0 bg-[var(--no-bg)] opacity-75"
                                 style={{ width: `${pct}%` }}
                               />
-                              <span className="relative font-bold tabular-nums text-[var(--no)]">
+                              <span className="relative font-bold text-[var(--no)]">
                                 {price} RWF
                               </span>
-                              <span className="relative text-center font-medium tabular-nums text-[var(--muted)]">
+                              <span className="relative text-center font-medium text-[var(--muted)]">
                                 {formatMult(price)}
                               </span>
-                              <span className="relative text-right font-medium tabular-nums text-[var(--text)]">
+                              <span className="relative text-right font-medium text-[var(--text)]">
                                 {qty}
                               </span>
                             </button>
@@ -632,7 +632,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
               </>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full tabular-nums text-left text-xs">
                   <thead>
                     <tr className="border-b border-[var(--line)] text-[11px] font-bold text-[var(--muted)]">
                       <th className="px-4 py-2">{translate(locale, 'book.time')}</th>
@@ -644,7 +644,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                   <tbody className="divide-y divide-[var(--line)]/60">
                     {recentTrades.map((tr) => (
                       <tr key={tr.id} className="h-9">
-                        <td className="px-4 tabular-nums text-[var(--muted)]">
+                        <td className="px-4 text-[var(--muted)]">
                           {formatKigaliTime(tr.createdAt)}
                         </td>
                         <td
@@ -654,10 +654,10 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                         >
                           {tr.takerSide === 'yes' ? yesWord : noWord}
                         </td>
-                        <td className="px-4 text-right font-bold tabular-nums text-[var(--text)]">
+                        <td className="px-4 text-right font-bold text-[var(--text)]">
                           {tr.takerSide === 'yes' ? tr.yesPrice : PAYOUT - tr.yesPrice} RWF
                         </td>
-                        <td className="px-4 text-right tabular-nums text-[var(--text)]">{tr.qty}</td>
+                        <td className="px-4 text-right text-[var(--text)]">{tr.qty}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -690,7 +690,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.16 }}
+                   transition={{ duration: 0.16 }}
                     className="overflow-hidden"
                   >
                     <div className="space-y-3 border-t border-[var(--line)]/60 px-4 pb-4 pt-3 text-sm">
@@ -746,7 +746,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.16 }}
+                   transition={{ duration: 0.16 }}
                     className="overflow-hidden"
                   >
                     <div className="space-y-4 border-t border-[var(--line)]/60 px-4 pb-4 pt-3">
@@ -851,7 +851,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                           {governance.audit.slice(0, 5).map((entry) => (
                             <div key={entry.id} className="flex items-center justify-between gap-2">
                               <span className="truncate">{entry.action}</span>
-                              <span className="shrink-0 tabular-nums">
+                              <span className="shrink-0">
                                 {formatKigaliDate(entry.created * 1000, locale)}
                               </span>
                             </div>
@@ -891,7 +891,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
                         </div>
                       </div>
                     </div>
-                    <span className="heading-tight shrink-0 text-sm tabular-nums text-[var(--text)]">
+                    <span className="heading-tight shrink-0 text-sm text-[var(--text)]">
                       {rm.lastYesPrice}%
                     </span>
                   </button>
@@ -923,7 +923,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenMobileTicket(market, 'yes', 'buy')}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--yes-bg)] text-sm font-bold tabular-nums text-[var(--yes)] transition-colors active:scale-[0.98]"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--yes-bg)] text-sm font-bold text-[var(--yes)] transition-colors active:scale-[0.98]"
           >
             <span>{translate(locale, 'trade.buyYes')}</span>
             <span>{yesAsk}</span>
@@ -931,7 +931,7 @@ export const MarketDetailView: React.FC<MarketDetailViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenMobileTicket(market, 'no', 'buy')}
-            className="flex h-11 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--no-bg)] text-sm font-bold tabular-nums text-[var(--no)] transition-colors active:scale-[0.98]"
+            className="flex h-11 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--no-bg)] text-sm font-bold text-[var(--no)] transition-colors active:scale-[0.98]"
           >
             <span>{translate(locale, 'trade.buyNo')}</span>
             <span>{noAsk}</span>

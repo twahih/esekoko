@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   Bell,
@@ -263,7 +263,7 @@ export default function App() {
           alert.side === 'yes'
             ? translate(locale, 'answer.yes')
             : translate(locale, 'answer.no');
-        const op = alert.direction === 'above' ? '≥' : '≤';
+        const op = alert.direction === 'above' ? 'â‰¥' : 'â‰¤';
         const marketObj = state.markets.find((m) => m.id === alert.marketId);
         const marketTitle = marketObj ? marketObj.title[locale] : alert.marketTitle;
         const title = translate(locale, 'alerts.triggeredTitle', {
@@ -450,7 +450,7 @@ export default function App() {
       params.side === 'yes'
         ? translate(locale, 'answer.yes')
         : translate(locale, 'answer.no');
-    const op = params.direction === 'above' ? '≥' : '≤';
+    const op = params.direction === 'above' ? 'â‰¥' : 'â‰¤';
     showToast(
       translate(locale, 'alerts.createdToast', {
         side: sideLabel,
@@ -602,6 +602,9 @@ export default function App() {
             phone: d.phone,
             isAdmin: true,
             signedIn: true,
+            balance: 0,
+            dailyDepositLimit: 0,
+            depositedToday: 0,
           },
         }));
       }
@@ -625,7 +628,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex min-h-screen flex-col bg-[var(--bg)] text-[var(--text)] transition-colors duration-150">
-        {/* TOP BAR — Desktop & Mobile */}
+        {/* TOP BAR â€” Desktop & Mobile */}
         <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--bg)]/95 backdrop-blur-md">
           <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-3 px-4 lg:h-[64px] lg:gap-6 lg:px-6">
             {/* Left: Mobile Menu button + Official Esekoko SVG lockup + Desktop Nav (Authenticated only) */}
@@ -746,17 +749,19 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setRoute({ view: 'wallet' })}
-                    className="hidden whitespace-nowrap px-1.5 text-xs font-extrabold tabular-nums tracking-[-0.01em] text-[var(--text)] sm:inline-flex"
+                    className="hidden whitespace-nowrap px-1.5 text-xs font-extrabold tracking-[-0.01em] text-[var(--text)] sm:inline-flex"
                   >
                     {formatMoney(availableCash, locale)}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setDepositOpen(true)}
-                    className="h-8 whitespace-nowrap rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-3 text-[11px] font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/20"
-                  >
-                    {translate(locale, 'kalshi.addFunds')}
-                  </button>
+                  {!state.user.isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setDepositOpen(true)}
+                      className="h-8 whitespace-nowrap rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-3 text-[11px] font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/20"
+                    >
+                      {translate(locale, 'kalshi.addFunds')}
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -810,17 +815,19 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRoute({ view: 'wallet' })}
-                      className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold tabular-nums text-[var(--text)] transition-colors hover:bg-[var(--field)]"
+                      className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
                     >
                       {formatMoney(availableCash, locale)}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setDepositOpen(true)}
-                      className="h-9 whitespace-nowrap rounded-[8px] bg-[var(--primary)] px-3.5 text-xs font-extrabold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
-                    >
-                      {translate(locale, 'kalshi.addFunds')}
-                    </button>
+                    {!state.user.isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setDepositOpen(true)}
+                        className="h-9 whitespace-nowrap rounded-[8px] bg-[var(--primary)] px-3.5 text-xs font-extrabold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
+                      >
+                        {translate(locale, 'kalshi.addFunds')}
+                      </button>
+                    )}
                   </div>
 
                   {/* Kalshi-style Account Drawer Menu Button (desktop right side) */}
@@ -879,7 +886,7 @@ export default function App() {
                       {active && (
                         <motion.span
                           layoutId="categoryUnderline"
-                          transition={{ type: 'spring', stiffness: 450, damping: 36 }}
+                         transition={{ type: 'spring', stiffness: 450, damping: 36 }}
                           className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--text)]"
                         />
                       )}
@@ -1247,7 +1254,7 @@ export default function App() {
                 <div>
                   <img src={logoSrc} alt="Esekoko" className="h-[22px] w-auto" />
                   <p className="mt-3 max-w-[240px] text-xs leading-relaxed text-[var(--muted)]">
-                    {translate(locale, 'banner.play')}. {translate(locale, 'footer.adult')}.
+                    {translate(locale, 'banner.play').replace(/[.!]+$/, '')} · {translate(locale, 'footer.adult').replace(/[.!]+$/, '')}.
                   </p>
                 </div>
                 <div>
@@ -1361,7 +1368,7 @@ export default function App() {
               </div>
               <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-5 text-[11px] text-[var(--muted)]">
                 <span>
-                  Esekoko · {translate(locale, 'banner.play')} · {translate(locale, 'footer.rulesNote')}
+                  Esekoko · {translate(locale, 'banner.play').replace(/[.!]+$/, '')} · {translate(locale, 'footer.rulesNote')}
                 </span>
                 <span>{translate(locale, 'market.rulesAuthNote')}</span>
               </div>
@@ -1371,7 +1378,7 @@ export default function App() {
           <footer className="border-t border-[var(--line)] bg-[var(--surface-subtle)]">
             <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-[11px] text-[var(--muted)] lg:px-6">
               <span>
-                Esekoko · {translate(locale, 'banner.play')} · {translate(locale, 'footer.adult')}
+                Esekoko · {translate(locale, 'banner.play').replace(/[.!]+$/, '')} · {translate(locale, 'footer.adult').replace(/[.!]+$/, '')}.
               </span>
               <div className="flex flex-wrap items-center gap-4">
                 {(
@@ -1458,7 +1465,7 @@ export default function App() {
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.16 }}
+               transition={{ duration: 0.16 }}
                 onClick={() => setTicketState(null)}
                 className="fixed inset-0 bg-[#08140F]/50 backdrop-blur-[2px]"
               />
@@ -1466,7 +1473,7 @@ export default function App() {
                 initial={{ y: '100%', opacity: 0.8 }}
                 animate={{ y: 0, opacity: 1 }}
                 exit={{ y: '100%', opacity: 0.8 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+               transition={{ type: 'spring', stiffness: 380, damping: 36 }}
                 className="relative z-10 w-full overflow-hidden rounded-t-[20px] bg-[var(--surface)] shadow-2xl sm:max-w-[400px] sm:rounded-[16px] sm:border sm:border-[var(--line)]"
               >
                 <div className="hidden items-center justify-between border-b border-[var(--line)] px-5 py-3.5 sm:flex">
@@ -1693,7 +1700,7 @@ export default function App() {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               role="status"
               className="fixed bottom-20 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-[10px] border border-[var(--line)] bg-[var(--ink)] px-4 py-2.5 text-center text-xs font-bold text-white shadow-lg dark:bg-[var(--text)] dark:text-[var(--ink)] md:bottom-6"
             >

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+﻿import React, { useEffect, useId, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   getAvailableCash,
@@ -29,7 +29,7 @@ interface BetTicketProps {
 }
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return '—';
+  if (ask <= 0) return 'â€”';
   const m = PAYOUT / ask;
   return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
 }
@@ -278,7 +278,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             setLimitPrice(yesAsk);
             setErrorKey(null);
           }}
-          className={`flex h-10 items-center justify-center gap-1.5 rounded-[8px] text-xs font-extrabold tabular-nums transition-colors whitespace-nowrap ${
+          className={`flex h-10 items-center justify-center gap-1.5 rounded-[8px] text-xs font-extrabold transition-colors whitespace-nowrap ${
             yesActive
               ? 'bg-[var(--yes)] text-white dark:text-[#08140F]'
               : 'bg-[var(--yes-bg)] text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]'
@@ -295,7 +295,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             setLimitPrice(noAsk);
             setErrorKey(null);
           }}
-          className={`flex h-10 items-center justify-center gap-1.5 rounded-[8px] text-xs font-extrabold tabular-nums transition-colors whitespace-nowrap ${
+          className={`flex h-10 items-center justify-center gap-1.5 rounded-[8px] text-xs font-extrabold transition-colors whitespace-nowrap ${
             !yesActive
               ? 'bg-[var(--no)] text-white dark:text-[#08140F]'
               : 'bg-[var(--no-bg)] text-[var(--no)] hover:bg-[var(--no-bg-hover)]'
@@ -306,7 +306,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
         </motion.button>
       </div>
 
-      {/* BUY → QUICK BUY */}
+      {/* BUY â†’ QUICK BUY */}
       {action === 'buy' && orderType === 'quick' && (
         <div className="mt-4 space-y-3.5">
           {/* Sleek Kalshi-style bordered Amount field */}
@@ -329,7 +329,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
                   setAmountStr(digits.slice(0, 7));
                   setErrorKey(null);
                 }}
-                className="w-24 bg-transparent text-right text-lg font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+                className="w-24 bg-transparent text-right text-lg font-extrabold text-[var(--text)] focus:outline-none"
               />
               {locale === 'fr' && (
                 <span className="text-sm font-bold text-[var(--muted)]">RWF</span>
@@ -339,7 +339,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
 
           <div className="flex items-center justify-between text-[11px] font-medium text-[var(--muted)]">
             <span>{translate(locale, 'wallet.available')}</span>
-            <span className="tabular-nums font-bold text-[var(--text)]">
+            <span className="font-bold text-[var(--text)]">
               {formatMoney(availableCash, locale)}
             </span>
           </div>
@@ -357,7 +357,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
                     setAmountStr(String(chip));
                     setErrorKey(null);
                   }}
-                  className={`h-8 rounded-[6px] border text-[11px] font-bold tabular-nums transition-colors whitespace-nowrap ${
+                  className={`h-8 rounded-[6px] border text-[11px] font-bold transition-colors whitespace-nowrap ${
                     selected
                       ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
                       : 'border-[var(--line)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--field)]'
@@ -373,27 +373,27 @@ export const BetTicket: React.FC<BetTicketProps> = ({
           <div className="space-y-2 border-t border-[var(--line)] pt-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[var(--muted)]">{translate(locale, 'kalshi.odds')}</span>
-              <span className="font-bold tabular-nums text-[var(--text)]">
+              <span className="font-bold text-[var(--text)]">
                 {activeAsk}% · {formatMult(activeAsk)}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[var(--muted)]">{translate(locale, 'trade.contracts')}</span>
-              <span className="font-bold tabular-nums text-[var(--text)]">
+              <span className="font-bold text-[var(--text)]">
                 {formatNumber(buyQuote.contracts, locale)}
               </span>
             </div>
             {buyQuote.averagePrice !== null && (
               <div className="flex items-center justify-between">
                 <span className="text-[var(--muted)]">{translate(locale, 'trade.avgPrice')}</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
+                <span className="font-bold text-[var(--text)]">
                   {formatMoney(Math.round(buyQuote.averagePrice), locale)}
                 </span>
               </div>
             )}
             <div className="flex items-center justify-between">
               <span className="text-[var(--muted)]">{translate(locale, 'trade.fee')}</span>
-              <span className="font-medium tabular-nums text-[var(--text)]">
+              <span className="font-medium text-[var(--text)]">
                 {formatMoney(buyQuote.fee, locale)}
               </span>
             </div>
@@ -406,7 +406,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
                   </div>
                 )}
               </div>
-              <span className="heading-tight text-xl tabular-nums text-[var(--primary)]">
+              <span className="heading-tight text-xl text-[var(--primary)]">
                 {formatMoney(buyQuote.payout, locale)}
               </span>
             </div>
@@ -430,7 +430,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
         </div>
       )}
 
-      {/* BUY → LIMIT ORDER */}
+      {/* BUY â†’ LIMIT ORDER */}
       {action === 'buy' && orderType === 'limit' && (
         <div className="mt-4 space-y-3.5">
           <div className="space-y-1.5">
@@ -438,7 +438,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
               <label htmlFor={limitPriceId} className="font-medium text-[var(--muted)]">
                 {translate(locale, 'trade.limitPrice')}
               </label>
-              <span className="font-extrabold tabular-nums text-[var(--text)]">
+              <span className="font-extrabold text-[var(--text)]">
                 {formatMoney(limitPrice, locale)} ({formatMult(limitPrice)})
               </span>
             </div>
@@ -451,7 +451,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
               onChange={(e) => setLimitPrice(Number(e.target.value))}
               className="esekoko-range w-full"
             />
-            <div className="flex justify-between text-[11px] tabular-nums text-[var(--muted)]">
+            <div className="flex justify-between text-[11px] text-[var(--muted)]">
               <span>1%</span>
               <span>50%</span>
               <span>99%</span>
@@ -471,26 +471,26 @@ export const BetTicket: React.FC<BetTicketProps> = ({
               onChange={(e) =>
                 setLimitQty(Math.max(1, Math.min(5000, Math.floor(Number(e.target.value) || 1))))
               }
-              className="w-20 bg-transparent text-right text-sm font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+              className="w-20 bg-transparent text-right text-sm font-extrabold text-[var(--text)] focus:outline-none"
             />
           </div>
 
           <div className="space-y-2 border-t border-[var(--line)] pt-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[var(--muted)]">{translate(locale, 'trade.fee')}</span>
-              <span className="font-medium tabular-nums text-[var(--text)]">
+              <span className="font-medium text-[var(--text)]">
                 {formatMoney(limitQty * state.feePerContract, locale)}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-[var(--muted)]">{translate(locale, 'trade.maxLoss')}</span>
-              <span className="font-bold tabular-nums text-[var(--text)]">
+              <span className="font-bold text-[var(--text)]">
                 {formatMoney(limitTotalCost, locale)}
               </span>
             </div>
             <div className="flex items-center justify-between border-t border-[var(--line)] pt-2">
               <span className="font-bold text-[var(--text)]">{translate(locale, 'trade.payout')}</span>
-              <span className="heading-tight text-lg tabular-nums text-[var(--primary)]">
+              <span className="heading-tight text-lg text-[var(--primary)]">
                 {formatMoney(limitPayout, locale)}
               </span>
             </div>
@@ -514,7 +514,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
         </div>
       )}
 
-      {/* SELL → CASH OUT EXISTING CONTRACTS */}
+      {/* SELL â†’ CASH OUT EXISTING CONTRACTS */}
       {action === 'sell' && (
         <div className="mt-4 space-y-3.5">
           {heldForSide === 0 ? (
@@ -525,7 +525,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             <>
               <div className="flex items-center justify-between rounded-[8px] bg-[var(--field)] px-3 py-2 text-xs">
                 <span className="text-[var(--muted)]">{translate(locale, 'trade.holding')}</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
+                <span className="font-bold text-[var(--text)]">
                   {formatNumber(heldForSide, locale)} {sideLabel(side)}
                 </span>
               </div>
@@ -545,7 +545,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
                       Math.max(1, Math.min(heldForSide, Math.floor(Number(e.target.value) || 1)))
                     )
                   }
-                  className="w-20 bg-transparent text-right text-sm font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+                  className="w-20 bg-transparent text-right text-sm font-extrabold text-[var(--text)] focus:outline-none"
                 />
               </div>
 
@@ -553,14 +553,14 @@ export const BetTicket: React.FC<BetTicketProps> = ({
                 {cashoutQuote.averagePrice !== null && (
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--muted)]">{translate(locale, 'trade.avgPrice')}</span>
-                    <span className="font-bold tabular-nums text-[var(--text)]">
+                    <span className="font-bold text-[var(--text)]">
                       {formatMoney(Math.round(cashoutQuote.averagePrice), locale)}
                     </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--muted)]">{translate(locale, 'trade.fee')}</span>
-                  <span className="font-medium tabular-nums text-[var(--text)]">
+                  <span className="font-medium text-[var(--text)]">
                     {formatMoney(cashoutQuote.fee, locale)}
                   </span>
                 </div>
@@ -568,7 +568,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
                   <span className="font-bold text-[var(--text)]">
                     {translate(locale, 'trade.youReceive')}
                   </span>
-                  <span className="heading-tight text-lg tabular-nums text-[var(--primary)]">
+                  <span className="heading-tight text-lg text-[var(--primary)]">
                     {formatMoney(cashoutQuote.receive, locale)}
                   </span>
                 </div>

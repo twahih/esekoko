@@ -1,4 +1,4 @@
-import type { NbaTicketSelection } from './nbaTypes';
+﻿import type { NbaTicketSelection } from './nbaTypes';
 
 export interface SportsLeagueItem {
   id: string;
@@ -41,7 +41,7 @@ export interface LeagueMarketCardData {
 }
 
 export const SPORTS_LEAGUES: SportsLeagueItem[] = [
-  // Featured — Rwanda leagues first + top global leagues requested by user
+  // Featured â€” Rwanda leagues first + top global leagues requested by user
   {
     id: 'rpl',
     label: 'Rwanda Premier League',
@@ -308,17 +308,17 @@ export const CLUB_LOGOS: Record<string, { src: string; pad?: boolean }> = {
 };
 
 /**
- * Preview markets for Rwanda & global leagues — cleanly typed and isolated
+ * Preview markets for Rwanda & global leagues â€” cleanly typed and isolated
  * so future FastAPI routes (/api/sports/leagues/{id}/markets) drop right in.
  */
 export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
-  // BK PRO LEAGUE (Rwanda Basketball National League — FERWABA)
+  // BK PRO LEAGUE (Rwanda Basketball National League â€” FERWABA)
   {
     id: 'bk-champ-2026',
     leagueId: 'bk-pro',
     kind: 'futures',
     category: 'Championship',
-    title: 'BK Pro League Champion 2026–27',
+    title: 'BK Pro League Champion 2026â€“27',
     subtitle: 'Settles on the official FERWABA RBL Finals winner',
     volumeContracts: 284500,
     tradersLabel: '1.8K',
@@ -453,7 +453,7 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     tradersLabel: '1.5K',
     closesLabel: 'May 2027',
     outcomes: [
-      { id: 'balrf-yes', label: 'Yes — Rwanda finalist', logoSrc: '/assets/sports/leagues/ferwaba.png', logoPad: true, fallbackCode: 'RW', color: '#00875F', prob: 36, delta: 4 },
+      { id: 'balrf-yes', label: 'Yes â€” Rwanda finalist', logoSrc: '/assets/sports/leagues/ferwaba.png', logoPad: true, fallbackCode: 'RW', color: '#00875F', prob: 36, delta: 4 },
       { id: 'balrf-no', label: 'No Rwanda finalist', fallbackCode: 'NO', color: '#6D7A73', prob: 65, delta: -4 },
     ],
   },
@@ -465,7 +465,7 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     kind: 'futures',
     category: 'Championship',
     title: 'Rwanda Volleyball National League Champion',
-    subtitle: 'FRVB Men’s Division 1 official winner',
+    subtitle: 'FRVB Menâ€™s Division 1 official winner',
     volumeContracts: 118900,
     tradersLabel: '912',
     closesLabel: 'Aug 2027',
@@ -511,9 +511,9 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     id: 'vb-women',
     leagueId: 'volleyball',
     kind: 'futures',
-    category: 'Women’s League',
-    title: 'FRVB Women’s Volleyball Champion',
-    subtitle: 'Official FRVB Women’s Division 1 title',
+    category: 'Womenâ€™s League',
+    title: 'FRVB Womenâ€™s Volleyball Champion',
+    subtitle: 'Official FRVB Womenâ€™s Division 1 title',
     volumeContracts: 35800,
     tradersLabel: '280',
     closesLabel: 'Aug 2027',
@@ -524,14 +524,14 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     ],
   },
 
-  // PREMIER LEAGUE (EPL — Real club logos!)
+  // PREMIER LEAGUE (EPL â€” Real club logos!)
   {
     id: 'epl-champ',
     leagueId: 'epl',
     kind: 'futures',
     category: 'Title Race',
     title: 'English Premier League Champion',
-    subtitle: 'Official 2026–27 Premier League winner',
+    subtitle: 'Official 2026â€“27 Premier League winner',
     volumeContracts: 3842100,
     tradersLabel: '14.2K',
     closesLabel: 'May 2027',
@@ -615,7 +615,7 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     kind: 'futures',
     category: 'Championship',
     title: 'Champions League Winner',
-    subtitle: 'Official UEFA Champions League 2026–27 winner',
+    subtitle: 'Official UEFA Champions League 2026â€“27 winner',
     volumeContracts: 8378467,
     tradersLabel: '24.5K',
     closesLabel: 'May 2027',
@@ -651,8 +651,8 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     leagueId: 'laliga',
     kind: 'futures',
     category: 'Championship',
-    title: 'La Liga Champion 2026–27',
-    subtitle: 'Official Spanish Primera División title',
+    title: 'La Liga Champion 2026â€“27',
+    subtitle: 'Official Spanish Primera DivisiÃ³n title',
     volumeContracts: 1945200,
     tradersLabel: '7.4K',
     closesLabel: 'May 2027',
@@ -679,7 +679,7 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     ],
   },
 
-  // CYCLING (Tour du Rwanda — FERWACY)
+  // CYCLING (Tour du Rwanda â€” FERWACY)
   {
     id: 'cyc-tdr',
     leagueId: 'cycling',
@@ -735,7 +735,7 @@ export const LEAGUE_MARKETS: LeagueMarketCardData[] = [
     kind: 'futures',
     category: 'Main Event',
     title: 'UFC African Title Fight Winner 2027',
-    subtitle: 'Preview contract — ready for live fight card API',
+    subtitle: 'Preview contract â€” ready for live fight card API',
     volumeContracts: 310200,
     tradersLabel: '1.8K',
     closesLabel: '2027',

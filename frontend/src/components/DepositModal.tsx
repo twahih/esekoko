@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, ChevronRight, X, Zap } from 'lucide-react';
 import { QUICK_DEPOSIT_AMOUNTS, RWANDA_BANKS } from '../constants/payments';
@@ -86,7 +86,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
     let hint = '';
     if (selected === 'momo' || selected === 'airtel') hint = phone.trim();
     else if (selected === 'bank') hint = `${bank.split(' ')[0]} · ${accountNo.slice(-4) || 'demo'}`;
-    else if (selected === 'card') hint = `•••• ${cardNo.replace(/\s+/g, '').slice(-4) || '4242'}`;
+    else if (selected === 'card') hint = `â€¢â€¢â€¢â€¢ ${cardNo.replace(/\s+/g, '').slice(-4) || '4242'}`;
 
     setProcessing(true);
     window.setTimeout(() => {
@@ -104,7 +104,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.16 }}
+       transition={{ duration: 0.16 }}
         onClick={onClose}
         className="fixed inset-0 bg-[#08140F]/55 backdrop-blur-[2px]"
       />
@@ -112,7 +112,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
         initial={{ y: '100%', opacity: 0.9 }}
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: '100%', opacity: 0.9 }}
-        transition={{ type: 'spring', stiffness: 400, damping: 38 }}
+       transition={{ type: 'spring', stiffness: 400, damping: 38 }}
         role="dialog"
         aria-modal="true"
         aria-label={
@@ -216,7 +216,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
             </div>
 
             <div className="mt-5 flex items-center justify-between border-t border-[var(--line)] pt-4 text-xs">
-              <span className="tabular-nums text-[var(--muted)]">
+              <span className="text-[var(--muted)]">
                 {isWithdraw
                   ? `${translate(locale, 'wallet.available')}: ${formatMoney(availableCash, locale)}`
                   : translate(locale, 'deposit.remainingToday', {
@@ -231,7 +231,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                 }}
                 className="font-bold text-[var(--primary)] hover:underline"
               >
-                {translate(locale, 'wallet.title')} →
+                {translate(locale, 'wallet.title')} â†’
               </button>
             </div>
           </div>
@@ -269,7 +269,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                       setAmountStr(e.target.value.replace(/[^0-9]/g, '').slice(0, 7))
                     }
                     placeholder="0"
-                    className="w-28 bg-transparent text-right text-lg font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+                    className="w-28 bg-transparent text-right text-lg font-extrabold text-[var(--text)] focus:outline-none"
                   />
                   {locale === 'fr' && (
                     <span className="text-sm font-bold text-[var(--muted)]">RWF</span>
@@ -282,7 +282,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                     key={amt}
                     type="button"
                     onClick={() => setAmountStr(String(amt))}
-                    className={`h-8 rounded-[6px] border text-[11px] font-bold tabular-nums transition-colors ${
+                    className={`h-8 rounded-[6px] border text-[11px] font-bold transition-colors ${
                       parsedAmount === amt
                         ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
                         : 'border-[var(--line)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--field)]'
@@ -292,7 +292,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                   </button>
                 ))}
               </div>
-              <div className="flex items-center justify-between text-[11px] tabular-nums">
+              <div className="flex items-center justify-between text-[11px]">
                 <span className="text-[var(--muted)]">
                   {isWithdraw
                     ? `${translate(locale, 'wallet.available')}: ${formatMoney(availableCash, locale)}`
@@ -383,8 +383,8 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                     inputMode="numeric"
                     value={cardNo}
                     onChange={(e) => setCardNo(e.target.value.slice(0, 19))}
-                    placeholder="4242 •••• •••• 4242"
-                    className="h-11 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm tabular-nums text-[var(--text)] focus:outline-none"
+                    placeholder="4242 â€¢â€¢â€¢â€¢ â€¢â€¢â€¢â€¢ 4242"
+                    className="h-11 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm text-[var(--text)] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -400,7 +400,7 @@ export const DepositModal: React.FC<DepositModalProps> = ({
                     value={expiry}
                     onChange={(e) => setExpiry(e.target.value.slice(0, 5))}
                     placeholder="08/29"
-                    className="h-11 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm tabular-nums text-[var(--text)] focus:outline-none"
+                    className="h-11 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm text-[var(--text)] focus:outline-none"
                   />
                 </div>
               </div>

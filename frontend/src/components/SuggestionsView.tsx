@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, ChevronDown, ChevronUp, Search, ThumbsUp, X } from 'lucide-react';
 import {
@@ -178,7 +178,7 @@ export const SuggestionsView: React.FC<SuggestionsViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="mx-auto max-w-4xl space-y-6 pb-24 lg:pb-12"
     >
       {/* Header */}
@@ -278,7 +278,7 @@ export const SuggestionsView: React.FC<SuggestionsViewProps> = ({
             </div>
           </div>
 
-          {/* Empty state (truthful — no fabricated production suggestions!) */}
+          {/* Empty state (truthful â€” no fabricated production suggestions!) */}
           {displayedSuggestions.length === 0 ? (
             <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-5 py-12 text-center">
               <h2 className="heading-tight text-lg text-[var(--text)]">
@@ -674,11 +674,11 @@ export const SuggestionsView: React.FC<SuggestionsViewProps> = ({
             </div>
 
             <ul className="space-y-2 text-[var(--muted)]">
-              <li>• Clearly defined Yes / No outcome.</li>
-              <li>• Objectively verifiable settlement condition.</li>
-              <li>• Credible official source of evidence.</li>
-              <li>• Clear determination or closing date.</li>
-              <li>• No ambiguous or subjective wording.</li>
+              <li>â€¢ Clearly defined Yes / No outcome.</li>
+              <li>â€¢ Objectively verifiable settlement condition.</li>
+              <li>â€¢ Credible official source of evidence.</li>
+              <li>â€¢ Clear determination or closing date.</li>
+              <li>â€¢ No ambiguous or subjective wording.</li>
             </ul>
 
             <p className="border-t border-[var(--line)] pt-3 text-[var(--muted)]">

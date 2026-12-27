@@ -117,4 +117,4 @@ source health, makes no provider call, and leaves old records to age stale.
 Docker Compose configuration could not be runtime-tested in this environment:
 the Docker CLI was available but the Docker Desktop Linux engine/pipe was
 unavailable. This is unverified until `docker compose up` succeeds and the
-clean-checkout browser journey is completed.
+clean-checkout browser journey is completed.a

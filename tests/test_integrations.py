@@ -265,7 +265,7 @@ def test_sportscore_live_job_stops_when_budget_is_exhausted(tmp_path, monkeypatc
     today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
     con = db.connect(path)
     con.execute(
-        "UPDATE data_sources SET requests_used_today=800,request_day=? WHERE id=?",
+        "UPDATE data_sources SET requests_used_today=request_limit,request_day=? WHERE id=?",
         (today, source_id))
     con.commit()
     con.close()

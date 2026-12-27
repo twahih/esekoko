@@ -1,4 +1,4 @@
-export type NbaConference = 'East' | 'West';
+﻿export type NbaConference = 'East' | 'West';
 
 export type NbaTab = 'games' | 'futures' | 'awards' | 'player-futures' | 'events';
 

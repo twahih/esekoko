@@ -40,7 +40,7 @@ def test_csrf_headers_health_and_request_id(tmp_path):
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "healthy"
-    assert health.json()["database"]["schema_version"] == 4
+    assert health.json()["database"]["schema_version"] == 6
 
 
 def test_phone_verification_and_password_reset(tmp_path):
@@ -104,7 +104,7 @@ def test_versioned_migration_preserves_existing_user(tmp_path):
     con.close()
     assert user["balance"] == 50000
     assert user["phone_verified"] == 0
-    assert version == 4
+    assert version == 6
 
 
 def test_demo_codes_are_disabled_by_default_and_admins_cannot_reset(tmp_path):
@@ -202,6 +202,95 @@ def test_admin_can_bootstrap_totp_from_disabled_account(tmp_path):
     })
     assert login.status_code == 200
     assert client.get("/api/admin/me").status_code == 200
+
+
+def test_every_admin_api_route_is_blocked_before_totp(tmp_path):
+    path = str(tmp_path / "totp-routes.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    client.post("/api/register", json={
+        "phone": "0781111001", "name": "Admin",
+        "password": "password1", "adult": True,
+    })
+    con = db.connect(path)
+    con.execute(
+        "UPDATE users SET is_admin=1,admin_role='owner',totp_secret=NULL,"
+        "totp_enabled=0 WHERE phone='250781111001'")
+    con.commit()
+    con.close()
+    login = client.post("/api/admin/login", json={
+        "phone": "0781111001", "password": "password1",
+    })
+    assert login.status_code == 200
+
+    allowed = {
+        "/api/admin/me", "/api/admin/totp/setup", "/api/admin/totp/enable",
+    }
+    checked = 0
+    for route in app.routes:
+        path_template = getattr(route, "path", "")
+        if not path_template.startswith("/api/admin/"):
+            continue
+        if path_template in allowed or path_template in (
+                "/api/admin/login", "/api/admin/totp/setup",
+                "/api/admin/totp/enable"):
+            continue
+        methods = getattr(route, "methods", set()) or set()
+        for method in methods:
+            if method in ("HEAD", "OPTIONS"):
+                continue
+            concrete = path_template
+            import re
+            concrete = re.sub(r"\{[^}]+\}", "1", concrete)
+            request = getattr(client, method.lower())
+            if method in ("POST", "PUT", "PATCH"):
+                response = request(concrete, json={})
+            else:
+                response = request(concrete)
+            assert response.status_code in (403, 401), (
+                method, concrete, response.status_code, response.text)
+            checked += 1
+    assert checked > 0
+
+
+def test_admin_account_has_no_wallet_positions_or_trading(tmp_path):
+    path = str(tmp_path / "admin-wallet.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", csrf_required=0,
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+    ))
+    client = TestClient(app)
+    client.post("/api/register", json={
+        "phone": "0781111001", "name": "Admin",
+        "password": "password1", "adult": True,
+    })
+    con = db.connect(path)
+    secret = main.totp_secret()
+    con.execute(
+        "UPDATE users SET is_admin=1,admin_role='owner',balance=50000,"
+        "totp_secret=?,totp_enabled=1 WHERE phone='250781111001'",
+        (secret,))
+    con.commit()
+    con.close()
+    login = client.post("/api/admin/login", json={
+        "phone": "0781111001", "password": "password1",
+        "totp_code": main.totp_code(secret),
+    })
+    assert login.status_code == 200
+    me = client.get("/api/me")
+    assert me.status_code == 200
+    assert me.json()["balance"] == 0
+    assert me.json()["available"] == 0
+    assert me.json()["positions"] == []
+    assert me.json()["orders"] == []
+    portfolio = client.get("/api/portfolio")
+    assert portfolio.status_code == 200
+    assert portfolio.json()["balance"] == 0
+    assert portfolio.json()["positions"] == []
+    assert client.post("/api/deposit", json={"amount": 100}).status_code == 403
 
 
 def test_password_reset_token_cannot_take_over_another_account(tmp_path):

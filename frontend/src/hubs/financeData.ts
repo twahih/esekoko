@@ -1,4 +1,4 @@
-import type { NbaTicketSelection } from '../sports/nbaTypes';
+﻿import type { NbaTicketSelection } from '../sports/nbaTypes';
 
 export interface FinanceOutcomeRow {
   id: string;

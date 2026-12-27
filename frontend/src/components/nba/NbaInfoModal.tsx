@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { getStandings, NBA_STAT_LEADERS } from '../../sports/nbaMockData';
@@ -31,7 +31,7 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.16 }}
+       transition={{ duration: 0.16 }}
         onClick={onClose}
         className="fixed inset-0 bg-[#08140F]/55 backdrop-blur-[2px]"
       />
@@ -39,7 +39,7 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
         initial={{ y: '100%', opacity: 0.9 }}
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: '100%', opacity: 0.9 }}
-        transition={{ type: 'spring', stiffness: 400, damping: 38 }}
+       transition={{ type: 'spring', stiffness: 400, damping: 38 }}
         role="dialog"
         aria-modal="true"
         aria-label={tab === 'standings' ? 'NBA Standings' : 'NBA Stat Leaders'}
@@ -117,7 +117,7 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
                     const pct = team.wins / Math.max(1, team.wins + team.losses);
                     const gb =
                       idx === 0
-                        ? '—'
+                        ? 'â€”'
                         : (
                             (rows[0].wins - team.wins + (team.losses - rows[0].losses)) /
                             2
@@ -134,7 +134,7 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
                           isPlayoffCutoff ? 'border-b-2 border-b-[var(--line)]' : ''
                         }`}
                       >
-                        <td className="py-2.5 pr-2 font-bold tabular-nums text-[var(--muted)]">
+                        <td className="py-2.5 pr-2 font-bold text-[var(--muted)]">
                           {idx + 1}
                         </td>
                         <td className="py-2.5 pr-3">
@@ -145,23 +145,23 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
                             </span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-2 text-right font-bold tabular-nums text-[var(--text)]">
+                        <td className="py-2.5 px-2 text-right font-bold text-[var(--text)]">
                           {team.wins}
                         </td>
-                        <td className="py-2.5 px-2 text-right tabular-nums text-[var(--muted)]">
+                        <td className="py-2.5 px-2 text-right text-[var(--muted)]">
                           {team.losses}
                         </td>
-                        <td className="py-2.5 px-2 text-right font-semibold tabular-nums text-[var(--text)]">
+                        <td className="py-2.5 px-2 text-right font-semibold text-[var(--text)]">
                           {pct.toFixed(3).replace(/^0/, '')}
                         </td>
-                        <td className="py-2.5 px-2 text-right tabular-nums text-[var(--muted)]">
-                          {leaderPct > 0 ? gb : '—'}
+                        <td className="py-2.5 px-2 text-right text-[var(--muted)]">
+                          {leaderPct > 0 ? gb : 'â€”'}
                         </td>
-                        <td className="hidden py-2.5 px-2 text-right tabular-nums text-[var(--muted)] sm:table-cell">
+                        <td className="hidden py-2.5 px-2 text-right text-[var(--muted)] sm:table-cell">
                           {team.last10}
                         </td>
                         <td
-                          className={`py-2.5 pl-2 text-right font-bold tabular-nums ${
+                          className={`py-2.5 pl-2 text-right font-bold ${
                             team.streak.startsWith('W')
                               ? 'text-[var(--primary)]'
                               : 'text-[var(--no)]'
@@ -202,7 +202,7 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
                     className="flex items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="w-5 text-xs font-extrabold tabular-nums text-[var(--muted)]">
+                      <span className="w-5 text-xs font-extrabold text-[var(--muted)]">
                         {leader.rank}
                       </span>
                       <NbaTeamBadge teamCode={leader.teamCode} size="sm" />
@@ -216,7 +216,7 @@ export const NbaInfoModal: React.FC<NbaInfoModalProps> = ({
                       </div>
                     </div>
                     <div className="shrink-0 text-right">
-                      <div className="text-base font-extrabold tabular-nums text-[var(--text)]">
+                      <div className="text-base font-extrabold text-[var(--text)]">
                         {leader.value}
                       </div>
                       <div className="text-[10px] font-bold uppercase text-[var(--muted)]">

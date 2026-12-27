@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   AppNotification,
   Category,
   ExchangeState,
@@ -65,7 +65,7 @@ const STOP_WORDS = new Set([
 
 function tokenize(text: string): Set<string> {
   return new Set(
-    text
+   text
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
@@ -498,7 +498,7 @@ export function transitionSuggestionStatus(
           suggestion.submitterId,
           suggestionId,
           notifTitle,
-          cleanNote ? `${suggestion.question} — ${cleanNote}` : suggestion.question,
+          cleanNote ? `${suggestion.question} â€” ${cleanNote}` : suggestion.question,
           now
         ),
         ...prevState.notifications,
@@ -532,7 +532,7 @@ export function transitionSuggestionStatus(
 export function addAdminReviewNote(
   prevState: ExchangeState,
   suggestionId: string,
-  text: string
+ text: string
 ): SuggestionActionResult {
   if (!prevState.user.signedIn || !prevState.user.isAdmin) {
     return { ok: false, error: 'Administrator authorisation required.', state: prevState };
@@ -552,7 +552,7 @@ export function addAdminReviewNote(
           suggestionId,
           adminId: prevState.user.id,
           adminName: prevState.user.name,
-          text: clean,
+         text: clean,
           createdAt: now,
         },
         ...prevState.suggestionNotes,

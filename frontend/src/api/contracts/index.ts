@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   AppNotification,
   BuyQuote,
   CashoutQuote,
@@ -143,10 +143,10 @@ export interface BackendClarification {
   market_id: number;
   author_id: number;
   author_name?: string;
-  text: string;
-  text_rw?: string;
-  text_en?: string;
-  text_fr?: string;
+ text: string;
+ text_rw?: string;
+ text_en?: string;
+ text_fr?: string;
   created: number;
 }
 
@@ -733,7 +733,7 @@ export interface ExchangeApiAdapter {
   adminCloseMarket(marketId: string | number): Promise<ApiResult<{ status: 'closed' }>>;
   adminAddClarification(
     marketId: string | number,
-    text: string
+   text: string
   ): Promise<ApiResult<{ id: number }>>;
   adminProposeDetermination(
     marketId: string | number,

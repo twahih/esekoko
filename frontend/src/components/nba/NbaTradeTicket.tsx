@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { Check, Layers, Plus, Trash2, X } from 'lucide-react';
 import { formatMoney, type Locale } from '../../i18n';
 import { formatNbaMultiplier } from '../../sports/nbaMockData';
@@ -86,7 +86,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
     setSubmitted(true);
     window.setTimeout(() => setSubmitted(false), 1800);
     onSubmitOrder(
-      `Preview COMBO (${comboLegs.length} legs): ${formatMoney(amount, locale)} → ${formatMoney(comboQuote.maxPayout, locale)}`
+      `Preview COMBO (${comboLegs.length} legs): ${formatMoney(amount, locale)} â†’ ${formatMoney(comboQuote.maxPayout, locale)}`
     );
     onClearCombo();
     setComboOpen(false);
@@ -107,7 +107,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
         <Layers className="h-3.5 w-3.5" />
         <span>Combo</span>
         {comboLegs.length > 0 && (
-          <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[10px] font-extrabold tabular-nums text-[var(--on-primary)]">
+          <span className="inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[10px] font-extrabold text-[var(--on-primary)]">
             {comboLegs.length}
           </span>
         )}
@@ -214,7 +214,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
                   inputMode="numeric"
                   value={amountStr}
                   onChange={(e) => setAmountStr(e.target.value.replace(/[^0-9]/g, ''))}
-                  className="w-28 bg-transparent text-right text-base font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+                  className="w-28 bg-transparent text-right text-base font-extrabold text-[var(--text)] focus:outline-none"
                 />
               </div>
             </div>
@@ -223,13 +223,13 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
               <div className="space-y-1.5 border-t border-[var(--line)] pt-3 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--muted)]">Implied odds</span>
-                  <span className="font-bold tabular-nums text-[var(--text)]">
+                  <span className="font-bold text-[var(--text)]">
                     {comboQuote.combinedProb.toFixed(1)}% ({comboQuote.multiplier.toFixed(2)}x)
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--muted)]">Est. payout</span>
-                  <span className="text-sm font-extrabold tabular-nums text-[var(--primary)]">
+                  <span className="text-sm font-extrabold text-[var(--primary)]">
                     {formatMoney(comboQuote.maxPayout, locale)}
                   </span>
                 </div>
@@ -308,7 +308,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeSide('yes')}
-                className={`flex h-10 items-center justify-center gap-1.5 rounded-[10px] border text-xs font-extrabold tabular-nums transition-colors ${
+                className={`flex h-10 items-center justify-center gap-1.5 rounded-[10px] border text-xs font-extrabold transition-colors ${
                   selection.side === 'yes'
                     ? 'border-[var(--yes)] bg-[var(--yes)] text-white dark:text-[#08140F]'
                     : 'border-[var(--line)] bg-[var(--yes-bg)] text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]'
@@ -320,7 +320,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeSide('no')}
-                className={`flex h-10 items-center justify-center gap-1.5 rounded-[10px] border text-xs font-extrabold tabular-nums transition-colors ${
+                className={`flex h-10 items-center justify-center gap-1.5 rounded-[10px] border text-xs font-extrabold transition-colors ${
                   selection.side === 'no'
                     ? 'border-[var(--no)] bg-[var(--no)] text-white dark:text-[#08140F]'
                     : 'border-[var(--line)] bg-[var(--no-bg)] text-[var(--no)] hover:bg-[var(--no-bg-hover)]'
@@ -345,7 +345,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
                     inputMode="numeric"
                     value={amountStr}
                     onChange={(e) => setAmountStr(e.target.value.replace(/[^0-9]/g, ''))}
-                    className="w-24 bg-transparent text-right text-base font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+                    className="w-24 bg-transparent text-right text-base font-extrabold text-[var(--text)] focus:outline-none"
                   />
                 </div>
               </div>
@@ -355,7 +355,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
                     key={preset}
                     type="button"
                     onClick={() => setAmountStr(String(preset))}
-                    className="rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] py-1 text-[11px] font-bold tabular-nums text-[var(--muted)] transition-colors hover:border-[var(--primary)]/50 hover:text-[var(--text)]"
+                    className="rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] py-1 text-[11px] font-bold text-[var(--muted)] transition-colors hover:border-[var(--primary)]/50 hover:text-[var(--text)]"
                   >
                     {preset >= 1000 ? `${preset / 1000}k` : preset}
                   </button>
@@ -363,7 +363,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
               </div>
               <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--muted)]">
                 <span>Available balance</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
+                <span className="font-bold text-[var(--text)]">
                   {formatMoney(availableCash, locale)}
                 </span>
               </div>
@@ -373,25 +373,25 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
             <div className="space-y-1.5 border-t border-[var(--line)] pt-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-[var(--muted)]">Odds</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
+                <span className="font-bold text-[var(--text)]">
                   {activePrice}% ({formatNbaMultiplier(activePrice)})
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--muted)]">Contracts</span>
-                <span className="font-bold tabular-nums text-[var(--text)]">
+                <span className="font-bold text-[var(--text)]">
                   {singleQuote.contracts.toLocaleString('en-US')}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--muted)]">Est. fee</span>
-                <span className="font-bold tabular-nums text-[var(--muted)]">
+                <span className="font-bold text-[var(--muted)]">
                   {formatMoney(singleQuote.fee, locale)}
                 </span>
               </div>
               <div className="flex items-center justify-between pt-1">
                 <span className="font-semibold text-[var(--text)]">Max payout</span>
-                <span className="text-base font-extrabold tabular-nums text-[var(--primary)]">
+                <span className="text-base font-extrabold text-[var(--primary)]">
                   {formatMoney(singleQuote.maxPayout, locale)}
                 </span>
               </div>

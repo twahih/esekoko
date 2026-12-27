@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowLeftRight,
@@ -166,7 +166,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="pb-24 lg:pb-12"
     >
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_270px]">
@@ -209,8 +209,8 @@ export const AccountView: React.FC<AccountViewProps> = ({
                   <div className="text-xs font-medium text-[var(--muted)]">
                     {translate(locale, 'account.phone')}
                   </div>
-                  <div className="mt-0.5 text-sm font-bold tabular-nums text-[var(--text)]">
-                    {state.user.phone || '—'}
+                  <div className="mt-0.5 text-sm font-bold text-[var(--text)]">
+                    {state.user.phone || 'â€”'}
                   </div>
                 </div>
               </div>
@@ -226,7 +226,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                       : translate(locale, 'role.trader')}
                   </div>
                 </div>
-                <span className="text-xs font-bold tabular-nums text-[var(--muted)]">
+                <span className="text-xs font-bold text-[var(--muted)]">
                   {formatMoney(state.user.balance, locale)}
                 </span>
               </div>
@@ -272,7 +272,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 text-xs tabular-nums text-[var(--muted)]">
+                      <div className="mt-0.5 text-xs text-[var(--muted)]">
                         {acct.phone} ·{' '}
                         {acct.isAdmin
                           ? translate(locale, 'role.admin')
@@ -372,7 +372,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                   <span className="font-bold text-[var(--muted)]">
                     {translate(locale, 'limits.deposit')}
                   </span>
-                  <span className="font-extrabold tabular-nums text-[var(--text)]">
+                  <span className="font-extrabold text-[var(--text)]">
                     {formatMoney(limitDraft, locale)}
                   </span>
                 </div>
@@ -382,7 +382,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                       key={preset}
                       type="button"
                       onClick={() => setLimitDraft(preset)}
-                      className={`h-8 rounded-[8px] border px-3 text-xs font-bold tabular-nums transition-colors ${
+                      className={`h-8 rounded-[8px] border px-3 text-xs font-bold transition-colors ${
                         limitDraft === preset
                           ? 'border-[var(--text)] bg-[var(--text)] text-[var(--bg)]'
                           : 'border-[var(--line)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--field)]'
@@ -516,7 +516,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                       {translate(locale, 'account.sendCode')}
                     </button>
                     {demoSmsCode && (
-                      <span className="rounded-[6px] bg-[var(--primary)]/10 px-2.5 py-1 text-xs font-extrabold tabular-nums text-[var(--primary)]">
+                      <span className="rounded-[6px] bg-[var(--primary)]/10 px-2.5 py-1 text-xs font-extrabold text-[var(--primary)]">
                         {translate(locale, 'account.demoCodeShown', { code: demoSmsCode })}
                       </span>
                     )}
@@ -553,7 +553,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                           setSmsCodeInput(e.target.value.replace(/[^\d]/g, '').slice(0, 6))
                         }
                         placeholder="123456"
-                        className="h-10 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs font-bold tabular-nums text-[var(--text)]"
+                        className="h-10 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs font-bold text-[var(--text)]"
                       />
                     </label>
                     <button
@@ -569,7 +569,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
             </section>
           )}
 
-          {/* Identity Verification (KYC — backend-aligned) */}
+          {/* Identity Verification (KYC â€” backend-aligned) */}
           {services && state.user.signedIn && (
             <section className="space-y-3">
               <div className="flex items-center justify-between">
@@ -602,7 +602,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                     value={nationalId}
                     onChange={(e) => setNationalId(e.target.value.replace(/[^\d]/g, '').slice(0, 16))}
                     placeholder="16-digit Rwandan National ID"
-                    className="h-10 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs tabular-nums text-[var(--text)]"
+                    className="h-10 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs text-[var(--text)]"
                   />
                   <input
                     type="date"
@@ -690,7 +690,7 @@ export const AccountView: React.FC<AccountViewProps> = ({
                     <span className="truncate">{label}</span>
                   </span>
                   {badge != null && badge > 0 && (
-                    <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-extrabold tabular-nums text-[var(--on-primary)]">
+                    <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-extrabold text-[var(--on-primary)]">
                       {badge}
                     </span>
                   )}

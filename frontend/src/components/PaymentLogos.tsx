@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { Landmark } from 'lucide-react';
 import type { PaymentMethod } from '../types';
 
@@ -14,7 +14,7 @@ export const MoMoLogo: React.FC<{ className?: string }> = ({ className = 'h-7 w-
     <text
       x="22"
       y="19.3"
-      textAnchor="middle"
+     textAnchor="middle"
       fontSize="8.5"
       fontWeight="800"
       fill="#08140F"

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { BellRing, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
 import { formatKigaliDate, formatKigaliTime, translate, type Locale } from '../i18n';
@@ -62,7 +62,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.16 }}
+       transition={{ duration: 0.16 }}
         onClick={onClose}
         className="fixed inset-0 bg-[#08140F]/45 backdrop-blur-[1px]"
       />
@@ -70,7 +70,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
         initial={{ x: '100%' }}
         animate={{ x: 0 }}
         exit={{ x: '100%' }}
-        transition={{ type: 'spring', stiffness: 400, damping: 38 }}
+       transition={{ type: 'spring', stiffness: 400, damping: 38 }}
         className="relative z-10 flex h-full w-full max-w-sm flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-4">
@@ -112,7 +112,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
             >
               {translate(locale, 'alerts.tabFeed')}
               {notifications.some((n) => !n.read) && (
-                <span className="ml-1.5 tabular-nums text-[var(--primary)]">
+                <span className="ml-1.5 text-[var(--primary)]">
                   {notifications.filter((n) => !n.read).length}
                 </span>
               )}
@@ -128,7 +128,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
             >
               {translate(locale, 'alerts.tabManage')}
               {activeAlertsCount > 0 && (
-                <span className="ml-1.5 tabular-nums text-[var(--primary)]">
+                <span className="ml-1.5 text-[var(--primary)]">
                   {activeAlertsCount}
                 </span>
               )}
@@ -226,7 +226,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
                       ? getProbabilityForSide(market, alert.side)
                       : null;
                     const isYes = alert.side === 'yes';
-                    const op = alert.direction === 'above' ? '≥' : '≤';
+                    const op = alert.direction === 'above' ? 'â‰¥' : 'â‰¤';
                     const title = market ? market.title[locale] : alert.marketTitle;
 
                     return (
@@ -264,14 +264,14 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
                             >
                               {isYes ? yesWord : noWord}
                             </span>
-                            <span className="font-bold tabular-nums text-[var(--text)]">
+                            <span className="font-bold text-[var(--text)]">
                               {translate(locale, 'alerts.targetShort', {
                                 op,
                                 target: alert.targetProbability,
                               })}
                             </span>
                             {liveProb !== null && (
-                              <span className="tabular-nums text-[var(--muted)]">
+                              <span className="text-[var(--muted)]">
                                 {translate(locale, 'alerts.nowProb', { prob: liveProb })}
                               </span>
                             )}

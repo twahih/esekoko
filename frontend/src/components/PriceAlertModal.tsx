@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Bell,
@@ -128,7 +128,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.16 }}
+       transition={{ duration: 0.16 }}
         onClick={onClose}
         className="fixed inset-0 bg-[#08140F]/55 backdrop-blur-[2px]"
       />
@@ -136,7 +136,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
         initial={{ y: '100%', opacity: 0.9 }}
         animate={{ y: 0, opacity: 1 }}
         exit={{ y: '100%', opacity: 0.9 }}
-        transition={{ type: 'spring', stiffness: 400, damping: 38 }}
+       transition={{ type: 'spring', stiffness: 400, damping: 38 }}
         role="dialog"
         aria-modal="true"
         aria-label={translate(locale, 'alerts.modalTitle')}
@@ -182,7 +182,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                   }`}
                 >
                   <span>{yesWord}</span>
-                  <span className="tabular-nums">{yesProb}%</span>
+                  <span className="">{yesProb}%</span>
                 </button>
                 <button
                   type="button"
@@ -194,7 +194,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                   }`}
                 >
                   <span>{noWord}</span>
-                  <span className="tabular-nums">{noProb}%</span>
+                  <span className="">{noProb}%</span>
                 </button>
               </div>
             </div>
@@ -215,7 +215,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                   }`}
                 >
                   <TrendingUp className="h-3.5 w-3.5" />
-                  <span>{translate(locale, 'alerts.above')} (≥)</span>
+                  <span>{translate(locale, 'alerts.above')} (â‰¥)</span>
                 </button>
                 <button
                   type="button"
@@ -227,7 +227,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                   }`}
                 >
                   <TrendingDown className="h-3.5 w-3.5" />
-                  <span>{translate(locale, 'alerts.below')} (≤)</span>
+                  <span>{translate(locale, 'alerts.below')} (â‰¤)</span>
                 </button>
               </div>
             </div>
@@ -241,7 +241,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                 >
                   {translate(locale, 'alerts.targetLabel')}
                 </label>
-                <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                <span className="text-[11px] font-medium text-[var(--muted)]">
                   {translate(locale, 'alerts.currentProb')}:{' '}
                   <strong className={side === 'yes' ? 'text-[var(--yes)]' : 'text-[var(--no)]'}>
                     {sideLabel} {currentProb}%
@@ -272,7 +272,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                       if (Number.isNaN(raw)) return;
                       setTarget(clampProbability(raw));
                     }}
-                    className="w-10 bg-transparent text-right text-sm font-extrabold tabular-nums text-[var(--text)] focus:outline-none"
+                    className="w-10 bg-transparent text-right text-sm font-extrabold text-[var(--text)] focus:outline-none"
                   />
                   <span className="ml-0.5 text-xs font-bold text-[var(--muted)]">%</span>
                 </div>
@@ -284,7 +284,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                     key={step}
                     type="button"
                     onClick={() => adjustTarget(step)}
-                    className="rounded-[6px] border border-[var(--line)] bg-[var(--surface)] py-1.5 text-[11px] font-bold tabular-nums text-[var(--text)] transition-colors hover:bg-[var(--field)]"
+                    className="rounded-[6px] border border-[var(--line)] bg-[var(--surface)] py-1.5 text-[11px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
                   >
                     {step > 0 ? `+${step}%` : `${step}%`}
                   </button>
@@ -365,7 +365,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
               <div className="space-y-2">
                 {marketAlerts.map((alert) => {
                   const isYes = alert.side === 'yes';
-                  const op = alert.direction === 'above' ? '≥' : '≤';
+                  const op = alert.direction === 'above' ? 'â‰¥' : 'â‰¤';
                   return (
                     <div
                       key={alert.id}
@@ -380,7 +380,7 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
                           >
                             {isYes ? yesWord : noWord}
                           </span>
-                          <span className="text-xs font-bold tabular-nums text-[var(--text)]">
+                          <span className="text-xs font-bold text-[var(--text)]">
                             {op} {alert.targetProbability}%
                           </span>
                           <span

@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   AppNotification,
   BuyQuote,
   CashoutQuote,
@@ -117,7 +117,7 @@ export function createInitialState(): ExchangeState {
   const voidClauseRw =
     ' Niba aho amakuru ava hadatangajwe igisubizo mu minsi 60 nyuma yo gufunga, isoko riraseswa (buri masezerano yishyurwa RWF 50).';
   const voidClauseFr =
-    " Si la source ne publie rien permettant de trancher dans les 60 jours suivant la clôture, le marché est annulé (50 RWF par contrat).";
+    " Si la source ne publie rien permettant de trancher dans les 60 jours suivant la clÃ´ture, le marchÃ© est annulÃ© (50 RWF par contrat).";
 
   const makeMarket = (
     m: Omit<
@@ -158,7 +158,7 @@ export function createInitialState(): ExchangeState {
         rules: {
           en: 'YES if APR FC is officially declared champion of the 2026-27 Rwanda Premier League season.' + voidClauseEn,
           rw: 'YEGO niba APR FC itangajwe ku mugaragaro nk\'umwegukanye shampiyona ya 2026-27.' + voidClauseRw,
-          fr: 'OUI si APR FC est officiellement déclaré champion de la saison 2026-27.' + voidClauseFr,
+          fr: 'OUI si APR FC est officiellement dÃ©clarÃ© champion de la saison 2026-27.' + voidClauseFr,
         },
         source: 'FERWAFA / Rwanda Premier League',
         closesAt: kigaliIso('2027-05-01'),
@@ -183,7 +183,7 @@ export function createInitialState(): ExchangeState {
         rules: {
           en: 'YES if Rayon Sports is officially declared champion of the 2026-27 Rwanda Premier League season.' + voidClauseEn,
           rw: 'YEGO niba Rayon Sports itangajwe ku mugaragaro nk\'umwegukanye shampiyona ya 2026-27.' + voidClauseRw,
-          fr: 'OUI si Rayon Sports est officiellement déclaré champion de la saison 2026-27.' + voidClauseFr,
+          fr: 'OUI si Rayon Sports est officiellement dÃ©clarÃ© champion de la saison 2026-27.' + voidClauseFr,
         },
         source: 'FERWAFA / Rwanda Premier League',
         closesAt: kigaliIso('2027-05-01'),
@@ -207,7 +207,7 @@ export function createInitialState(): ExchangeState {
         rules: {
           en: 'YES if a club other than APR FC or Rayon Sports is officially declared champion of the 2026-27 season.' + voidClauseEn,
           rw: 'YEGO niba indi kipe itari APR FC cyangwa Rayon Sports yegukanye shampiyona ya 2026-27.' + voidClauseRw,
-          fr: "OUI si un club autre qu'APR FC ou Rayon Sports est déclaré champion de la saison 2026-27." + voidClauseFr,
+          fr: "OUI si un club autre qu'APR FC ou Rayon Sports est dÃ©clarÃ© champion de la saison 2026-27." + voidClauseFr,
         },
         source: 'FERWAFA / Rwanda Premier League',
         closesAt: kigaliIso('2027-05-01'),
@@ -223,13 +223,13 @@ export function createInitialState(): ExchangeState {
         category: 'Economy',
         title: {
           en: 'Will urban inflation for December 2026 be above 21.5%?',
-          fr: "L'inflation urbaine de décembre 2026 dépassera-t-elle 21,5 % ?",
+          fr: "L'inflation urbaine de dÃ©cembre 2026 dÃ©passera-t-elle 21,5 % ?",
           rw: "Ese izamuka ry'ibiciro mu mijyi mu Ukuboza 2026 rizarenga 21.5%?",
         },
         rules: {
           en: "YES if NISR's annual urban CPI change for December 2026 is strictly above 21.5% (November 2026 was 21.5%). First published figure counts." + voidClauseEn,
           rw: "YEGO niba imibare ya NISR y'izamuka ry'ibiciro mu mijyi mu Ukuboza 2026 irenze 21.5% (Ugushyingo 2026 byari 21.5%)." + voidClauseRw,
-          fr: "OUI si la variation annuelle de l'IPC urbain du NISR pour décembre 2026 dépasse strictement 21,5 %." + voidClauseFr,
+          fr: "OUI si la variation annuelle de l'IPC urbain du NISR pour dÃ©cembre 2026 dÃ©passe strictement 21,5 %." + voidClauseFr,
         },
         source: 'NISR Consumer Price Index',
         closesAt: kigaliIso('2027-01-09'),
@@ -244,13 +244,13 @@ export function createInitialState(): ExchangeState {
         category: 'Economy',
         title: {
           en: 'Will BNR raise its policy rate at its first 2027 decision?',
-          fr: 'La BNR relèvera-t-elle son taux directeur lors de sa première décision de 2027 ?',
+          fr: 'La BNR relÃ¨vera-t-elle son taux directeur lors de sa premiÃ¨re dÃ©cision de 2027 ?',
           rw: 'Ese BNR izazamura inyungu fatizo mu cyemezo cyayo cya mbere cya 2027?',
         },
         rules: {
           en: 'YES if the first Monetary Policy Committee decision announced in 2027 sets the Central Bank Rate above 9.5%. Trading is halted before the announcement.' + voidClauseEn,
           rw: 'YEGO niba icyemezo cya mbere cya Komite y\'Amahame y\'Ifaranga mu 2027 gishyize inyungu fatizo hejuru ya 9.5%.' + voidClauseRw,
-          fr: 'OUI si la première décision de politique monétaire de 2027 fixe le taux directeur au-dessus de 9,5 %.' + voidClauseFr,
+          fr: 'OUI si la premiÃ¨re dÃ©cision de politique monÃ©taire de 2027 fixe le taux directeur au-dessus de 9,5 %.' + voidClauseFr,
         },
         source: 'National Bank of Rwanda',
         closesAt: kigaliIso('2027-02-10'),
@@ -266,13 +266,13 @@ export function createInitialState(): ExchangeState {
         category: 'Economy',
         title: {
           en: 'Will the dollar cost more than RWF 1,500 on 31 March 2027?',
-          fr: 'Le dollar coûtera-t-il plus de 1 500 RWF le 31 mars 2027 ?',
+          fr: 'Le dollar coÃ»tera-t-il plus de 1 500 RWF le 31 mars 2027 ?',
           rw: 'Ese idolari rizarenga RWF 1,500 ku wa 31 Werurwe 2027?',
         },
         rules: {
           en: "YES if BNR's average USD rate for 31 March 2027 is strictly above RWF 1,500." + voidClauseEn,
           rw: "YEGO niba igiciro mpuzandengo cy'idolari cya BNR ku wa 31 Werurwe 2027 kirenze RWF 1,500." + voidClauseRw,
-          fr: 'OUI si le taux moyen USD publié par la BNR le 31 mars 2027 dépasse strictement 1 500 RWF.' + voidClauseFr,
+          fr: 'OUI si le taux moyen USD publiÃ© par la BNR le 31 mars 2027 dÃ©passe strictement 1 500 RWF.' + voidClauseFr,
         },
         source: 'BNR exchange rate table',
         closesAt: kigaliIso('2027-03-30'),
@@ -287,13 +287,13 @@ export function createInitialState(): ExchangeState {
         category: 'Weather & farming',
         title: {
           en: 'Will annual urban food inflation for January 2027 be below 35%?',
-          fr: "L'inflation alimentaire urbaine annuelle de janvier 2027 sera-t-elle inférieure à 35 % ?",
+          fr: "L'inflation alimentaire urbaine annuelle de janvier 2027 sera-t-elle infÃ©rieure Ã  35 % ?",
           rw: "Ese izamuka ry'ibiciro by'ibiribwa mu mijyi muri Mutarama 2027 rizaba riri munsi ya 35%?",
         },
         rules: {
           en: "YES if NISR's annual change in urban food and non-alcoholic beverage prices for January 2027 is strictly below 35%." + voidClauseEn,
           rw: "YEGO niba izamuka ry'ibiciro by'ibiribwa mu mijyi muri Mutarama 2027 ritangajwe na NISR riri munsi ya 35%." + voidClauseRw,
-          fr: "OUI si la variation annuelle des prix alimentaires urbains pour janvier 2027 est inférieure à 35 %." + voidClauseFr,
+          fr: "OUI si la variation annuelle des prix alimentaires urbains pour janvier 2027 est infÃ©rieure Ã  35 %." + voidClauseFr,
         },
         source: 'NISR Consumer Price Index',
         closesAt: kigaliIso('2027-02-09'),
@@ -309,13 +309,13 @@ export function createInitialState(): ExchangeState {
         category: 'Weather & farming',
         title: {
           en: "Will Kigali's March-May 2027 rains be above normal?",
-          fr: 'Les pluies de mars à mai 2027 à Kigali seront-elles supérieures à la normale ?',
+          fr: 'Les pluies de mars Ã  mai 2027 Ã  Kigali seront-elles supÃ©rieures Ã  la normale ?',
           rw: 'Ese imvura yo kuva muri Werurwe kugeza muri Gicurasi 2027 i Kigali izaba irenze isanzwe?',
         },
         rules: {
           en: "YES if Meteo Rwanda's end-of-season assessment classes March-May 2027 rainfall in Kigali as above normal." + voidClauseEn,
           rw: "YEGO niba raporo ya Meteo Rwanda yemeza ko imvura ya Werurwe-Gicurasi 2027 i Kigali yarenze isanzwe." + voidClauseRw,
-          fr: 'OUI si le bilan de fin de saison de Meteo Rwanda classe les pluies à Kigali comme supérieures à la normale.' + voidClauseFr,
+          fr: 'OUI si le bilan de fin de saison de Meteo Rwanda classe les pluies Ã  Kigali comme supÃ©rieures Ã  la normale.' + voidClauseFr,
         },
         source: 'Meteo Rwanda',
         closesAt: kigaliIso('2027-03-01'),
@@ -330,13 +330,13 @@ export function createInitialState(): ExchangeState {
         category: 'Finance',
         title: {
           en: 'Will a new company list shares on the RSE before July 2027?',
-          fr: 'Une nouvelle entreprise sera-t-elle cotée à la RSE avant juillet 2027 ?',
+          fr: 'Une nouvelle entreprise sera-t-elle cotÃ©e Ã  la RSE avant juillet 2027 ?',
           rw: "Ese hari sosiyete nshya izashyira imigabane ku isoko ry'imari n'imigabane mbere ya Nyakanga 2027?",
         },
         rules: {
           en: 'YES if shares of a company not listed on 22 December 2026 start trading on the Rwanda Stock Exchange by 30 June 2027. Bonds do not count.' + voidClauseEn,
           rw: "YEGO niba imigabane ya sosiyete itari ku isoko ku wa 22 Ukuboza 2026 itangiye gucuruzwa kuri RSE mbere ya 30 Kamena 2027." + voidClauseRw,
-          fr: "OUI si les actions d'une entreprise non cotée au 22 décembre 2026 commencent à s'échanger sur la RSE avant le 30 juin 2027." + voidClauseFr,
+          fr: "OUI si les actions d'une entreprise non cotÃ©e au 22 dÃ©cembre 2026 commencent Ã  s'Ã©changer sur la RSE avant le 30 juin 2027." + voidClauseFr,
         },
         source: 'Rwanda Stock Exchange',
         closesAt: kigaliIso('2027-06-30'),
@@ -352,13 +352,13 @@ export function createInitialState(): ExchangeState {
         category: 'Companies',
         title: {
           en: 'Will RDB report higher registered investment for 2026 than for 2025?',
-          fr: "Le RDB annoncera-t-il plus d'investissements enregistrés en 2026 qu'en 2025 ?",
+          fr: "Le RDB annoncera-t-il plus d'investissements enregistrÃ©s en 2026 qu'en 2025 ?",
           rw: 'Ese RDB izatangaza ko ishoramari ryanditswe mu 2026 riruta irya 2025?',
         },
         rules: {
           en: 'YES if the total value of registered investments RDB reports for 2026 is above the 2025 total given in the same publication.' + voidClauseEn,
           rw: 'YEGO niba agaciro k\'ishoramari ryanditswe RDB izatangaza ku mwaka wa 2026 karenze aka 2025.' + voidClauseRw,
-          fr: 'OUI si le montant total des investissements enregistrés publié par le RDB pour 2026 dépasse celui de 2025.' + voidClauseFr,
+          fr: 'OUI si le montant total des investissements enregistrÃ©s publiÃ© par le RDB pour 2026 dÃ©passe celui de 2025.' + voidClauseFr,
         },
         source: 'Rwanda Development Board',
         closesAt: kigaliIso('2027-03-31'),
@@ -386,7 +386,7 @@ export function createInitialState(): ExchangeState {
       description: {
         en: 'Mutually exclusive outcomes. When one club is settled Yes, the others settle No.',
         rw: 'Ibisubizo bitabangikana. Iyo ikipe imwe yemejwe Yego, izindi ziba Oya.',
-        fr: "Issues mutuellement exclusives. Lorsqu'un club est résolu Oui, les autres sont résolus Non.",
+        fr: "Issues mutuellement exclusives. Lorsqu'un club est rÃ©solu Oui, les autres sont rÃ©solus Non.",
       },
       mutuallyExclusive: true,
       marketIds: ['apr-rpl-2027', 'rayon-rpl-2027', 'other-rpl-2027'],
@@ -551,7 +551,7 @@ function buildSeedSuggestions(now: number): {
       submitterId: 'demo_trader',
       submitterName: 'Demo Trader',
       status: 'needs_clarification',
-      clarificationRequest: 'Please confirm whether settlement should use the NAEB fiscal-year report (Jul–Jun) or calendar year 2027.',
+      clarificationRequest: 'Please confirm whether settlement should use the NAEB fiscal-year report (Julâ€“Jun) or calendar year 2027.',
       createdAt: now - 5 * day,
       updatedAt: now - 1 * day,
     },
@@ -681,7 +681,7 @@ function buildSeedSuggestions(now: number): {
       suggestionId: 'sug_seed_5g',
       adminId: 'admin_reviewer',
       adminName: 'Market Review Admin',
-      text: 'Confirm whether pilot/beta 5G hotspots count or only general public retail plans.',
+     text: 'Confirm whether pilot/beta 5G hotspots count or only general public retail plans.',
       createdAt: now - 3 * day,
     },
   ];

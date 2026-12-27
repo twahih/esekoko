@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowLeftRight,
@@ -99,7 +99,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.14 }}
+         transition={{ duration: 0.14 }}
           onClick={onClose}
           className="fixed inset-0 bg-[#08140F]/20 dark:bg-black/35"
         />
@@ -109,14 +109,14 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
             initial={{ opacity: 0, y: -8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+           transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             role="menu"
             aria-label="Account menu"
             className="pointer-events-auto absolute right-6 top-[60px] flex max-h-[calc(100vh-76px)] w-[300px] flex-col overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--surface)] shadow-2xl"
           >
             {/* 3 Circular Primary Action Buttons (Watchlist / Add funds / Suggest) - Authenticated only */}
             {state.user.signedIn && (
-              <div className="grid grid-cols-3 gap-2 border-b border-[var(--line)] px-4 py-5">
+              <div className={`grid ${state.user.isAdmin ? 'grid-cols-2' : 'grid-cols-3'} gap-2 border-b border-[var(--line)] px-4 py-5`}>
                 <button
                   type="button"
                   onClick={() => go('watchlist')}
@@ -130,21 +130,23 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenDeposit();
-                  }}
-                  className="group flex flex-col items-center gap-2 text-center"
-                >
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
-                    <Plus className="h-5 w-5 stroke-[2.5]" />
-                  </span>
-                  <span className="text-[11px] font-bold text-[var(--text)]">
-                    {translate(locale, 'kalshi.addFunds')}
-                  </span>
-                </button>
+                {!state.user.isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenDeposit();
+                    }}
+                    className="group flex flex-col items-center gap-2 text-center"
+                  >
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] transition-transform group-hover:scale-105">
+                      <Plus className="h-5 w-5 stroke-[2.5]" />
+                    </span>
+                    <span className="text-[11px] font-bold text-[var(--text)]">
+                      {translate(locale, 'kalshi.addFunds')}
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -336,7 +338,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
         initial={{ x: '-100%' }}
         animate={{ x: 0 }}
         exit={{ x: '-100%' }}
-        transition={{ type: 'spring', stiffness: 420, damping: 40 }}
+       transition={{ type: 'spring', stiffness: 420, damping: 40 }}
         role="dialog"
         aria-modal="true"
         aria-label="Account menu"
@@ -370,7 +372,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
                 {state.user.signedIn ? state.user.name : translate(locale, 'nav.signIn')}
               </div>
               {state.user.signedIn && (
-                <div className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                <div className="text-[11px] font-medium text-[var(--muted)]">
                   {formatMoney(availableCash, locale)} ·{' '}
                   {state.user.isAdmin
                     ? translate(locale, 'role.admin')
@@ -532,7 +534,7 @@ export const AccountDrawer: React.FC<AccountDrawerProps> = ({
                   </span>
                   <span className="flex items-center gap-2">
                     {unreadNotifCount > 0 && (
-                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-extrabold tabular-nums text-[var(--on-primary)]">
+                      <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[var(--primary)] px-1.5 text-[10px] font-extrabold text-[var(--on-primary)]">
                         {unreadNotifCount}
                       </span>
                     )}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { BarChart3, Coins, Landmark, LineChart, Star } from 'lucide-react';
 import { formatKigaliDate, formatNumber, translate, type Locale } from '../../i18n';
 import {
@@ -119,7 +119,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                   }`}
                 >
                   <span>{freq.label}</span>
-                  <span className="tabular-nums text-[11px] text-[var(--muted)]">{count}</span>
+                  <span className="text-[11px] text-[var(--muted)]">{count}</span>
                 </button>
               );
             })}
@@ -152,7 +152,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                       <Icon className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">{t.label}</span>
                     </span>
-                    <span className="tabular-nums text-[11px] text-[var(--muted)]">{count}</span>
+                    <span className="text-[11px] text-[var(--muted)]">{count}</span>
                   </button>
                 );
               })}
@@ -169,7 +169,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                 <Star className="h-3.5 w-3.5" />
                 <span>{translate(locale, 'kalshi.watchlist')}</span>
               </span>
-              <span className="tabular-nums">{watchlistCount}</span>
+              <span className="">{watchlistCount}</span>
             </button>
           </div>
         </aside>
@@ -272,7 +272,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                     </div>
 
                     <div className="mt-4 flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                      <span className="text-[11px] font-medium text-[var(--muted)]">
                         RWF {formatNumber(m.volumeContracts, locale)} vol
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -282,7 +282,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                             e.stopPropagation();
                             onSelectLiveMarket(m, 'yes', window.innerWidth < 1024);
                           }}
-                          className="h-8 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]"
+                          className="h-8 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]"
                         >
                           {translate(locale, 'answer.yes')} {yAsk}%
                         </button>
@@ -292,7 +292,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                             e.stopPropagation();
                             onSelectLiveMarket(m, 'no', window.innerWidth < 1024);
                           }}
-                          className="h-8 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--no)] hover:bg-[var(--no-bg-hover)]"
+                          className="h-8 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold text-[var(--no)] hover:bg-[var(--no-bg-hover)]"
                         >
                           {translate(locale, 'answer.no')} {nAsk}%
                         </button>
@@ -368,7 +368,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2.5">
-                            <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                            <span className="text-xs font-medium text-[var(--muted)]">
                               {formatNbaMultiplier(outcome.prob)}
                             </span>
                             <button
@@ -377,7 +377,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                                 e.stopPropagation();
                                 onSelectPreviewOutcome(sel, window.innerWidth < 1024);
                               }}
-                              className={`flex h-8 min-w-[58px] items-center justify-center rounded-full border text-xs font-extrabold tabular-nums transition-colors ${
+                              className={`flex h-8 min-w-[58px] items-center justify-center rounded-full border text-xs font-extrabold transition-colors ${
                                 active
                                   ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
                                   : 'border-[var(--primary)]/50 bg-[var(--primary)]/10 text-[var(--primary)] hover:bg-[var(--primary)]/18'
@@ -392,7 +392,7 @@ export const FinanceHubView: React.FC<FinanceHubViewProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between border-t border-[var(--line)]/60 px-4 py-2 text-[11px] font-medium text-[var(--muted)]">
-                    <span className="tabular-nums">
+                    <span className="">
                       RWF {formatNumber(card.volumeContracts, locale)} vol
                     </span>
                     <span>{card.closesLabel}</span>

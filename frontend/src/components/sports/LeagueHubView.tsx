@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { Users } from 'lucide-react';
 import { formatNumber } from '../../i18n';
 import {
@@ -190,14 +190,14 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
                       <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
                         {typeof outcome.delta === 'number' && outcome.delta !== 0 && (
                           <span
-                            className={`hidden text-[11px] font-bold tabular-nums sm:inline ${
+                            className={`hidden text-[11px] font-bold sm:inline ${
                               outcome.delta > 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
                             }`}
                           >
-                            {outcome.delta > 0 ? `▲ ${outcome.delta}` : `▼ ${Math.abs(outcome.delta)}`}
+                            {outcome.delta > 0 ? `â–² ${outcome.delta}` : `â–¼ ${Math.abs(outcome.delta)}`}
                           </span>
                         )}
-                        <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                        <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                           {formatNbaMultiplier(outcome.prob)}
                         </span>
                         <button
@@ -206,7 +206,7 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
                             e.stopPropagation();
                             onSelectOutcome(sel, window.innerWidth < 1024);
                           }}
-                          className={`flex h-9 min-w-[66px] items-center justify-center rounded-full border text-xs font-extrabold tabular-nums transition-colors ${
+                          className={`flex h-9 min-w-[66px] items-center justify-center rounded-full border text-xs font-extrabold transition-colors ${
                             active
                               ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
                               : 'border-[var(--primary)]/50 bg-[var(--primary)]/8 text-[var(--primary)] hover:bg-[var(--primary)]/18'
@@ -222,7 +222,7 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
 
               <div className="flex items-center justify-between border-t border-[var(--line)]/60 px-4 py-2 text-[11px] font-medium text-[var(--muted)]">
                 {card.volumeContracts > 0 && !card.isNew ? (
-                  <span className="tabular-nums">
+                  <span className="">
                     RWF {formatNumber(card.volumeContracts, 'en')} vol
                   </span>
                 ) : (
@@ -231,7 +231,7 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
                   </span>
                 )}
                 {card.tradersLabel && (
-                  <span className="inline-flex items-center gap-1 tabular-nums">
+                  <span className="inline-flex items-center gap-1">
                     <Users className="h-3 w-3" />
                     {card.tradersLabel}
                   </span>

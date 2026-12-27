@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, BookOpen, Lock, Scale, ShieldCheck } from 'lucide-react';
 import { translate, type Locale } from '../i18n';
@@ -45,7 +45,7 @@ export const LegalView: React.FC<LegalViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="mx-auto max-w-[760px] space-y-6 pb-24 lg:pb-12"
     >
       <button

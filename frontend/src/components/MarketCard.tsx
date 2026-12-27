@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { motion } from 'framer-motion';
 import { Star } from 'lucide-react';
 import { getBestAsk, getOrderBook, PAYOUT } from '../engine';
@@ -29,7 +29,7 @@ interface MarketCardProps {
 }
 
 function formatMultiplier(price: number): string {
-  if (price <= 0) return '—';
+  if (price <= 0) return 'â€”';
   const mult = PAYOUT / price;
   return `${mult >= 10 ? mult.toFixed(1) : mult.toFixed(2)}x`;
 }
@@ -69,7 +69,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
       layout
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
       onClick={() => onOpenMarket(market)}
       className="group flex h-full cursor-pointer flex-col justify-between rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4 transition-colors hover:border-[var(--muted)]/55"
     >
@@ -148,7 +148,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                    <span className="text-[11px] font-medium text-[var(--muted)]">
                       {formatMultiplier(rowYesAsk)}
                     </span>
                     <motion.button
@@ -158,7 +158,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                         e.stopPropagation();
                         onQuickTrade(m, 'yes');
                       }}
-                      className="flex h-8 min-w-[56px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2.5 text-xs font-extrabold tabular-nums text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/18 whitespace-nowrap"
+                      className="flex h-8 min-w-[56px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2.5 text-xs font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/18 whitespace-nowrap"
                     >
                       {m.lastYesPrice}%
                     </motion.button>
@@ -175,7 +175,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-bold text-[var(--yes)]">{yesWord}</span>
                   {viewMode === 'trader' && bestYesBid !== null && (
-                    <span className="text-[10px] font-medium tabular-nums text-[var(--muted)]">
+                    <span className="text-[10px] font-medium text-[var(--muted)]">
                       {translate(locale, 'book.bid')} {bestYesBid} · {yAsk}
                     </span>
                   )}
@@ -188,7 +188,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                <span className="text-[11px] font-medium text-[var(--muted)]">
                   {formatMultiplier(yAsk)}
                 </span>
                 <motion.button
@@ -198,7 +198,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                     e.stopPropagation();
                     onQuickTrade(market, 'yes');
                   }}
-                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/8 px-3 text-xs font-extrabold tabular-nums text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/18 whitespace-nowrap"
+                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/8 px-3 text-xs font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/18 whitespace-nowrap"
                 >
                   <span>{yesWord}</span>
                   <span>{viewMode === 'trader' ? yAsk : `${market.lastYesPrice}%`}</span>
@@ -212,7 +212,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[13px] font-bold text-[var(--no)]">{noWord}</span>
                   {viewMode === 'trader' && bestNoBid !== null && (
-                    <span className="text-[10px] font-medium tabular-nums text-[var(--muted)]">
+                    <span className="text-[10px] font-medium text-[var(--muted)]">
                       {translate(locale, 'book.bid')} {bestNoBid} · {nAsk}
                     </span>
                   )}
@@ -225,7 +225,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                <span className="text-[11px] font-medium text-[var(--muted)]">
                   {formatMultiplier(nAsk)}
                 </span>
                 <motion.button
@@ -235,7 +235,7 @@ export const MarketCard: React.FC<MarketCardProps> = ({
                     e.stopPropagation();
                     onQuickTrade(market, 'no');
                   }}
-                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-full border border-[var(--no)]/45 bg-[var(--no)]/8 px-3 text-xs font-extrabold tabular-nums text-[var(--no)] transition-colors hover:bg-[var(--no)]/16 whitespace-nowrap"
+                  className="flex h-8 min-w-[74px] items-center justify-center gap-1 rounded-full border border-[var(--no)]/45 bg-[var(--no)]/8 px-3 text-xs font-extrabold text-[var(--no)] transition-colors hover:bg-[var(--no)]/16 whitespace-nowrap"
                 >
                   <span>{noWord}</span>
                   <span>{viewMode === 'trader' ? nAsk : `${PAYOUT - market.lastYesPrice}%`}</span>
@@ -248,20 +248,20 @@ export const MarketCard: React.FC<MarketCardProps> = ({
 
       {/* Footer: real Volume + spread (in Trader mode) or delta */}
       <div className="mt-4 flex items-center justify-between border-t border-[var(--line)]/70 pt-2.5 text-[11px] font-medium text-[var(--muted)]">
-        <span className="tabular-nums">
+        <span className="">
           {formatNumber(totalVol, locale)} {translate(locale, 'kalshi.volShort')}
         </span>
         {viewMode === 'trader' && spread !== null ? (
-          <span className="tabular-nums">
+          <span className="">
             {translate(locale, 'book.spread')}: {spread} RWF
           </span>
         ) : delta !== 0 ? (
           <span
-            className={`font-bold tabular-nums ${
+            className={`font-bold ${
               delta > 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
             }`}
           >
-            {delta > 0 ? `▲ ${delta}` : `▼ ${Math.abs(delta)}`} pts
+            {delta > 0 ? `â–² ${delta}` : `â–¼ ${Math.abs(delta)}`} pts
           </span>
         ) : (
           <span>{isEventCard ? `${eventMarkets!.length} ${translate(locale, 'home.outcomes')}` : ''}</span>

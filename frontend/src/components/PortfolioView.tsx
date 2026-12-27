@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import { motion } from 'framer-motion';
 import {
   getAvailableCash,
@@ -91,7 +91,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-6 pb-24 lg:pb-12"
     >
       <div>
@@ -204,7 +204,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                     <div className="text-[11px] text-[var(--muted)]">
                       {translate(locale, 'portfolio.avgEntry')}
                     </div>
-                    <div className="text-xs font-bold tabular-nums text-[var(--text)]">
+                    <div className="text-xs font-bold text-[var(--text)]">
                       {row.avgCost} RWF
                     </div>
                   </div>
@@ -212,7 +212,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                     <div className="text-[11px] text-[var(--muted)]">
                       {translate(locale, 'portfolio.estValue')}
                     </div>
-                    <div className="text-xs font-bold tabular-nums text-[var(--text)]">
+                    <div className="text-xs font-bold text-[var(--text)]">
                       {formatMoney(row.value, locale)}
                     </div>
                   </div>
@@ -303,7 +303,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
               <tbody className="divide-y divide-[var(--line)]/60">
                 {state.ledger.slice(0, 20).map((entry) => (
                   <tr key={entry.id} className="h-10">
-                    <td className="px-4 tabular-nums text-[var(--muted)] whitespace-nowrap">
+                    <td className="px-4 text-[var(--muted)] whitespace-nowrap">
                       {formatKigaliDate(entry.createdAt, locale)} · {formatKigaliTime(entry.createdAt)}
                     </td>
                     <td className="px-4 font-medium text-[var(--text)]">
@@ -315,7 +315,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                       ) : null}
                     </td>
                     <td
-                      className={`px-4 text-right font-bold tabular-nums whitespace-nowrap ${
+                      className={`px-4 text-right font-bold whitespace-nowrap ${
                         entry.amount >= 0 ? 'text-[var(--yes)]' : 'text-[var(--text)]'
                       }`}
                     >

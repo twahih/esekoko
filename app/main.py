@@ -113,6 +113,7 @@ class DataSourceSave(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     enabled: bool = False
     config: dict
+    request_limit: int = Field(default=3000, ge=1)
 
 
 class WebhookSave(BaseModel):
@@ -1044,6 +1045,14 @@ def create_app(settings=None):
     @app.get("/api/me")
     def me(user=Depends(current), con=Depends(conn)):
         uid = user["id"]
+        if user["is_admin"]:
+            return {
+                "id": user["id"], "name": user["name"], "phone": user["phone"],
+                "balance": 0, "available": 0, "kyc_status": "not_applicable",
+                "deposit_limit": 0, "excluded_until": 0, "is_admin": 1,
+                "admin_role": user["admin_role"], "phone_verified": 1,
+                "positions": [], "orders": [], "history": [], "payments": [],
+            }
         positions = con.execute(
             "SELECT p.*, m.title,m.title_rw,m.title_en,m.title_fr,m.status,m.outcome,m.evidence "
             "FROM positions p JOIN markets m ON m.id=p.market_id "
@@ -1067,6 +1076,11 @@ def create_app(settings=None):
     def portfolio(user=Depends(current), con=Depends(conn)):
         lifecycle_tick(con)
         uid = user["id"]
+        if user["is_admin"]:
+            return {
+                "balance": 0, "available": 0, "value": 0, "profit_loss": 0,
+                "positions": [], "orders": [], "settled": [],
+            }
         position_rows = con.execute(
             "SELECT p.*,m.* FROM positions p JOIN markets m ON m.id=p.market_id "
             "WHERE p.user_id=? AND (p.yes>0 OR p.no>0) ORDER BY m.closes_at",
@@ -1381,10 +1395,14 @@ def create_app(settings=None):
 
     @app.post("/api/deposit")
     def deposit(body: Amount, user=Depends(current), con=Depends(conn)):
+        if user["is_admin"]:
+            raise HTTPException(403, "Admin accounts cannot hold or deposit funds")
         return begin_payment(con, user, "deposit", body.amount)
 
     @app.post("/api/withdraw")
     def withdraw(body: Amount, user=Depends(current), con=Depends(conn)):
+        if user["is_admin"]:
+            raise HTTPException(403, "Admin accounts cannot hold or withdraw funds")
         return begin_payment(con, user, "withdrawal", body.amount)
 
     @app.post("/api/payments/{payment_id}/refresh")
@@ -1485,6 +1503,11 @@ def create_app(settings=None):
                 "health": row["health"], "last_success": row["last_success"],
                 "last_error": row["last_error"],
                 "requests_used_today": row["requests_used_today"],
+                "request_limit": row["request_limit"],
+                "next_run": (lambda next_row: next_row["next_run"] if next_row else None)(
+                    con.execute(
+                        "SELECT next_run FROM sync_jobs WHERE source_id=? "
+                        "ORDER BY next_run LIMIT 1", (row["id"],)).fetchone()),
             })
         return {"registry": sources.registry(), "instances": instances}
 
@@ -1499,11 +1522,11 @@ def create_app(settings=None):
         with db.tx(con):
             source_id = con.execute(
                 "INSERT INTO data_sources "
-                "(source_key,name,enabled,config_encrypted,health,created,updated) "
-                "VALUES (?,?,?,?,?,?,?)",
+                "(source_key,name,enabled,config_encrypted,health,request_limit,created,updated) "
+                "VALUES (?,?,?,?,?,?,?,?)",
                 (body.source_key, body.name.strip(), int(body.enabled),
                  connectors.encrypt_config(config, s.connector_secret_key),
-                 "unknown", now, now)).lastrowid
+                 "unknown", body.request_limit, now, now)).lastrowid
             audit_admin(con, user["id"], "data-source-created", "data_source",
                         source_id, {"source_key": body.source_key,
                                     "enabled": body.enabled})
@@ -1520,8 +1543,8 @@ def create_app(settings=None):
         now = time.time()
         today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         used = row["requests_used_today"] if row["request_day"] == today else 0
-        if used >= 800:
-            raise HTTPException(429, "Source request budget at 80% reserve threshold")
+        if used >= row["request_limit"]:
+            raise HTTPException(429, "Source request budget exhausted")
         with db.tx(con):
             con.execute(
                 "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
@@ -1534,6 +1557,22 @@ def create_app(settings=None):
                 (source_id, "test", now, time.time(), "success", 200, 1, 0))
         return {"ok": True, "status": "Dummy source is ready"}
 
+    @app.put("/api/admin/data-sources/{source_id}")
+    def update_data_source(source_id: int, body: DataSourceSave,
+                           user=Depends(admin_roles("owner")), con=Depends(conn)):
+        row = con.execute("SELECT * FROM data_sources WHERE id=?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "No such data source")
+        config = sources.normalize_config(body.source_key, body.config)
+        with db.tx(con):
+            con.execute(
+                "UPDATE data_sources SET name=?,enabled=?,config_encrypted=?,"
+                "request_limit=?,updated=? WHERE id=?",
+                (body.name.strip(), int(body.enabled),
+                 connectors.encrypt_config(config, s.connector_secret_key),
+                 body.request_limit, time.time(), source_id))
+        return {"ok": True}
+
     @app.post("/api/admin/data-sources/{source_id}/sync")
     def sync_data_source(source_id: int,
                          user=Depends(admin_roles("owner")), con=Depends(conn)):
@@ -1544,6 +1583,10 @@ def create_app(settings=None):
             config = connectors.decrypt_config(row["config_encrypted"], s.connector_secret_key)
             competition_slug = config.get("competition_slug") or "national-basketball-association"
             now = time.time()
+            today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+            used = row["requests_used_today"] if row["request_day"] == today else 0
+            if used + 11 > row["request_limit"]:
+                raise HTTPException(429, "SportScore sync would exceed the daily request cap")
             records_changed = 0
             requests_used = 0
             try:
@@ -1581,6 +1624,8 @@ def create_app(settings=None):
                     ("basketball", competition_slug,
                      json.dumps(standings_payload, separators=(",", ":")), now))
                 requests_used += 1
+            except HTTPException:
+                raise
             except Exception as exc:
                 with db.tx(con):
                     con.execute(
@@ -1607,8 +1652,8 @@ def create_app(settings=None):
         now = time.time()
         today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         used = row["requests_used_today"] if row["request_day"] == today else 0
-        if used >= 800:
-            raise HTTPException(429, "Source request budget at 80% reserve threshold")
+        if used >= row["request_limit"]:
+            raise HTTPException(429, "Source request budget exhausted")
         with db.tx(con):
             con.execute(
                 "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
@@ -1631,7 +1676,7 @@ def create_app(settings=None):
             raise HTTPException(400, "Live sync is only available for SportScore")
         today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
         used = row["requests_used_today"] if row["request_day"] == today else 0
-        if used >= 800:
+        if used >= row["request_limit"]:
             now = time.time()
             with db.tx(con):
                 con.execute(
@@ -1648,6 +1693,9 @@ def create_app(settings=None):
         started = now
         try:
             payload = sportscore.live()
+            actual_requests = max(1, sportscore.LAST_REQUEST_ATTEMPTS)
+            if used + actual_requests > row["request_limit"]:
+                raise HTTPException(429, "SportScore live request would exceed the daily request cap")
             records = [
                 record for record in sportscore.normalize_matches(payload)
                 if payload.get("matches") and any(
@@ -1692,13 +1740,14 @@ def create_app(settings=None):
             con.execute(
                 "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
                 "requests_used_today=?,request_day=?,updated=? WHERE id=?",
-                (now, used + 1, today, now, source_id))
+                (now, used + actual_requests, today, now, source_id))
             con.execute(
                 "INSERT INTO sync_runs "
                 "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
                 "VALUES (?,?,?,?,?,?,?,?)",
-                (source_id, "live", started, time.time(), "success", 200, 1, len(records)))
-        return {"ok": True, "requests_used": 1, "records_changed": len(records)}
+                (source_id, "live", started, time.time(), "success", 200,
+                 actual_requests, len(records)))
+        return {"ok": True, "requests_used": actual_requests, "records_changed": len(records)}
 
     @app.get("/api/admin/data-sources/{source_id}/runs")
     def data_source_runs(source_id: int,

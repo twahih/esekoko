@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import { getBestAsk, PAYOUT } from '../engine';
@@ -31,7 +31,7 @@ interface FeaturedCarouselProps {
 }
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return '—';
+  if (ask <= 0) return 'â€”';
   const m = PAYOUT / ask;
   return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
 }
@@ -171,7 +171,7 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="px-1.5 text-xs font-bold tabular-nums text-[var(--muted)]">
+            <span className="px-1.5 text-xs font-bold text-[var(--muted)]">
               {safeIdx + 1} of {slides.length}
             </span>
             <button
@@ -264,7 +264,7 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2.5">
-                      <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                      <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                         {formatMult(yAsk)}
                       </span>
                       <motion.button
@@ -274,7 +274,7 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
                           e.stopPropagation();
                           onQuickTrade(m, 'yes');
                         }}
-                        className="flex h-9 min-w-[74px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/6 px-3.5 text-sm font-extrabold tabular-nums text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/16 whitespace-nowrap"
+                        className="flex h-9 min-w-[74px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/6 px-3.5 text-sm font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/16 whitespace-nowrap"
                       >
                         {m.lastYesPrice}%
                       </motion.button>
@@ -303,14 +303,14 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2.5">
-                    <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                    <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                       {formatMult(getBestAsk(state, primaryMarket.id, 'yes'))}
                     </span>
                     <motion.button
                       whileTap={{ scale: 0.96 }}
                       type="button"
                       onClick={() => onQuickTrade(primaryMarket, 'yes')}
-                      className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/6 px-3.5 text-sm font-extrabold tabular-nums text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/16 whitespace-nowrap"
+                      className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/6 px-3.5 text-sm font-extrabold text-[var(--primary)] transition-colors hover:bg-[var(--primary)]/16 whitespace-nowrap"
                     >
                       <span>{yesWord}</span>
                       <span>{primaryMarket.lastYesPrice}%</span>
@@ -337,14 +337,14 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2.5">
-                    <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                    <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                       {formatMult(getBestAsk(state, primaryMarket.id, 'no'))}
                     </span>
                     <motion.button
                       whileTap={{ scale: 0.96 }}
                       type="button"
                       onClick={() => onQuickTrade(primaryMarket, 'no')}
-                      className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-full border border-[var(--no)]/45 bg-[var(--no)]/6 px-3.5 text-sm font-extrabold tabular-nums text-[var(--no)] transition-colors hover:bg-[var(--no)]/14 whitespace-nowrap"
+                      className="flex h-9 min-w-[82px] items-center justify-center gap-1 rounded-full border border-[var(--no)]/45 bg-[var(--no)]/6 px-3.5 text-sm font-extrabold text-[var(--no)] transition-colors hover:bg-[var(--no)]/14 whitespace-nowrap"
                     >
                       <span>{noWord}</span>
                       <span>{PAYOUT - primaryMarket.lastYesPrice}%</span>
@@ -356,7 +356,7 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
           </div>
 
           <div className="mt-3.5 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-            <span className="font-medium tabular-nums">
+            <span className="font-medium">
               RWF {formatNumber(totalVol, locale)} {translate(locale, 'kalshi.volShort')}
             </span>
             <button
@@ -391,7 +391,7 @@ export const FeaturedCarousel: React.FC<FeaturedCarouselProps> = ({
                       style={{ backgroundColor: s.color }}
                     />
                     <span className="text-[var(--muted)]">{s.label}</span>
-                    <span className="font-extrabold tabular-nums text-[var(--text)]">
+                    <span className="font-extrabold text-[var(--text)]">
                       {lastVal}%
                     </span>
                   </div>

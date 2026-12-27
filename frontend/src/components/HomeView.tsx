@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -79,7 +79,7 @@ function getDelta(m: Market): number {
 }
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return '—';
+  if (ask <= 0) return 'â€”';
   const m = PAYOUT / ask;
   return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
 }
@@ -421,7 +421,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -4 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="pb-24 lg:pb-12"
       >
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -451,7 +451,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           style={{ width: `${Math.round((completedSteps / 3) * 100)}%` }}
                         />
                       </div>
-                      <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                      <span className="text-xs font-medium text-[var(--muted)]">
                         {completedSteps}/3
                       </span>
                     </div>
@@ -597,7 +597,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </h2>
                       <ChevronRight className="h-4 w-4 text-[var(--muted)] transition-transform group-hover:translate-x-0.5" />
                     </button>
-                    <span className="text-xs font-medium tabular-nums text-[var(--muted)]">
+                    <span className="text-xs font-medium text-[var(--muted)]">
                       {totalCount} {translate(locale, 'kalshi.marketsCount')}
                     </span>
                   </div>
@@ -667,10 +667,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                   </div>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2">
-                                  <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                                  <span className="text-[11px] font-medium text-[var(--muted)]">
                                     {formatNbaMultiplier(o.prob)}
                                   </span>
-                                  <span className="flex h-8 min-w-[56px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2.5 text-xs font-extrabold tabular-nums text-[var(--primary)]">
+                                  <span className="flex h-8 min-w-[56px] items-center justify-center rounded-full border border-[var(--primary)]/50 bg-[var(--primary)]/10 px-2.5 text-xs font-extrabold text-[var(--primary)]">
                                     {o.prob}%
                                   </span>
                                 </div>
@@ -680,10 +680,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </div>
 
                         <div className="mt-4 flex items-center justify-between border-t border-[var(--line)]/70 pt-2.5 text-[11px] font-medium text-[var(--muted)]">
-                          <span className="tabular-nums">
+                          <span className="">
                             RWF {formatNumber(sp.volumeContracts, locale)} {translate(locale, 'kalshi.volShort')}
                           </span>
-                          <span className="font-bold text-[var(--primary)]">Explore →</span>
+                          <span className="font-bold text-[var(--primary)]">Explore â†’</span>
                         </div>
                       </article>
                     ))}
@@ -840,7 +840,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </div>
                         <div className="mt-0.5 text-[10px] text-[var(--muted)]">{m.source}</div>
                       </div>
-                      <div className="shrink-0 text-right tabular-nums">
+                      <div className="shrink-0 text-right">
                         <div className="text-xs font-extrabold text-[var(--text)]">
                           {m.lastYesPrice}%
                         </div>
@@ -850,7 +850,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               d > 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
                             }`}
                           >
-                            {d > 0 ? `▲ ${d}` : `▼ ${Math.abs(d)}`}
+                            {d > 0 ? `â–² ${d}` : `â–¼ ${Math.abs(d)}`}
                           </div>
                         )}
                       </div>
@@ -878,7 +878,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {m.shortLabel ? `${m.shortLabel[locale]} · ` : ''}
                         {m.title[locale]}
                       </div>
-                      <div className="shrink-0 text-right tabular-nums">
+                      <div className="shrink-0 text-right">
                         <div className="text-xs font-extrabold text-[var(--text)]">
                           {m.lastYesPrice}%
                         </div>
@@ -887,7 +887,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             d >= 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
                           }`}
                         >
-                          {d > 0 ? `▲ ${d}` : d < 0 ? `▼ ${Math.abs(d)}` : '—'}
+                          {d > 0 ? `â–² ${d}` : d < 0 ? `â–¼ ${Math.abs(d)}` : 'â€”'}
                         </div>
                       </div>
                     </button>
@@ -913,11 +913,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {m.shortLabel ? `${m.shortLabel[locale]} · ` : ''}
                         {m.title[locale]}
                       </div>
-                      <div className="mt-0.5 text-[10px] tabular-nums text-[var(--muted)]">
+                      <div className="mt-0.5 text-[10px] text-[var(--muted)]">
                         {formatNumber(m.volumeContracts, locale)} {translate(locale, 'kalshi.volShort')}
                       </div>
                     </div>
-                    <span className="shrink-0 text-xs font-extrabold tabular-nums text-[var(--text)]">
+                    <span className="shrink-0 text-xs font-extrabold text-[var(--text)]">
                       {m.lastYesPrice}%
                     </span>
                   </button>
@@ -948,7 +948,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -4 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="pb-24 lg:pb-12"
       >
         {/* Mobile Featured Leagues Strip with real official logos */}
@@ -1078,7 +1078,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {item.awayLabel}
                       </span>
                     </span>
-                    <span className="shrink-0 font-extrabold tabular-nums text-[var(--text)]">
+                    <span className="shrink-0 font-extrabold text-[var(--text)]">
                       {item.awayValue}
                     </span>
                   </div>
@@ -1096,7 +1096,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         {item.homeLabel}
                       </span>
                     </span>
-                    <span className="shrink-0 font-extrabold tabular-nums text-[var(--text)]">
+                    <span className="shrink-0 font-extrabold text-[var(--text)]">
                       {item.homeValue}
                     </span>
                   </div>
@@ -1147,7 +1147,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         />
                         <span className="truncate">{league.label}</span>
                       </span>
-                      <span className="text-[11px] tabular-nums text-[var(--muted)]">{count}</span>
+                      <span className="text-[11px] text-[var(--muted)]">{count}</span>
                     </button>
                   );
                 })}
@@ -1194,7 +1194,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             rounded="square"
                           />
                           <span className="truncate">{grp.label}</span>
-                          <span className="text-[11px] font-medium tabular-nums text-[var(--muted)]">
+                          <span className="text-[11px] font-medium text-[var(--muted)]">
                             ({grpCount})
                           </span>
                         </span>
@@ -1239,7 +1239,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                   />
                                   <span className="truncate">{league.label}</span>
                                 </span>
-                                <span className="tabular-nums">{lCount}</span>
+                                <span className="">{lCount}</span>
                               </button>
                             );
                           })}
@@ -1261,7 +1261,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <Star className="h-3.5 w-3.5" />
                   <span>{translate(locale, 'kalshi.watchlist')}</span>
                 </span>
-                <span className="tabular-nums">{watchlist.length}</span>
+                <span className="">{watchlist.length}</span>
               </button>
             </div>
           </aside>
@@ -1423,7 +1423,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           </div>
 
                           <div className="flex shrink-0 items-center gap-2">
-                            <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                            <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                               {formatMult(yAsk)}
                             </span>
                             <button
@@ -1434,7 +1434,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 setSportsTicketSide('yes');
                                 if (window.innerWidth < 1024) onQuickTrade(m, 'yes');
                               }}
-                              className="flex h-8 min-w-[72px] items-center justify-center gap-1 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]"
+                              className="flex h-8 min-w-[72px] items-center justify-center gap-1 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold text-[var(--yes)] hover:bg-[var(--yes-bg-hover)]"
                             >
                               <span>{yesWord}</span>
                               <span>{yAsk}</span>
@@ -1447,7 +1447,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 setSportsTicketSide('no');
                                 if (window.innerWidth < 1024) onQuickTrade(m, 'no');
                               }}
-                              className="flex h-8 min-w-[72px] items-center justify-center gap-1 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--no)] hover:bg-[var(--no-bg-hover)]"
+                              className="flex h-8 min-w-[72px] items-center justify-center gap-1 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold text-[var(--no)] hover:bg-[var(--no-bg-hover)]"
                             >
                               <span>{noWord}</span>
                               <span>{nAsk}</span>
@@ -1524,7 +1524,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 initial={{ y: '100%' }}
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
-                transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+               transition={{ type: 'spring', stiffness: 380, damping: 36 }}
                 className="relative z-10 max-h-[88vh] w-full overflow-y-auto rounded-t-[20px] bg-[var(--surface)] shadow-2xl"
               >
                 <NbaTradeTicket
@@ -1592,7 +1592,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -4 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         className="pb-24 lg:pb-12"
       >
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_330px]">
@@ -1689,7 +1689,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 initial={{ y: '100%' }}
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
-                transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+               transition={{ type: 'spring', stiffness: 380, damping: 36 }}
                 className="relative z-10 max-h-[88vh] w-full overflow-y-auto rounded-t-[20px] bg-[var(--surface)] shadow-2xl"
               >
                 <NbaTradeTicket
@@ -1746,7 +1746,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -4 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
       className="pb-24 lg:pb-12"
     >
       {/* Mobile icon sub-category strip */}
@@ -1782,7 +1782,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <Icon className="h-3.5 w-3.5 shrink-0" />
                             <span className="truncate">{item.label[locale]}</span>
                           </span>
-                          <span className="text-[11px] tabular-nums text-[var(--muted)]">{count}</span>
+                          <span className="text-[11px] text-[var(--muted)]">{count}</span>
                         </button>
                       );
                     })}
@@ -1809,7 +1809,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <Star className="h-3.5 w-3.5" />
                     <span>{translate(locale, 'kalshi.watchlist')}</span>
                   </span>
-                  <span className="tabular-nums">{watchlist.length}</span>
+                  <span className="">{watchlist.length}</span>
                 </button>
               </div>
             </>
@@ -1835,7 +1835,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     }`}
                   >
                     <span>{label}</span>
-                    {cat === 'Watchlist' && <span className="tabular-nums">{watchlist.length}</span>}
+                    {cat === 'Watchlist' && <span className="">{watchlist.length}</span>}
                   </button>
                 );
               })}
@@ -1953,7 +1953,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <div className="heading-tight text-2xl tabular-nums text-[var(--text)]">
+                    <div className="heading-tight text-2xl text-[var(--text)]">
                       {wm.lastYesPrice}%
                     </div>
                     <div className="text-[10px] font-bold text-[var(--yes)]">

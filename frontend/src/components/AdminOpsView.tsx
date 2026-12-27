@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+﻿import React, { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Activity,
@@ -173,6 +173,9 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
     last_success: number | null;
     last_error: string | null;
     requests_used_today: number;
+    request_limit: number;
+    next_run: number | null;
+    config: Record<string, unknown>;
   }>>([]);
   const [dataSourceRegistry, setDataSourceRegistry] = useState<Record<string, {
     name: string;
@@ -180,6 +183,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   }>>({});
   const [newDataSourceLabel, setNewDataSourceLabel] = useState('Framework check');
   const [newDataSourceToken, setNewDataSourceToken] = useState('');
+  const [sportScoreSlug, setSportScoreSlug] = useState('national-basketball-association');
+  const [sportScoreLimit, setSportScoreLimit] = useState(3000);
   const [selectedDataSourceRuns, setSelectedDataSourceRuns] = useState<{
     sourceId: number;
     runs: Array<Record<string, unknown>>;
@@ -200,7 +205,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
 
   const [apiKeys, setApiKeys] = useState<BackendApiKeyRecord[]>([]);
   const [keyName, setKeyName] = useState('Research partner read-only');
-  const [keyScopes, setKeyScopes] = useState('markets:read,events:read');
+  const [keyScopes, setKeyScopes] = useState('markets:read');
   const [keyRateLimit, setKeyRateLimit] = useState('60');
   const [createdKeyToken, setCreatedKeyToken] = useState<string | null>(null);
 
@@ -406,7 +411,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2 }}
+     transition={{ duration: 0.2 }}
       className="space-y-6 pb-24 lg:pb-12"
     >
       {/* Header */}
@@ -428,10 +433,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
             )}
           </div>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Play-money mode · Adapter:{' '}
-            <span className="font-bold text-[var(--text)]">
-              {services.core.kind === 'backend' ? 'Live FastAPI backend' : 'Simulated mock API'}
-            </span>
+            Play-money exchange operations
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -479,25 +481,25 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
                 <div className="text-xs font-medium text-[var(--muted)]">Active users</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--text)]">
+                <div className="mt-1 text-xl font-extrabold text-[var(--text)]">
                   {formatNumber(dashboard.active_users, locale)}
                 </div>
               </div>
               <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
                 <div className="text-xs font-medium text-[var(--muted)]">Contract volume</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--text)]">
+                <div className="mt-1 text-xl font-extrabold text-[var(--text)]">
                   {formatNumber(dashboard.volume, locale)}
                 </div>
               </div>
               <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
                 <div className="text-xs font-medium text-[var(--muted)]">Open interest</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--text)]">
+                <div className="mt-1 text-xl font-extrabold text-[var(--text)]">
                   {formatNumber(dashboard.open_interest, locale)}
                 </div>
               </div>
               <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
                 <div className="text-xs font-medium text-[var(--muted)]">Bot P/L</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--primary)]">
+                <div className="mt-1 text-xl font-extrabold text-[var(--primary)]">
                   {formatMoney(dashboard.bot_profit_loss, locale)}
                 </div>
               </div>
@@ -530,20 +532,20 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
               <div className="text-xs font-medium text-[var(--muted)]">Collateral held</div>
-              <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--text)]">
+              <div className="mt-1 text-xl font-extrabold text-[var(--text)]">
                 {formatMoney(overview?.accounts.collateral ?? 0, locale)}
               </div>
             </div>
             <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
               <div className="text-xs font-medium text-[var(--muted)]">Exchange fees</div>
-              <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--text)]">
+              <div className="mt-1 text-xl font-extrabold text-[var(--text)]">
                 {formatMoney(overview?.accounts.fees ?? 0, locale)}
               </div>
             </div>
             <div className="flex items-center justify-between rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
               <div>
                 <div className="text-xs font-medium text-[var(--muted)]">Pending payments</div>
-                <div className="mt-1 text-xl font-extrabold tabular-nums text-[var(--text)]">
+                <div className="mt-1 text-xl font-extrabold text-[var(--text)]">
                   {overview?.pending_payments ?? 0}
                 </div>
               </div>
@@ -577,8 +579,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   >
                     <div>
                       <div className="text-sm font-bold text-[var(--text)]">{item.name}</div>
-                      <div className="text-xs tabular-nums text-[var(--muted)]">
-                        {item.phone} · ID ending {item.nid_last4 ?? '—'}
+                      <div className="text-xs text-[var(--muted)]">
+                        {item.phone} · ID ending {item.nid_last4 ?? 'â€”'}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1202,7 +1204,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       >
                         <span>
                           User #{adj.user_id} ·{' '}
-                          <strong className="tabular-nums">
+                          <strong className="">
                             {formatMoney(adj.amount, locale)}
                           </strong>{' '}
                           · {adj.reason} ({adj.status})
@@ -1328,11 +1330,11 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-xs tabular-nums text-[var(--muted)]">
+                    <div className="text-xs text-[var(--muted)]">
                       {u.phone} · KYC: {u.kyc_status}
                     </div>
                   </div>
-                  <div className="text-right text-xs font-extrabold tabular-nums text-[var(--text)]">
+                  <div className="text-right text-xs font-extrabold text-[var(--text)]">
                     {formatMoney(u.balance, locale)}
                   </div>
                 </button>
@@ -1353,7 +1355,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     <h2 className="text-base font-extrabold text-[var(--text)]">
                       {selectedUser.user.name}
                     </h2>
-                    <div className="text-xs tabular-nums text-[var(--muted)]">
+                    <div className="text-xs text-[var(--muted)]">
                       User #{selectedUser.user.id} · {selectedUser.user.phone} · KYC{' '}
                       {selectedUser.user.kyc_status}
                     </div>
@@ -1380,7 +1382,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       min={100}
                       value={userLimitInput}
                       onChange={(e) => setUserLimitInput(e.target.value)}
-                      className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs tabular-nums"
+                      className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs"
                     />
                     <button
                       type="button"
@@ -1409,7 +1411,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       value={userSuspendDays}
                       onChange={(e) => setUserSuspendDays(e.target.value)}
                       placeholder="Days (0 to unsuspend)"
-                      className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs tabular-nums"
+                      className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs"
                     />
                     <button
                       type="button"
@@ -1492,7 +1494,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   <div className="text-[11px] font-bold uppercase text-[var(--muted)]">
                     {acc.name}
                   </div>
-                  <div className="mt-0.5 text-lg font-extrabold tabular-nums text-[var(--text)]">
+                  <div className="mt-0.5 text-lg font-extrabold text-[var(--text)]">
                     {formatMoney(acc.balance, locale)}
                   </div>
                 </div>
@@ -1528,13 +1530,13 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     <tr key={row.id}>
                       <td className="px-4 py-2 font-bold">{row.user_name ?? row.account}</td>
                       <td className="px-4 py-2 uppercase">{row.kind}</td>
-                      <td className="px-4 py-2 font-bold tabular-nums">
+                      <td className="px-4 py-2 font-bold">
                         {formatMoney(row.amount, locale)}
                       </td>
                       <td className="px-4 py-2 font-mono text-[11px] text-[var(--muted)]">
-                        {row.ref ?? '—'}
+                        {row.ref ?? 'â€”'}
                       </td>
-                      <td className="px-4 py-2 tabular-nums text-[var(--muted)]">
+                      <td className="px-4 py-2 text-[var(--muted)]">
                         {formatKigaliDate(row.created * 1000, locale)}
                       </td>
                     </tr>
@@ -1554,7 +1556,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   <div key={a.id} className="px-5 py-3 text-xs">
                     <div className="flex justify-between font-bold text-[var(--text)]">
                       <span>{a.action}</span>
-                      <span className="tabular-nums text-[var(--muted)]">
+                      <span className="text-[var(--muted)]">
                         {formatKigaliTime(a.created * 1000)}
                       </span>
                     </div>
@@ -1582,12 +1584,12 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                       <span>
                         #{m.market_id} · {m.action}
                       </span>
-                      <span className="tabular-nums text-[var(--muted)]">
+                      <span className="text-[var(--muted)]">
                         {formatKigaliTime(m.created * 1000)}
                       </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-[var(--muted)]">
-                      {m.from_status ?? '—'} → {m.to_status ?? '—'} · {m.actor_name ?? 'System'}
+                      {m.from_status ?? 'â€”'} â†’ {m.to_status ?? 'â€”'} · {m.actor_name ?? 'System'}
                     </div>
                   </div>
                 ))}
@@ -1674,13 +1676,13 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     <div key={t.id} className="space-y-1 px-5 py-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-[var(--text)]">{t.title}</span>
-                        <span className="font-extrabold tabular-nums">
+                        <span className="font-extrabold">
                           {t.qty} @ {t.yes_price} RWF
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)]">
                         <span>
-                          {t.taker_name} ↔ {t.maker_name}
+                          {t.taker_name} â†” {t.maker_name}
                         </span>
                         {flags.map((f) => (
                           <span
@@ -1728,14 +1730,14 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   value={riskUserId}
                   onChange={(e) => setRiskUserId(e.target.value)}
                   placeholder="User ID"
-                  className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs tabular-nums"
+                  className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs"
                 />
                 <input
                   type="number"
                   value={riskMarketId}
                   onChange={(e) => setRiskMarketId(e.target.value)}
                   placeholder="Market ID"
-                  className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs tabular-nums"
+                  className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs"
                 />
                 <input
                   type="number"
@@ -1743,7 +1745,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   value={riskPosLimit}
                   onChange={(e) => setRiskPosLimit(e.target.value)}
                   placeholder="Max qty"
-                  className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs tabular-nums"
+                  className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs"
                 />
               </div>
               <input
@@ -1780,7 +1782,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                 <div className="text-sm font-extrabold text-[var(--text)]">
                   Play-money liquidity bot · {liquidity?.enabled ? 'ENABLED' : 'STOPPED'}
                 </div>
-                <div className="text-xs tabular-nums text-[var(--muted)]">
+                <div className="text-xs text-[var(--muted)]">
                   Demo bankroll: {formatMoney(liquidity?.balance ?? 0, locale)}
                 </div>
               </div>
@@ -1814,7 +1816,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                 {liquidity?.markets.map((lm) => (
                   <div key={lm.market_id} className="space-y-1 px-5 py-4 text-xs">
                     <div className="font-bold text-[var(--text)]">{lm.title}</div>
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums text-[var(--muted)]">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[var(--muted)]">
                       <span>Fair: {lm.fair_price}</span>
                       <span>Spread: {lm.spread}</span>
                       <span>Size: {lm.size}</span>
@@ -1869,25 +1871,25 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               </select>
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
-                  <span className="font-bold text-[var(--muted)]">Fair price (2–98)</span>
+                  <span className="font-bold text-[var(--muted)]">Fair price (2â€“98)</span>
                   <input
                     type="number"
                     min={2}
                     max={98}
                     value={liqFair}
                     onChange={(e) => setLiqFair(Number(e.target.value))}
-                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 tabular-nums"
+                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="font-bold text-[var(--muted)]">Spread (2–98)</span>
+                  <span className="font-bold text-[var(--muted)]">Spread (2â€“98)</span>
                   <input
                     type="number"
                     min={2}
                     max={98}
                     value={liqSpread}
                     onChange={(e) => setLiqSpread(Number(e.target.value))}
-                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 tabular-nums"
+                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5"
                   />
                 </label>
                 <label className="space-y-1">
@@ -1897,7 +1899,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     min={1}
                     value={liqSize}
                     onChange={(e) => setLiqSize(Number(e.target.value))}
-                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 tabular-nums"
+                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5"
                   />
                 </label>
                 <label className="space-y-1">
@@ -1907,7 +1909,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     min={1}
                     value={liqCap}
                     onChange={(e) => setLiqCap(Number(e.target.value))}
-                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 tabular-nums"
+                    className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5"
                   />
                 </label>
               </div>
@@ -1918,7 +1920,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   min={1}
                   value={liqMaxLoss}
                   onChange={(e) => setLiqMaxLoss(Number(e.target.value))}
-                  className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5 tabular-nums"
+                  className="h-9 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-2.5"
                 />
               </label>
               <button
@@ -1993,7 +1995,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                         setTotpCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))
                       }
                       placeholder="6-digit code"
-                      className="h-9 flex-1 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs tabular-nums"
+                      className="h-9 flex-1 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs"
                     />
                     <button
                       type="submit"
@@ -2015,11 +2017,11 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   <span>Mode</span>
                   <span className="font-bold uppercase text-[var(--text)]">{settings.mode}</span>
                   <span>Fee per contract</span>
-                  <span className="font-bold tabular-nums text-[var(--text)]">
+                  <span className="font-bold text-[var(--text)]">
                     {formatMoney(settings.fee, locale)}
                   </span>
                   <span>Dispute window</span>
-                  <span className="font-bold tabular-nums text-[var(--text)]">
+                  <span className="font-bold text-[var(--text)]">
                     {Math.round(settings.dispute_window_seconds / 3600)}h
                   </span>
                   <span>Payment adapter</span>
@@ -2072,6 +2074,46 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   </button>
                 </div>
               )}
+              {dataSourceRegistry.sportscore && (
+                <div className="flex items-center gap-2 border-t border-[var(--line)] px-5 py-3">
+                  <span className="text-xs font-bold text-[var(--text)]">SportScore</span>
+                  <input
+                    aria-label="SportScore competition slug"
+                    value={sportScoreSlug}
+                    onChange={(event) => setSportScoreSlug(event.target.value)}
+                    className="h-8 w-64 rounded-[6px] border border-[var(--line)] bg-[var(--field)] px-2 text-[11px]"
+                  />
+                  <input
+                    aria-label="SportScore daily request limit"
+                    type="number"
+                    min={1}
+                    value={sportScoreLimit}
+                    onChange={(event) => setSportScoreLimit(Number(event.target.value) || 3000)}
+                    className="h-8 w-24 rounded-[6px] border border-[var(--line)] bg-[var(--field)] px-2 text-[11px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await services.http.post('/api/admin/data-sources', {
+                          source_key: 'sportscore',
+                          name: 'SportScore NBA',
+                          enabled: true,
+                          config: { competition_slug: sportScoreSlug },
+                          request_limit: sportScoreLimit,
+                        });
+                        await loadIntegrations();
+                        onNotify('SportScore data source added.');
+                      } catch (error) {
+                        onNotify(error instanceof Error ? error.message : 'Could not add SportScore.');
+                      }
+                    }}
+                    className="h-8 rounded-[6px] border border-[var(--line)] px-3 text-[11px] font-bold"
+                  >
+                    Add SportScore
+                  </button>
+                </div>
+              )}
             </div>
             {dataSources.length === 0 ? (
               <div className="px-5 py-5 text-xs text-[var(--muted)]">
@@ -2087,7 +2129,47 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                         {source.source_key} · {source.health}
                       </div>
                       <div className="text-[var(--muted)]">
-                        Requests used today: {source.requests_used_today}
+                        Requests used today: {source.requests_used_today} / {source.request_limit}
+                      </div>
+                      {source.source_key === 'sportscore' && (
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            aria-label="Configured SportScore daily cap"
+                            type="number"
+                            min={1}
+                            defaultValue={source.request_limit}
+                            id={`source-limit-${source.id}`}
+                            className="h-7 w-24 rounded-[6px] border border-[var(--line)] bg-[var(--field)] px-2 text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const input = document.getElementById(`source-limit-${source.id}`) as HTMLInputElement | null;
+                              try {
+                                await services.http.put(`/api/admin/data-sources/${source.id}`, {
+                                  source_key: source.source_key,
+                                  name: source.name,
+                                  enabled: source.enabled,
+                                  config: source.config,
+                                  request_limit: Number(input?.value) || 3000,
+                                });
+                                await loadIntegrations();
+                                onNotify('Source request limit saved.');
+                              } catch (error) {
+                                onNotify(error instanceof Error ? error.message : 'Could not save request limit.');
+                              }
+                            }}
+                            className="h-7 rounded-[6px] border border-[var(--line)] px-2 text-[11px] font-bold"
+                          >
+                            Save cap
+                          </button>
+                        </div>
+                      )}
+                      <div className="text-[var(--muted)]">
+                        Next run: {source.next_run ? new Date(source.next_run * 1000).toLocaleString() : 'Not scheduled'}
+                      </div>
+                      <div className="text-[var(--muted)]">
+                        Last success: {source.last_success ? new Date(source.last_success * 1000).toLocaleString() : 'Never'}
                       </div>
                     </div>
                     <div className="flex gap-2">
@@ -2158,7 +2240,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
           </section>
 
           {/* Data Connectors */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.2fr_1fr]">
+          <div className="hidden grid-cols-1 gap-6 lg:grid-cols-[1.2fr_1fr]">
             <section className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)]">
               <div className="flex items-center justify-between border-b border-[var(--line)] px-5 py-3.5">
                 <div className="flex items-center gap-2 text-sm font-extrabold text-[var(--text)]">
@@ -2250,7 +2332,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   </div>
                   {connectorProposals.map((p) => (
                     <div key={p.id} className="mt-1 text-[var(--text)]">
-                      Market #{p.market_id} → <strong>{p.proposed_outcome.toUpperCase()}</strong> (
+                      Market #{p.market_id} â†’ <strong>{p.proposed_outcome.toUpperCase()}</strong> (
                       {p.observed_value}) · {p.status}
                     </div>
                   ))}
@@ -2421,7 +2503,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                         return;
                       }
                       setCreatedKeyToken(res.data.key);
-                      onNotify('API key created — copy it now.');
+                      onNotify('API key created â€” copy it now.');
                       void loadIntegrations();
                     });
                 }}
@@ -2449,7 +2531,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     value={keyRateLimit}
                     onChange={(e) => setKeyRateLimit(e.target.value)}
                     placeholder="Req/min"
-                    className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs tabular-nums"
+                    className="h-9 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs"
                   />
                 </div>
                 <button
@@ -2472,7 +2554,7 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   >
                     <div>
                       <div className="font-bold text-[var(--text)]">
-                        {k.name} <span className="font-mono text-[var(--muted)]">({k.prefix}…)</span>
+                        {k.name} <span className="font-mono text-[var(--muted)]">({k.prefix}â€¦)</span>
                       </div>
                       <div className="text-[11px] text-[var(--muted)]">
                         {k.scopes} · {k.rate_limit}/min · {k.enabled ? 'active' : 'revoked'}

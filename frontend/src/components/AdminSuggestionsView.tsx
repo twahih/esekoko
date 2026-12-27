@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Shield } from 'lucide-react';
 import {
@@ -6,7 +6,7 @@ import {
   convertSuggestionToMarket,
   getInterestCount,
   SUGGESTION_CATEGORIES,
-  transitionSuggestionStatus,
+ transitionSuggestionStatus,
 } from '../suggestions';
 import { formatKigaliDate, formatKigaliTime, translate, type Locale } from '../i18n';
 import type {
@@ -165,7 +165,7 @@ export const AdminSuggestionsView: React.FC<AdminSuggestionsViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="space-y-5 pb-24 lg:pb-12"
     >
       <div className="flex flex-wrap items-end justify-between gap-3">

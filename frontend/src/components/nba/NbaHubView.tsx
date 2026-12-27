@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+﻿import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -233,7 +233,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                 {active && (
                   <motion.span
                     layoutId="nbaActiveTabLine"
-                    transition={{ type: 'spring', stiffness: 450, damping: 36 }}
+                   transition={{ type: 'spring', stiffness: 450, damping: 36 }}
                     className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--primary)]"
                   />
                 )}
@@ -424,7 +424,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                                 </div>
 
                                 <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
-                                  <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                                  <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                                     {formatNbaMultiplier(prob)}
                                   </span>
                                   <button
@@ -433,7 +433,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                                       e.stopPropagation();
                                       onSelectOutcome(sel, window.innerWidth < 1024);
                                     }}
-                                    className={`flex h-9 min-w-[66px] items-center justify-center rounded-full border text-xs font-extrabold tabular-nums transition-colors ${
+                                    className={`flex h-9 min-w-[66px] items-center justify-center rounded-full border text-xs font-extrabold transition-colors ${
                                       active
                                         ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
                                         : 'border-[var(--primary)]/50 bg-[var(--primary)]/8 text-[var(--primary)] hover:bg-[var(--primary)]/18'
@@ -449,7 +449,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                           {/* Footer: Volume or NEW tag + Traders count */}
                           <div className="flex items-center justify-between border-t border-[var(--line)]/60 px-4 py-2 text-[11px] font-medium text-[var(--muted)]">
                             {game.volumeContracts > 0 ? (
-                              <span className="tabular-nums">
+                              <span className="">
                                 ${formatNumber(game.volumeContracts, 'en')} vol
                               </span>
                             ) : (
@@ -458,7 +458,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                               </span>
                             )}
                             {game.tradersLabel && (
-                              <span className="inline-flex items-center gap-1 tabular-nums">
+                              <span className="inline-flex items-center gap-1">
                                 <Users className="h-3 w-3" />
                                 {game.tradersLabel}
                               </span>
@@ -499,7 +499,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                     </h2>
                     <p className="mt-0.5 text-xs text-[var(--muted)]">{group.subtitle}</p>
                   </div>
-                  <div className="shrink-0 text-right text-[11px] text-[var(--muted)] tabular-nums">
+                  <div className="shrink-0 text-right text-[11px] text-[var(--muted)]">
                     <div>${formatNumber(group.volumeContracts, 'en')} vol</div>
                     <div className="mt-0.5 inline-flex items-center gap-1">
                       <Users className="h-3 w-3" />
@@ -546,14 +546,14 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                         <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
                           {typeof outcome.delta === 'number' && outcome.delta !== 0 && (
                             <span
-                              className={`hidden text-[11px] font-bold tabular-nums sm:inline ${
+                              className={`hidden text-[11px] font-bold sm:inline ${
                                 outcome.delta > 0 ? 'text-[var(--yes)]' : 'text-[var(--no)]'
                               }`}
                             >
-                              {outcome.delta > 0 ? `▲ ${outcome.delta}` : `▼ ${Math.abs(outcome.delta)}`}
+                              {outcome.delta > 0 ? `â–² ${outcome.delta}` : `â–¼ ${Math.abs(outcome.delta)}`}
                             </span>
                           )}
-                          <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
+                          <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
                             {formatNbaMultiplier(outcome.prob)}
                           </span>
                           <button
@@ -562,7 +562,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                               e.stopPropagation();
                               onSelectOutcome(sel, window.innerWidth < 1024);
                             }}
-                            className={`flex h-9 min-w-[66px] items-center justify-center rounded-full border text-xs font-extrabold tabular-nums transition-colors ${
+                            className={`flex h-9 min-w-[66px] items-center justify-center rounded-full border text-xs font-extrabold transition-colors ${
                               active
                                 ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
                                 : 'border-[var(--primary)]/50 bg-[var(--primary)]/8 text-[var(--primary)] hover:bg-[var(--primary)]/18'

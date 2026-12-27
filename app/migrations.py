@@ -164,6 +164,38 @@ def nba_source_cache(con):
             con.execute(f"ALTER TABLE games ADD COLUMN {name} {declaration}")
 
 
+@migration(5, "admin-no-wallet")
+def admin_no_wallet(con):
+    admins = con.execute("SELECT id FROM users WHERE is_admin=1").fetchall()
+    now = time.time()
+    for admin in admins:
+        uid = admin["id"]
+        ledger_total = con.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM ledger "
+            "WHERE user_id=? AND account='user'", (uid,)).fetchone()[0]
+        con.execute("UPDATE users SET balance=0,deposit_limit=0 WHERE id=?", (uid,))
+        if ledger_total:
+            con.execute(
+                "INSERT INTO ledger "
+                "(user_id,account,amount,kind,ref,created) VALUES (?,?,?,?,?,?)",
+                (uid, "user", -ledger_total, "admin-wallet-reversal",
+                 "admin-no-wallet", now))
+            con.execute(
+                "INSERT INTO ledger "
+                "(user_id,account,amount,kind,ref,created) VALUES (?,?,?,?,?,?)",
+                (None, "external", ledger_total, "admin-wallet-reversal",
+                 "admin-no-wallet", now))
+
+
+@migration(6, "source-request-budget")
+def source_request_budget(con):
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(data_sources)").fetchall()}
+    if "request_limit" not in columns:
+        con.execute(
+            "ALTER TABLE data_sources ADD COLUMN request_limit "
+            "INTEGER NOT NULL DEFAULT 3000")
+
+
 def run(con):
     con.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations "

@@ -1,4 +1,4 @@
-import type { Locale } from './i18n';
+﻿import type { Locale } from './i18n';
 
 export type Side = 'yes' | 'no';
 export type TimeInForce = 'gtc' | 'ioc';
@@ -84,7 +84,7 @@ export interface Position {
 
 export interface MarketClarification {
   id: string;
-  text: LocalizedText;
+ text: LocalizedText;
   createdAt: number;
 }
 
@@ -125,7 +125,7 @@ export interface StoredUser {
   id: string;
   name: string;
   phone: string;
-  password: string; // local demo only — never for real production credentials
+  password: string; // local demo only â€” never for real production credentials
   isAdmin: boolean;
   createdAt: number;
 }
@@ -186,7 +186,7 @@ export interface SuggestionNote {
   suggestionId: string;
   adminId: string;
   adminName: string;
-  text: string;
+ text: string;
   createdAt: number;
 }
 

@@ -90,7 +90,6 @@ def test_full_journey(app, tmp_path):
     assert b.get(f"/api/markets/{m}").json()["ask_no"] == 40
     assert b.post("/api/orders", json={"market_id": m, "side": "no", "price": 40, "qty": 10}).json()["filled"] == 10
     assert boss.post("/api/orders", json={"market_id": m, "side": "no", "price": 40, "qty": 1}).status_code == 403
-    make_admin(a, tmp_path, "250781111111")
     assert boss.post(f"/api/admin/markets/{m}/close").status_code == 200
     proposal = {"outcome": "yes", "observed_value": "Published result",
                 "source_url": "https://example.org/result",

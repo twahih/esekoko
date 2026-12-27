@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowLeft,
@@ -168,7 +168,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+     transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
       className="mx-auto max-w-[460px] pb-24 pt-2 lg:pb-14"
     >
       {state.user.signedIn && (
@@ -247,7 +247,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     <span className="font-medium text-[var(--muted)]">
                       {translate(locale, 'account.phone')}
                     </span>
-                    <span className="font-bold tabular-nums text-[var(--text)]">
+                    <span className="font-bold text-[var(--text)]">
                       {state.user.phone}
                     </span>
                   </div>
@@ -255,7 +255,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     <span className="font-medium text-[var(--muted)]">
                       {translate(locale, 'nav.wallet')}
                     </span>
-                    <span className="font-extrabold tabular-nums text-[var(--text)]">
+                    <span className="font-extrabold text-[var(--text)]">
                       {formatMoney(state.user.balance, locale)}
                     </span>
                   </div>
@@ -263,7 +263,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     <span className="font-medium text-[var(--muted)]">
                       {translate(locale, 'portfolio.openOrders')}
                     </span>
-                    <span className="font-bold tabular-nums text-[var(--text)]">
+                    <span className="font-bold text-[var(--text)]">
                       {activeOpenOrders}
                     </span>
                   </div>
@@ -565,7 +565,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
                     placeholder="123456"
-                    className="mt-1 h-10 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm tabular-nums text-[var(--text)] focus:outline-none"
+                    className="mt-1 h-10 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm text-[var(--text)] focus:outline-none"
                   />
                 </div>
               )}

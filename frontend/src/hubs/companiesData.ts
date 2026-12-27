@@ -1,4 +1,4 @@
-import type { NbaTicketSelection } from '../sports/nbaTypes';
+﻿import type { NbaTicketSelection } from '../sports/nbaTypes';
 
 export type CompanySectorId =
   | 'all'
@@ -124,7 +124,7 @@ export const COMPANIES_MARKETS: CompanyMarketCard[] = [
     sector: 'education',
     companyName: 'CMU-Africa (Kigali Innovation City)',
     frequency: 'annual',
-    title: 'CMU-Africa incoming Master’s cohort in AI, ECE & Cybersecurity?',
+    title: 'CMU-Africa incoming Masterâ€™s cohort in AI, ECE & Cybersecurity?',
     subtitle: 'Carnegie Mellon University Africa',
     closesLabel: 'Closes Sep 2027',
     logoSrc: '/assets/companies/cmu.png',

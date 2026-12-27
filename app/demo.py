@@ -42,8 +42,9 @@ def seed_demo(db_path):
                         (phone, name, hash_password(password),
                          int(role != "user"), "owner" if role != "user" else "owner",
                          1, 0, 100_000, time.time())).lastrowid
-                    db.post(con, 50_000, "demo-signup", user_id=uid)
-                    db.post(con, -50_000, "demo-signup", account="external")
+                    if role == "user":
+                        db.post(con, 50_000, "demo-signup", user_id=uid)
+                        db.post(con, -50_000, "demo-signup", account="external")
                 ids[role] = uid
 
             title = "Demo: Will the simulated value exceed 21.5%?"
