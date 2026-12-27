@@ -55,3 +55,21 @@
   home, event, bet-sheet and portfolio screens. The isolated two-admin demo also
   passed quick bet, cash-out, limit order, propose, approve, dispute, background
   expiry and payout. The full Phase 3 suite has 76 passing tests.
+
+## Phase 4 admin portal choices
+
+- The React admin portal is served at `/admin`; `/legacy` remains available for
+  the existing static client and is not removed in this phase.
+- Existing `is_admin` accounts migrate to the `owner` role, preserving existing
+  operator access. New role checks are server-side and owner always retains full
+  access. `read_only` is intentionally view-only.
+- Admin login is separate from normal user login. Admin accounts are blocked from
+  the normal login and trading paths. TOTP is optional for existing accounts,
+  but once enabled it is required by the admin login.
+- TOTP uses a standard-library SHA-1 implementation and six-digit codes with a
+  one-step clock window. The setup secret is returned once and stored in SQLite;
+  environment-key encryption for connector secrets remains Phase 5 work.
+- Admin actions, role changes, user control changes and emergency-stop changes
+  are appended to a database audit table with update/delete triggers.
+- Per-market position limits are enforced before an order is placed. The emergency
+  stop blocks every trading path through the existing `may_play` gate.

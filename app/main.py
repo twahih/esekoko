@@ -1,5 +1,7 @@
 """HTTP API and static web app."""
 import asyncio
+import base64
+import csv
 import datetime as dt
 import hashlib
 import hmac
@@ -9,6 +11,7 @@ import re
 import secrets
 import time
 import uuid
+from io import StringIO
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,6 +42,43 @@ class Register(BaseModel):
 class Login(BaseModel):
     phone: str
     password: str = Field(max_length=100)
+
+
+class AdminLogin(BaseModel):
+    phone: str
+    password: str = Field(max_length=100)
+    totp_code: str | None = Field(default=None, max_length=6)
+
+
+class TotpEnable(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
+
+
+class RoleAssignment(BaseModel):
+    role: str
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class UserLimit(BaseModel):
+    deposit_limit: int = Field(ge=100, le=100_000_000)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class SuspendUser(BaseModel):
+    days: int = Field(ge=0, le=3650)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class RiskLimit(BaseModel):
+    user_id: int
+    market_id: int
+    position_limit: int = Field(ge=1, le=100_000)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class EmergencyStop(BaseModel):
+    enabled: bool
+    reason: str = Field(min_length=5, max_length=1000)
 
 
 class Kyc(BaseModel):
@@ -99,6 +139,15 @@ class NewMarket(BaseModel):
         default="Use the first official publication unless the rules say otherwise.", max_length=1000)
     cancellation_policy: str = Field(
         default="Void if cancelled unless the rules define another outcome.", max_length=1000)
+
+
+class CloneMarket(BaseModel):
+    opens_at: float
+    closes_at: float
+
+
+class MarketImport(BaseModel):
+    csv_text: str = Field(min_length=20, max_length=1_000_000)
 
 
 class ScheduleMarket(BaseModel):
@@ -187,6 +236,28 @@ def check_password(password, stored):
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+def totp_secret():
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+
+def totp_code(secret, timestamp=None):
+    padded = secret + "=" * (-len(secret) % 8)
+    key = base64.b32decode(padded)
+    counter = int((timestamp or time.time()) // 30)
+    digest = hmac.new(key, counter.to_bytes(8, "big"), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    value = int.from_bytes(digest[offset:offset + 4], "big") & 0x7fffffff
+    return f"{value % 1_000_000:06d}"
+
+
+def verify_totp(secret, code, timestamp=None):
+    now = timestamp or time.time()
+    return any(
+        hmac.compare_digest(totp_code(secret, now + step * 30), code)
+        for step in (-1, 0, 1)
+    )
 
 
 def create_app(settings=None):
@@ -280,10 +351,21 @@ def create_app(settings=None):
             raise HTTPException(401, "Please sign in")
         return user
 
-    def admin(user=Depends(current)):
-        if not user["is_admin"]:
-            raise HTTPException(403, "Admins only")
-        return user
+    def admin_roles(*roles):
+        def dependency(user=Depends(current)):
+            if not user["is_admin"]:
+                raise HTTPException(403, "Admins only")
+            role = user["admin_role"] or "owner"
+            if role != "owner" and role not in roles:
+                raise HTTPException(403, "Your admin role cannot perform this action")
+            return user
+        return dependency
+
+    def audit_admin(con, actor_id, action, target_type, target_id, details):
+        con.execute(
+            "INSERT INTO admin_audit (actor_id,action,target_type,target_id,details,created) "
+            "VALUES (?,?,?,?,?,?)",
+            (actor_id, action, target_type, target_id, json.dumps(details), time.time()))
 
     def lifecycle_tick(con):
         with db.tx(con):
@@ -334,14 +416,31 @@ def create_app(settings=None):
             raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
         q.append(time.time())
 
-    def may_play(user):
+    def may_play(user, con):
         """Gate for anything that puts more money at risk."""
+        emergency = con.execute(
+            "SELECT value FROM meta WHERE key='trading_emergency_stop'").fetchone()
+        if emergency and emergency["value"] == "1":
+            raise HTTPException(403, "Trading is stopped by the emergency switch")
         if user["excluded_until"] > time.time():
             raise HTTPException(403, "Your account is self-excluded")
         if user["is_admin"]:
             raise HTTPException(403, "Admin accounts settle markets, so they cannot trade")
         if s.mode == "real" and user["kyc_status"] != "verified":
             raise HTTPException(403, "Verify your national ID first")
+
+    def enforce_position_limit(con, user_id, market_id, qty):
+        limit = con.execute(
+            "SELECT position_limit FROM risk_limits "
+            "WHERE user_id=? AND market_id=?", (user_id, market_id)).fetchone()
+        if not limit:
+            return
+        position = con.execute(
+            "SELECT yes+no AS total FROM positions "
+            "WHERE user_id=? AND market_id=?", (user_id, market_id)).fetchone()
+        current = position["total"] if position else 0
+        if current + qty > limit["position_limit"]:
+            raise HTTPException(403, "This trade exceeds your per-market position limit")
 
     def start_session(con, response, user_id):
         token = secrets.token_urlsafe(32)
@@ -539,7 +638,56 @@ def create_app(settings=None):
         user = con.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
         if not user or not check_password(body.password, user["pw_hash"]):
             raise HTTPException(401, "Wrong number or password")
+        if user["is_admin"]:
+            raise HTTPException(403, "Admin accounts must use the admin login")
         start_session(con, response, user["id"])
+        return {"ok": True}
+
+    @app.post("/api/admin/login")
+    def admin_login(body: AdminLogin, request: Request, response: Response,
+                    con=Depends(conn)):
+        phone = normalise_phone(body.phone)
+        throttle(("admin-login", phone))
+        throttle(("admin-login-ip", request.client.host), limit=20)
+        user = con.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
+        if (not user or not user["is_admin"]
+                or not check_password(body.password, user["pw_hash"])):
+            raise HTTPException(401, "Wrong number or password")
+        if user["totp_enabled"]:
+            if not body.totp_code:
+                raise HTTPException(401, "TOTP code required")
+            if not verify_totp(user["totp_secret"], body.totp_code):
+                raise HTTPException(401, "Wrong TOTP code")
+        start_session(con, response, user["id"])
+        return {"ok": True, "role": user["admin_role"]}
+
+    @app.get("/api/admin/me")
+    def admin_me(user=Depends(admin_roles("read_only"))):
+        return {
+            "id": user["id"], "name": user["name"], "phone": user["phone"],
+            "role": user["admin_role"], "totp_enabled": bool(user["totp_enabled"]),
+        }
+
+    @app.post("/api/admin/totp/setup")
+    def totp_setup(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        if user["totp_enabled"]:
+            raise HTTPException(409, "TOTP is already enabled")
+        secret = totp_secret()
+        con.execute("UPDATE users SET totp_secret=? WHERE id=?", (secret, user["id"]))
+        uri = ("otpauth://totp/Esekoko:"
+               f"{user['phone']}?secret={secret}&issuer=Esekoko")
+        return {"secret": secret, "uri": uri}
+
+    @app.post("/api/admin/totp/enable")
+    def totp_enable(body: TotpEnable, user=Depends(admin_roles("read_only")),
+                    con=Depends(conn)):
+        if user["totp_enabled"]:
+            raise HTTPException(409, "TOTP is already enabled")
+        if not user["totp_secret"] or not verify_totp(user["totp_secret"], body.code):
+            raise HTTPException(401, "Wrong TOTP code")
+        con.execute("UPDATE users SET totp_enabled=1 WHERE id=?", (user["id"],))
+        audit_admin(con, user["id"], "totp-enabled", "admin", user["id"],
+                    {"role": user["admin_role"]})
         return {"ok": True}
 
     @app.post("/api/logout")
@@ -565,7 +713,7 @@ def create_app(settings=None):
         pending = con.execute("SELECT id, direction, amount, status FROM payments WHERE user_id=? "
                               "ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
         return {**{k: user[k] for k in ("id", "name", "phone", "balance", "kyc_status", "deposit_limit",
-                                        "excluded_until", "is_admin")},
+                                        "excluded_until", "is_admin", "admin_role")},
                 "available": user["balance"] - engine.reserved(con, uid, s.fee_per_contract),
                 "positions": [dict(r) for r in positions], "orders": [dict(r) for r in orders],
                 "history": [dict(r) for r in history], "payments": [dict(r) for r in pending]}
@@ -778,7 +926,8 @@ def create_app(settings=None):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            may_play(fresh)
+            may_play(fresh, con)
+            enforce_position_limit(con, user["id"], body.market_id, body.qty)
             result = engine.place_order(con, user["id"], body.market_id, body.side, body.price,
                                         body.qty, s.fee_per_contract)
             engine.refresh_liquidity(con, body.market_id, s.fee_per_contract)
@@ -789,11 +938,12 @@ def create_app(settings=None):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            may_play(fresh)
+            may_play(fresh, con)
             quote = engine.quote_buy(con, body.market_id, body.side, body.amount,
                                      body.max_price, s.fee_per_contract, user["id"])
             if not quote["contracts"]:
                 raise engine.TradeError("No contracts are available at or below your maximum price")
+            enforce_position_limit(con, user["id"], body.market_id, quote["contracts"])
             result = engine.place_order(con, user["id"], body.market_id, body.side,
                                         body.max_price, quote["contracts"], s.fee_per_contract, "ioc")
             engine.refresh_liquidity(con, body.market_id, s.fee_per_contract)
@@ -811,7 +961,7 @@ def create_app(settings=None):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            may_play(fresh)
+            may_play(fresh, con)
             engine.quote_cashout(con, user["id"], body.market_id, body.side,
                                  body.qty, s.fee_per_contract)
             result = engine.place_order(con, user["id"], body.market_id, engine.other(body.side),
@@ -858,7 +1008,7 @@ def create_app(settings=None):
         with db.tx(con):
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             if direction == "deposit":
-                may_play(fresh)
+                may_play(fresh, con)
                 used = con.execute(
                     "SELECT COALESCE(SUM(amount),0) FROM payments WHERE user_id=? AND direction='deposit' "
                     "AND status<>'failed' AND created>?", (user["id"], time.time() - 86400)).fetchone()[0]
@@ -902,15 +1052,280 @@ def create_app(settings=None):
 
     # ---------- admin ----------
     @app.get("/api/admin/overview")
-    def overview(user=Depends(admin), con=Depends(conn)):
+    def overview(user=Depends(admin_roles("read_only")), con=Depends(conn)):
         return {"kyc": [dict(r) for r in con.execute(
                     "SELECT id, name, phone, nid_last4 FROM users WHERE kyc_status='pending'")],
                 "accounts": dict(con.execute("SELECT name, balance FROM system_accounts").fetchall()),
                 "pending_payments": con.execute(
                     "SELECT COUNT(*) FROM payments WHERE status='pending'").fetchone()[0]}
 
+    @app.get("/api/admin/dashboard")
+    def dashboard(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        now = time.time()
+        bot = con.execute(
+            "SELECT id,balance FROM users WHERE is_bot=1 LIMIT 1").fetchone()
+        funding = 0
+        if bot:
+            funding = con.execute(
+                "SELECT COALESCE(SUM(amount),0) FROM ledger "
+                "WHERE user_id=? AND kind='liquidity-funding'",
+                (bot["id"],)).fetchone()[0]
+        ledger_sum = con.execute("SELECT COALESCE(SUM(amount),0) FROM ledger").fetchone()[0]
+        user_mismatch = con.execute(
+            "SELECT COUNT(*) FROM users u WHERE u.is_bot=0 AND u.balance<>("
+            "SELECT COALESCE(SUM(amount),0) FROM ledger l "
+            "WHERE l.user_id=u.id AND l.account='user')").fetchone()[0]
+        system_mismatch = con.execute(
+            "SELECT COUNT(*) FROM system_accounts s WHERE s.balance<>("
+            "SELECT COALESCE(SUM(amount),0) FROM ledger l "
+            "WHERE l.account=s.name)").fetchone()[0]
+        return {
+            "active_users": con.execute(
+                "SELECT COUNT(*) FROM sessions WHERE expires>?", (now,)).fetchone()[0],
+            "volume": con.execute("SELECT COALESCE(SUM(qty),0) FROM trades").fetchone()[0],
+            "open_interest": con.execute(
+                "SELECT COALESCE(SUM(yes+no),0) FROM positions").fetchone()[0],
+            "fees": con.execute(
+                "SELECT balance FROM system_accounts WHERE name='fees'").fetchone()[0],
+            "bot_profit_loss": (bot["balance"] - funding) if bot else 0,
+            "pending_tasks": {
+                "kyc": con.execute(
+                    "SELECT COUNT(*) FROM users WHERE kyc_status='pending'").fetchone()[0],
+                "closed_markets": con.execute(
+                    "SELECT COUNT(*) FROM markets WHERE status='closed'").fetchone()[0],
+                "open_disputes": con.execute(
+                    "SELECT COUNT(*) FROM disputes WHERE status='open'").fetchone()[0],
+                "adjustments": con.execute(
+                    "SELECT COUNT(*) FROM settlement_adjustments WHERE status='proposed'"
+                ).fetchone()[0],
+            },
+            "integrations": {
+                "payments": {
+                    "provider": s.payment_provider,
+                    "status": "configured",
+                },
+            },
+            "ledger": {
+                "zero_sum": ledger_sum == 0,
+                "balances_match": user_mismatch == 0 and system_mismatch == 0,
+                "user_mismatches": user_mismatch,
+                "system_mismatches": system_mismatch,
+            },
+        }
+
+    @app.get("/api/admin/roles")
+    def admin_roles_list(user=Depends(admin_roles("read_only"))):
+        return {"roles": ["owner", "market_creator", "resolver",
+                          "support", "finance", "read_only"]}
+
+    @app.post("/api/admin/users/{user_id}/role")
+    def assign_admin_role(user_id: int, body: RoleAssignment,
+                          user=Depends(admin_roles("owner")), con=Depends(conn)):
+        allowed = {"owner", "market_creator", "resolver", "support", "finance", "read_only"}
+        if body.role not in allowed:
+            raise HTTPException(400, "Unknown admin role")
+        with db.tx(con):
+            target = con.execute(
+                "SELECT id,is_admin,admin_role FROM users WHERE id=?", (user_id,)).fetchone()
+            if not target or not target["is_admin"]:
+                raise HTTPException(404, "No such admin account")
+            if target["admin_role"] == "owner" and body.role != "owner":
+                owners = con.execute(
+                    "SELECT COUNT(*) FROM users WHERE is_admin=1 AND admin_role='owner'"
+                ).fetchone()[0]
+                if owners <= 1:
+                    raise HTTPException(409, "At least one owner is required")
+            con.execute("UPDATE users SET admin_role=? WHERE id=?", (body.role, user_id))
+            audit_admin(con, user["id"], "role-assigned", "admin", user_id,
+                        {"role": body.role, "reason": body.reason.strip()})
+        return {"role": body.role}
+
+    @app.get("/api/admin/users")
+    def admin_users(q: str = "", user=Depends(admin_roles("support", "read_only")),
+                    con=Depends(conn)):
+        query = "%"+q.strip()+"%"
+        rows = con.execute(
+            "SELECT id,phone,name,is_admin,admin_role,kyc_status,balance,"
+            "deposit_limit,excluded_until,created FROM users "
+            "WHERE is_bot=0 AND (phone LIKE ? OR name LIKE ?) "
+            "ORDER BY created DESC LIMIT 200", (query, query)).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.get("/api/admin/users/{user_id}")
+    def admin_user(user_id: int, user=Depends(admin_roles("support", "read_only")),
+                   con=Depends(conn)):
+        target = con.execute(
+            "SELECT id,phone,name,is_admin,admin_role,kyc_status,balance,"
+            "deposit_limit,excluded_until,created FROM users "
+            "WHERE id=? AND is_bot=0", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(404, "No such user")
+        positions = con.execute(
+            "SELECT p.*,m.title,m.title_rw,m.title_en,m.title_fr,m.status "
+            "FROM positions p JOIN markets m ON m.id=p.market_id "
+            "WHERE p.user_id=? ORDER BY p.market_id", (user_id,)).fetchall()
+        ledger = con.execute(
+            "SELECT id,amount,kind,ref,created FROM ledger "
+            "WHERE user_id=? AND account='user' ORDER BY id DESC LIMIT 200",
+            (user_id,)).fetchall()
+        orders = con.execute(
+            "SELECT o.id,o.market_id,o.side,o.price,o.remaining,o.status,m.title "
+            "FROM orders o JOIN markets m ON m.id=o.market_id "
+            "WHERE o.user_id=? ORDER BY o.id DESC LIMIT 100", (user_id,)).fetchall()
+        return {
+            "user": dict(target),
+            "positions": [dict(row) for row in positions],
+            "ledger": [dict(row) for row in ledger],
+            "orders": [dict(row) for row in orders],
+        }
+
+    @app.post("/api/admin/users/{user_id}/limits")
+    def change_user_limit(user_id: int, body: UserLimit,
+                          user=Depends(admin_roles("support")), con=Depends(conn)):
+        with db.tx(con):
+            target = con.execute(
+                "SELECT id FROM users WHERE id=? AND is_bot=0", (user_id,)).fetchone()
+            if not target:
+                raise HTTPException(404, "No such user")
+            con.execute("UPDATE users SET deposit_limit=? WHERE id=?",
+                        (body.deposit_limit, user_id))
+            audit_admin(con, user["id"], "deposit-limit-changed", "user", user_id,
+                        {"deposit_limit": body.deposit_limit, "reason": body.reason.strip()})
+        return {"deposit_limit": body.deposit_limit}
+
+    @app.post("/api/admin/users/{user_id}/suspend")
+    def suspend_user(user_id: int, body: SuspendUser,
+                     user=Depends(admin_roles("support")), con=Depends(conn)):
+        with db.tx(con):
+            target = con.execute(
+                "SELECT id FROM users WHERE id=? AND is_bot=0", (user_id,)).fetchone()
+            if not target:
+                raise HTTPException(404, "No such user")
+            excluded_until = time.time() + body.days * 86400 if body.days else 0
+            con.execute("UPDATE users SET excluded_until=? WHERE id=?",
+                        (excluded_until, user_id))
+            audit_admin(con, user["id"], "user-suspended" if body.days else "user-unsuspended",
+                        "user", user_id,
+                        {"days": body.days, "reason": body.reason.strip()})
+        return {"excluded_until": excluded_until}
+
+    @app.get("/api/admin/finance")
+    def admin_finance(user=Depends(admin_roles("finance", "read_only")),
+                      con=Depends(conn)):
+        ledger = con.execute(
+            "SELECT l.id,l.user_id,l.account,l.amount,l.kind,l.ref,l.created,"
+            "u.name AS user_name FROM ledger l LEFT JOIN users u ON u.id=l.user_id "
+            "ORDER BY l.id DESC LIMIT 500").fetchall()
+        payments = con.execute(
+            "SELECT p.*,u.name AS user_name FROM payments p "
+            "JOIN users u ON u.id=p.user_id ORDER BY p.id DESC LIMIT 200").fetchall()
+        accounts = con.execute(
+            "SELECT name,balance FROM system_accounts ORDER BY name").fetchall()
+        return {
+            "accounts": [dict(row) for row in accounts],
+            "ledger": [dict(row) for row in ledger],
+            "payments": [dict(row) for row in payments],
+        }
+
+    @app.get("/api/admin/risk")
+    def admin_risk(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        trades = con.execute(
+            "WITH ranked AS ("
+            "SELECT t.*, LAG(t.yes_price) OVER "
+            "(PARTITION BY t.market_id ORDER BY t.id) AS previous_price "
+            "FROM trades t)"
+            "SELECT r.*,m.title,m.closes_at,"
+            "o1.user_id AS taker_user,o2.user_id AS maker_user,"
+            "u1.name AS taker_name,u2.name AS maker_name "
+            "FROM ranked r JOIN markets m ON m.id=r.market_id "
+            "JOIN orders o1 ON o1.id=r.taker_order "
+            "JOIN orders o2 ON o2.id=r.maker_order "
+            "JOIN users u1 ON u1.id=o1.user_id JOIN users u2 ON u2.id=o2.user_id "
+            "ORDER BY r.id DESC LIMIT 300").fetchall()
+        limits = con.execute(
+            "SELECT r.*,u.name AS user_name,m.title AS market_title "
+            "FROM risk_limits r JOIN users u ON u.id=r.user_id "
+            "JOIN markets m ON m.id=r.market_id ORDER BY r.created DESC").fetchall()
+        positions = con.execute(
+            "SELECT p.*,u.name AS user_name,m.title AS market_title "
+            "FROM positions p JOIN users u ON u.id=p.user_id "
+            "JOIN markets m ON m.id=p.market_id "
+            "WHERE p.yes>0 OR p.no>0 ORDER BY (p.yes+p.no) DESC LIMIT 100").fetchall()
+        emergency = con.execute(
+            "SELECT value FROM meta WHERE key='trading_emergency_stop'").fetchone()
+        return {
+            "trades": [dict(row) for row in trades],
+            "limits": [dict(row) for row in limits],
+            "positions": [dict(row) for row in positions],
+            "emergency_stop": emergency["value"] == "1" if emergency else False,
+        }
+
+    @app.post("/api/admin/risk/limits")
+    def set_risk_limit(body: RiskLimit, user=Depends(admin_roles("owner")),
+                       con=Depends(conn)):
+        with db.tx(con):
+            target = con.execute(
+                "SELECT id FROM users WHERE id=? AND is_bot=0", (body.user_id,)).fetchone()
+            market = con.execute(
+                "SELECT id FROM markets WHERE id=?", (body.market_id,)).fetchone()
+            if not target or not market:
+                raise HTTPException(404, "No such user or market")
+            con.execute(
+                "INSERT INTO risk_limits (user_id,market_id,position_limit,reason,"
+                "actor_id,created) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(user_id,market_id) DO UPDATE SET "
+                "position_limit=excluded.position_limit,reason=excluded.reason,"
+                "actor_id=excluded.actor_id,created=excluded.created",
+                (body.user_id, body.market_id, body.position_limit,
+                 body.reason.strip(), user["id"], time.time()))
+            audit_admin(con, user["id"], "risk-limit-set", "risk_limit",
+                        body.user_id, {"market_id": body.market_id,
+                                       "position_limit": body.position_limit,
+                                       "reason": body.reason.strip()})
+        return {"ok": True}
+
+    @app.post("/api/admin/risk/emergency-stop")
+    def emergency_stop(body: EmergencyStop, user=Depends(admin_roles("owner")),
+                       con=Depends(conn)):
+        with db.tx(con):
+            con.execute(
+                "UPDATE meta SET value=? WHERE key='trading_emergency_stop'",
+                ("1" if body.enabled else "0",))
+            audit_admin(con, user["id"], "emergency-stop-changed", "settings", None,
+                        {"enabled": body.enabled, "reason": body.reason.strip()})
+        return {"enabled": body.enabled}
+
+    @app.get("/api/admin/settings")
+    def admin_settings(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        emergency = con.execute(
+            "SELECT value FROM meta WHERE key='trading_emergency_stop'").fetchone()
+        liquidity = con.execute(
+            "SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
+        return {
+            "mode": s.mode,
+            "fee": s.fee_per_contract,
+            "dispute_window_seconds": s.dispute_window_seconds,
+            "payment_provider": s.payment_provider,
+            "emergency_stop": emergency["value"] == "1" if emergency else False,
+            "liquidity_enabled": liquidity["value"] == "1" if liquidity else False,
+        }
+
+    @app.get("/api/admin/audit")
+    def admin_audit(user=Depends(admin_roles("read_only")), con=Depends(conn)):
+        admin_rows = con.execute(
+            "SELECT a.*,u.name AS actor_name FROM admin_audit a "
+            "LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 300").fetchall()
+        market_rows = con.execute(
+            "SELECT a.*,u.name AS actor_name FROM market_audit a "
+            "LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 300").fetchall()
+        return {
+            "admin": [dict(row) for row in admin_rows],
+            "market": [dict(row) for row in market_rows],
+        }
+
     @app.post("/api/admin/kyc/{user_id}/{decision}")
-    def decide_kyc(user_id: int, decision: str, user=Depends(admin), con=Depends(conn)):
+    def decide_kyc(user_id: int, decision: str,
+                   user=Depends(admin_roles("support")), con=Depends(conn)):
         if decision not in ("approve", "reject"):
             raise HTTPException(400, "approve or reject")
         with db.tx(con):
@@ -922,12 +1337,13 @@ def create_app(settings=None):
         return {"ok": True}
 
     @app.post("/api/admin/reconcile")
-    def reconcile(user=Depends(admin), con=Depends(conn)):
+    def reconcile(user=Depends(admin_roles("finance")), con=Depends(conn)):
         rows = con.execute("SELECT * FROM payments WHERE status='pending'").fetchall()
         return {"results": [check_payment(con, p) for p in rows]}
 
     @app.post("/api/admin/markets")
-    def new_market(body: NewMarket, user=Depends(admin), con=Depends(conn)):
+    def new_market(body: NewMarket, user=Depends(admin_roles("market_creator")),
+                   con=Depends(conn)):
         if (body.category not in seed.CATEGORIES or body.closes_at <= time.time()
                 or body.closes_at <= body.opens_at
                 or (body.expected_publication_at is not None
@@ -966,8 +1382,133 @@ def create_app(settings=None):
                 })
             return {"id": market_id, "status": "draft"}
 
+    @app.put("/api/admin/markets/{market_id}")
+    def edit_market(market_id: int, body: NewMarket,
+                    user=Depends(admin_roles("market_creator")), con=Depends(conn)):
+        if (body.category not in seed.CATEGORIES or body.closes_at <= time.time()
+                or body.closes_at <= body.opens_at):
+            raise HTTPException(400, "Pick a valid category and ordered future market times")
+        with db.tx(con):
+            market = con.execute(
+                "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            if market["status"] not in ("draft", "scheduled"):
+                raise HTTPException(409, "Only draft or scheduled markets can be edited")
+            if con.execute(
+                    "SELECT 1 FROM trades WHERE market_id=? LIMIT 1",
+                    (market_id,)).fetchone():
+                raise HTTPException(409, "Market rules are locked after trading starts")
+            if body.event_id is not None:
+                event = con.execute(
+                    "SELECT category FROM events WHERE id=?", (body.event_id,)).fetchone()
+                if not event or event["category"] != body.category:
+                    raise HTTPException(400, "Market and event categories must match")
+            con.execute(
+                "UPDATE markets SET event_id=?,category=?,title=?,title_rw=?,title_en=?,"
+                "title_fr=?,rules=?,rules_rw=?,rules_en=?,rules_fr=?,source=?,"
+                "closes_at=?,open_at=?,expected_publication_at=?,"
+                "latest_determination_at=?,delay_policy=?,revision_policy=?,"
+                "cancellation_policy=? WHERE id=?",
+                (body.event_id, body.category,
+                 body.title_en.strip() or body.title.strip(),
+                 body.title_rw.strip(), body.title_en.strip() or body.title.strip(),
+                 body.title_fr.strip(), body.rules_en.strip() or body.rules.strip(),
+                 body.rules_rw.strip(), body.rules_en.strip() or body.rules.strip(),
+                 body.rules_fr.strip(), body.source.strip(), body.closes_at,
+                 body.opens_at, body.expected_publication_at,
+                 body.latest_determination_at, body.delay_policy.strip(),
+                 body.revision_policy.strip(), body.cancellation_policy.strip(),
+                 market_id))
+            lifecycle.audit(con, market_id, "market-edited", market["status"],
+                            market["status"], user["id"], {"edited": True})
+            audit_admin(con, user["id"], "market-edited", "market", market_id,
+                        {"status": market["status"]})
+        return {"status": market["status"]}
+
+    @app.post("/api/admin/markets/{market_id}/clone")
+    def clone_market(market_id: int, body: CloneMarket,
+                     user=Depends(admin_roles("market_creator")), con=Depends(conn)):
+        if body.closes_at <= time.time() or body.closes_at <= body.opens_at:
+            raise HTTPException(400, "Opening must precede closing")
+        with db.tx(con):
+            market = con.execute(
+                "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            clone_id = seed.insert(
+                con, market["category"], market["title"], market["rules"],
+                market["source"], body.closes_at, market["event_id"], status="draft",
+                open_at=body.opens_at,
+                expected_publication_at=market["expected_publication_at"],
+                latest_determination_at=max(
+                    market["latest_determination_at"] or body.closes_at, body.closes_at),
+                delay_policy=market["delay_policy"],
+                revision_policy=market["revision_policy"],
+                cancellation_policy=market["cancellation_policy"],
+                title_translations={
+                    "rw": market["title_rw"], "en": market["title_en"],
+                    "fr": market["title_fr"],
+                },
+                rule_translations={
+                    "rw": market["rules_rw"], "en": market["rules_en"],
+                    "fr": market["rules_fr"],
+                })
+            lifecycle.audit(con, clone_id, "market-cloned", None, "draft",
+                            user["id"], {"source_market_id": market_id})
+            audit_admin(con, user["id"], "market-cloned", "market", clone_id,
+                        {"source_market_id": market_id})
+        return {"id": clone_id, "status": "draft"}
+
+    @app.post("/api/admin/markets/import")
+    def import_markets(body: MarketImport,
+                       user=Depends(admin_roles("market_creator")), con=Depends(conn)):
+        reader = csv.DictReader(StringIO(body.csv_text))
+        required = {"category", "title", "rules", "source", "closes_at"}
+        if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
+            raise HTTPException(400, "CSV must contain category,title,rules,source,closes_at")
+        created = []
+        with db.tx(con):
+            for row in reader:
+                category = row["category"].strip()
+                if category not in seed.CATEGORIES:
+                    raise HTTPException(400, f"Unknown category: {category}")
+                try:
+                    closes_at = float(row["closes_at"])
+                except ValueError:
+                    parsed = dt.datetime.fromisoformat(
+                        row["closes_at"].strip().replace("Z", "+00:00"))
+                    closes_at = parsed.timestamp()
+                open_at = float(row.get("opens_at") or 0)
+                if closes_at <= time.time() or closes_at <= open_at:
+                    raise HTTPException(400, "CSV market times must be in the future and ordered")
+                title = row["title"].strip()
+                rules = row["rules"].strip()
+                if len(title) < 10 or len(rules) < 20:
+                    raise HTTPException(400, "CSV titles and rules are too short")
+                market_id = seed.insert(
+                    con, category, title, rules, row["source"].strip(), closes_at,
+                    None, status="draft", open_at=open_at,
+                    title_translations={
+                        "rw": row.get("title_rw", "").strip(),
+                        "en": row.get("title_en", "").strip() or title,
+                        "fr": row.get("title_fr", "").strip(),
+                    },
+                    rule_translations={
+                        "rw": row.get("rules_rw", "").strip(),
+                        "en": row.get("rules_en", "").strip() or rules,
+                        "fr": row.get("rules_fr", "").strip(),
+                    })
+                created.append(market_id)
+                lifecycle.audit(con, market_id, "market-imported", None, "draft",
+                                user["id"], {"source": "csv"})
+            audit_admin(con, user["id"], "markets-imported", "market", None,
+                        {"count": len(created)})
+        return {"ids": created}
+
     @app.post("/api/admin/events")
-    def new_event(body: NewEvent, user=Depends(admin), con=Depends(conn)):
+    def new_event(body: NewEvent, user=Depends(admin_roles("market_creator")),
+                  con=Depends(conn)):
         if body.category not in seed.CATEGORIES:
             raise HTTPException(400, "Pick a valid category")
         with db.tx(con):
@@ -990,13 +1531,14 @@ def create_app(settings=None):
         return {"id": event_id}
 
     @app.get("/api/admin/markets")
-    def admin_markets(user=Depends(admin), con=Depends(conn)):
+    def admin_markets(user=Depends(admin_roles("read_only")), con=Depends(conn)):
         lifecycle_tick(con)
         return [market_view(con, row) for row in con.execute(
             "SELECT * FROM markets ORDER BY status, closes_at").fetchall()]
 
     @app.post("/api/admin/markets/{market_id}/schedule")
-    def schedule_market(market_id: int, body: ScheduleMarket, user=Depends(admin), con=Depends(conn)):
+    def schedule_market(market_id: int, body: ScheduleMarket,
+                        user=Depends(admin_roles("market_creator")), con=Depends(conn)):
         now = time.time()
         if body.opens_at < now or body.closes_at <= body.opens_at:
             raise HTTPException(400, "Opening must be now or later, and before closing")
@@ -1030,7 +1572,8 @@ def create_app(settings=None):
         return {"status": "scheduled"}
 
     @app.post("/api/admin/markets/{market_id}/open")
-    def open_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+    def open_market(market_id: int, user=Depends(admin_roles("market_creator")),
+                    con=Depends(conn)):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
@@ -1043,7 +1586,8 @@ def create_app(settings=None):
         return {"status": "open"}
 
     @app.post("/api/admin/markets/{market_id}/pause")
-    def pause_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+    def pause_market(market_id: int, user=Depends(admin_roles("market_creator")),
+                     con=Depends(conn)):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
@@ -1055,7 +1599,8 @@ def create_app(settings=None):
         return {"status": "paused"}
 
     @app.post("/api/admin/markets/{market_id}/resume")
-    def resume_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+    def resume_market(market_id: int, user=Depends(admin_roles("market_creator")),
+                      con=Depends(conn)):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
@@ -1067,7 +1612,8 @@ def create_app(settings=None):
         return {"status": "open"}
 
     @app.post("/api/admin/markets/{market_id}/close")
-    def close_market(market_id: int, user=Depends(admin), con=Depends(conn)):
+    def close_market(market_id: int, user=Depends(admin_roles("market_creator")),
+                     con=Depends(conn)):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
@@ -1085,7 +1631,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/clarifications")
     def add_clarification(market_id: int, body: Clarification,
-                          user=Depends(admin), con=Depends(conn)):
+                          user=Depends(admin_roles("market_creator")), con=Depends(conn)):
         with db.tx(con):
             market = con.execute("SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
             if not market:
@@ -1108,7 +1654,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/determine")
     def propose_determination(market_id: int, body: DeterminationProposal,
-                              user=Depends(admin), con=Depends(conn)):
+                              user=Depends(admin_roles("resolver")), con=Depends(conn)):
         if body.outcome not in ("yes", "no", "void"):
             raise HTTPException(400, "Outcome must be yes, no or void")
         parsed_url = urlparse(body.source_url)
@@ -1163,7 +1709,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/determinations/{determination_id}/reject")
     def reject_determination(market_id: int, determination_id: int, body: ReviewReason,
-                             user=Depends(admin), con=Depends(conn)):
+                             user=Depends(admin_roles("resolver")), con=Depends(conn)):
         with db.tx(con):
             market, event, market_ids = market_scope(con, market_id)
             determination = con.execute(
@@ -1187,7 +1733,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/determinations/{determination_id}/approve")
     def approve_determination(market_id: int, determination_id: int,
-                              user=Depends(admin), con=Depends(conn)):
+                              user=Depends(admin_roles("resolver")), con=Depends(conn)):
         lifecycle_tick(con)
         with db.tx(con):
             market, event, market_ids = market_scope(con, market_id)
@@ -1261,7 +1807,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/disputes/{dispute_id}")
     def decide_dispute(market_id: int, dispute_id: int, body: DisputeDecision,
-                       user=Depends(admin), con=Depends(conn)):
+                       user=Depends(admin_roles("resolver")), con=Depends(conn)):
         if body.action not in ("dismiss", "uphold"):
             raise HTTPException(400, "Action must be dismiss or uphold")
         lifecycle_tick(con)
@@ -1308,7 +1854,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/adjustments")
     def propose_adjustment(market_id: int, body: Adjustment,
-                           user=Depends(admin), con=Depends(conn)):
+                           user=Depends(admin_roles("resolver")), con=Depends(conn)):
         if body.amount == 0:
             raise HTTPException(400, "Adjustment amount cannot be zero")
         with db.tx(con):
@@ -1330,7 +1876,7 @@ def create_app(settings=None):
 
     @app.post("/api/admin/markets/{market_id}/adjustments/{adjustment_id}/approve")
     def approve_adjustment(market_id: int, adjustment_id: int,
-                           user=Depends(admin), con=Depends(conn)):
+                           user=Depends(admin_roles("resolver")), con=Depends(conn)):
         with db.tx(con):
             adjustment = con.execute(
                 "SELECT * FROM settlement_adjustments WHERE id=? AND market_id=? AND status='proposed'",
@@ -1376,7 +1922,7 @@ def create_app(settings=None):
         ).lastrowid
 
     @app.get("/api/admin/liquidity")
-    def liquidity_status(user=Depends(admin), con=Depends(conn)):
+    def liquidity_status(user=Depends(admin_roles("owner")), con=Depends(conn)):
         bot = con.execute("SELECT id, balance FROM users WHERE is_bot=1 LIMIT 1").fetchone()
         enabled = con.execute("SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()[0]
         configs = con.execute(
@@ -1395,7 +1941,8 @@ def create_app(settings=None):
                 "markets": markets}
 
     @app.post("/api/admin/liquidity/markets")
-    def configure_liquidity(body: LiquidityMarket, user=Depends(admin), con=Depends(conn)):
+    def configure_liquidity(body: LiquidityMarket,
+                            user=Depends(admin_roles("owner")), con=Depends(conn)):
         if s.mode == "real":
             raise HTTPException(403, "The liquidity bot is disabled in real-money mode")
         yes_bid = body.fair_price - body.spread // 2
@@ -1428,7 +1975,8 @@ def create_app(settings=None):
         return {"ok": True}
 
     @app.post("/api/admin/liquidity/kill")
-    def liquidity_kill(body: LiquiditySwitch, user=Depends(admin), con=Depends(conn)):
+    def liquidity_kill(body: LiquiditySwitch,
+                       user=Depends(admin_roles("owner")), con=Depends(conn)):
         if body.enabled and s.mode == "real":
             raise HTTPException(403, "The liquidity bot is disabled in real-money mode")
         with db.tx(con):

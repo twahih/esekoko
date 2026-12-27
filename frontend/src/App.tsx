@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Search, Sun } from "lucide-react";
-import { Link, Navigate, Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import brand from "@esekoko-brand/brand.json";
 import { Button } from "@/components/ui/button";
 import EventPage from "@/pages/EventPage";
@@ -11,6 +11,7 @@ import AuthPage from "@/pages/AuthPage";
 import NotificationsPage from "@/pages/NotificationsPage";
 import PortfolioPage from "@/pages/PortfolioPage";
 import WalletPage from "@/pages/WalletPage";
+import { AdminRoutes } from "@/admin/AdminPortal";
 import { formatRwf, I18nProvider, useI18n } from "@/i18n";
 import { getAccount, getConfig, type Market, type MarketEvent } from "@/lib/api";
 
@@ -59,7 +60,7 @@ function Header({
               <Link className="nav-link" to="/notifications">{t("nav.notifications")}</Link>
             </>
           )}
-          {isAdmin && <a className="nav-link" href="/legacy/#/account">{t("nav.admin")}</a>}
+          {isAdmin && <Link className="nav-link" to="/admin">{t("nav.admin")}</Link>}
         </nav>
         <form
           className="header-search"
@@ -143,6 +144,7 @@ function Header({
 
 function AppContent() {
   const { t } = useI18n();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const [liveState, setLiveState] = useState<"connected" | "reconnecting">("reconnecting");
   const [theme, setTheme] = useState<"light" | "dark">(() => {
@@ -187,6 +189,9 @@ function AppContent() {
 
   const toggleTheme = () => setTheme((current) => current === "dark" ? "light" : "dark");
   const signedIn = Boolean(accountQuery.data);
+  if (location.pathname.startsWith("/admin")) {
+    return <AdminRoutes />;
+  }
 
   return (
     <div className="app-frame">

@@ -87,12 +87,27 @@
 - The full suite now passes 76 tests. The React production build, legacy JavaScript
   syntax check, and translation CLI help check also pass.
 
-### Phase 4 — Admin portal
+### Phase 4 — Admin portal — complete
 
-- Introduce server-enforced admin roles, separate admin access, and TOTP.
-- Build market management, resolution, user, finance, risk, liquidity, settings,
-  and append-only audit workflows.
-- Cover role permissions and high-risk actions with API tests; verify the admin UI.
+- Added a separate `/admin/login` and responsive `/admin` React portal while keeping
+  the existing `/legacy` admin client available.
+- Added server-enforced roles: owner, market creator, resolver, support, finance,
+  and read-only. Existing admin accounts migrate to owner; admin accounts cannot
+  use the normal user login or trade.
+- Added TOTP setup and verification using a standard-library SHA-1 implementation,
+  with separate admin login and TOTP setup/enable controls.
+- Added dashboard metrics, market create/edit/clone/import/schedule/pause/close,
+  resolution queue propose/approve/reject/dispute actions, user search/profile,
+  limit changes, suspension, finance ledger/payment explorer and CSV export,
+  risk alerts, per-market position limits, emergency stop, liquidity controls,
+  role assignment, runtime settings and append-only admin/market audit views.
+- Added focused tests for role permissions, TOTP login, role assignment, dashboard
+  invariants, user controls, per-market position limits, emergency stop, market
+  edit/clone/import, and append-only audit access.
+- Browser validation exercised separate admin login, dashboard, every portal route,
+  market create/schedule/close, and two-admin propose/approve from the new portal.
+  Desktop and phone layouts were inspected with no horizontal overflow.
+- The full suite now passes 79 tests. The React production build passes.
 
 ### Phase 5 — Integrations
 

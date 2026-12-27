@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
   pw_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0,
+  admin_role TEXT NOT NULL DEFAULT 'owner',
+  totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0 CHECK (totp_enabled IN (0,1)),
   kyc_status TEXT NOT NULL DEFAULT 'none', nid_hash TEXT UNIQUE, nid_last4 TEXT,
   balance INTEGER NOT NULL DEFAULT 0 CHECK (balance >= 0),
   deposit_limit INTEGER NOT NULL, excluded_until REAL NOT NULL DEFAULT 0,
@@ -102,6 +104,20 @@ CREATE TABLE IF NOT EXISTS settlement_adjustments (
   amount INTEGER NOT NULL CHECK (amount != 0), reason TEXT NOT NULL,
   proposer_id INTEGER NOT NULL, approver_id INTEGER,
   status TEXT NOT NULL DEFAULT 'proposed', created REAL NOT NULL, approved_at REAL);
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id INTEGER PRIMARY KEY, actor_id INTEGER, action TEXT NOT NULL,
+  target_type TEXT NOT NULL, target_id INTEGER, details TEXT NOT NULL,
+  created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_admin_audit ON admin_audit (created, id);
+CREATE TRIGGER IF NOT EXISTS admin_audit_no_update BEFORE UPDATE ON admin_audit
+  BEGIN SELECT RAISE(ABORT, 'admin audit is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS admin_audit_no_delete BEFORE DELETE ON admin_audit
+  BEGIN SELECT RAISE(ABORT, 'admin audit is append-only'); END;
+CREATE TABLE IF NOT EXISTS risk_limits (
+  user_id INTEGER NOT NULL, market_id INTEGER NOT NULL,
+  position_limit INTEGER NOT NULL CHECK (position_limit > 0),
+  reason TEXT NOT NULL, actor_id INTEGER NOT NULL, created REAL NOT NULL,
+  PRIMARY KEY (user_id, market_id));
 """
 
 LOCALES = ("rw", "en", "fr")
@@ -182,6 +198,12 @@ def init(path, mode):
     user_columns = {row["name"] for row in con.execute("PRAGMA table_info(users)")}
     if "is_bot" not in user_columns:
         con.execute("ALTER TABLE users ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0")
+    if "admin_role" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN admin_role TEXT NOT NULL DEFAULT 'owner'")
+    if "totp_secret" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
+    if "totp_enabled" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
     event_columns = {row["name"] for row in con.execute("PRAGMA table_info(events)")}
     if "mutually_exclusive" not in event_columns:
         con.execute("ALTER TABLE events ADD COLUMN mutually_exclusive INTEGER NOT NULL DEFAULT 0")
@@ -266,6 +288,7 @@ def init(path, mode):
         con.execute("INSERT OR IGNORE INTO system_accounts VALUES ('collateral', 0), ('fees', 0)")
         con.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?)", (mode,))
         con.execute("INSERT OR IGNORE INTO meta VALUES ('liquidity_bot_enabled', '0')")
+        con.execute("INSERT OR IGNORE INTO meta VALUES ('trading_emergency_stop', '0')")
         con.execute(
             "UPDATE markets SET status=CASE WHEN outcome='void' THEN 'voided' ELSE 'settled' END "
             "WHERE status='resolved'")
