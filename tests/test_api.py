@@ -11,7 +11,8 @@ from app.config import Settings
 
 @pytest.fixture
 def app(tmp_path):
-    return main.create_app(Settings(db_path=str(tmp_path / "api.db"), mode="play"))
+    return main.create_app(Settings(
+        db_path=str(tmp_path / "api.db"), mode="play", csrf_required=0))
 
 
 def client(app, phone):
@@ -208,7 +209,8 @@ def test_failed_withdrawal_is_refunded_once(tmp_path, monkeypatch):
 
     provider = Flaky()
     monkeypatch.setattr(main.payments, "provider", lambda s: provider)
-    a = client(main.create_app(Settings(db_path=str(tmp_path / "p.db"), mode="play")), "0781111111")
+    a = client(main.create_app(Settings(
+        db_path=str(tmp_path / "p.db"), mode="play", csrf_required=0)), "0781111111")
     pid = a.post("/api/withdraw", json={"amount": 5_000}).json()["id"]
     assert a.get("/api/me").json()["balance"] == 45_000     # held while unknown
     provider.state = "failed"

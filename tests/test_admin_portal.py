@@ -48,7 +48,7 @@ def market_body():
 
 def test_admin_totp_login_and_role_permissions(tmp_path):
     path = str(tmp_path / "admin.db")
-    app = main.create_app(Settings(db_path=path, mode="play"))
+    app = main.create_app(Settings(db_path=path, mode="play", csrf_required=0))
 
     owner = make_client(app, "0781111001", "Owner")
     creator = make_client(app, "0781111002", "Creator")
@@ -105,7 +105,7 @@ def test_admin_totp_login_and_role_permissions(tmp_path):
 
 def test_admin_dashboard_user_controls_risk_and_emergency_stop(tmp_path):
     path = str(tmp_path / "portal.db")
-    app = main.create_app(Settings(db_path=path, mode="play"))
+    app = main.create_app(Settings(db_path=path, mode="play", csrf_required=0))
     owner = make_client(app, "0781111001", "Owner")
     support = make_client(app, "0781111002", "Support")
     read_only = make_client(app, "0781111003", "Read only")
@@ -149,7 +149,7 @@ def test_admin_dashboard_user_controls_risk_and_emergency_stop(tmp_path):
 
 def test_market_creator_can_edit_clone_and_import(tmp_path):
     path = str(tmp_path / "markets.db")
-    app = main.create_app(Settings(db_path=path, mode="play"))
+    app = main.create_app(Settings(db_path=path, mode="play", csrf_required=0))
     creator = make_client(app, "0781111001", "Creator")
     make_admin(path, "250781111001", "market_creator")
 

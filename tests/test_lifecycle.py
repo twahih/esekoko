@@ -8,7 +8,8 @@ from app.config import Settings
 
 def test_background_settlement_recovers_after_restart_without_page_visit(tmp_path):
     path = str(tmp_path / "worker.db")
-    settings = Settings(db_path=path, mode="play", dispute_window_seconds=120)
+    settings = Settings(
+        db_path=path, mode="play", dispute_window_seconds=120, csrf_required=0)
     first_app = main.create_app(settings)
     con = db.connect(path)
     with db.tx(con):

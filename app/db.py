@@ -7,6 +7,8 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, phone TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
   pw_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0,
@@ -196,6 +198,8 @@ def tx(con):
 def init(path, mode):
     con = connect(path)
     con.executescript(SCHEMA)
+    from . import migrations
+    migrations.run(con)
     column_additions = {
         "events": {
             "title_rw": "TEXT", "title_en": "TEXT", "title_fr": "TEXT",
@@ -363,3 +367,24 @@ def post(con, amount, kind, *, user_id=None, account="user", ref=None):
         con.execute("UPDATE system_accounts SET balance = balance + ? WHERE name = ?", (amount, account))
     con.execute("INSERT INTO ledger (user_id, account, amount, kind, ref, created) VALUES (?,?,?,?,?,?)",
                 (user_id, account, amount, kind, ref, time.time()))
+
+
+def health(con):
+    ledger_sum = con.execute("SELECT COALESCE(SUM(amount),0) FROM ledger").fetchone()[0]
+    user_mismatches = con.execute(
+        "SELECT COUNT(*) FROM users u WHERE u.is_bot=0 AND u.balance<>("
+        "SELECT COALESCE(SUM(amount),0) FROM ledger l "
+        "WHERE l.user_id=u.id AND l.account='user')").fetchone()[0]
+    system_mismatches = con.execute(
+        "SELECT COUNT(*) FROM system_accounts s WHERE s.balance<>("
+        "SELECT COALESCE(SUM(amount),0) FROM ledger l "
+        "WHERE l.account=s.name)").fetchone()[0]
+    schema_version = con.execute(
+        "SELECT COALESCE(MAX(version),0) FROM schema_migrations").fetchone()[0]
+    return {
+        "ok": ledger_sum == 0 and user_mismatches == 0 and system_mismatches == 0,
+        "ledger_sum": ledger_sum,
+        "user_mismatches": user_mismatches,
+        "system_mismatches": system_mismatches,
+        "schema_version": schema_version,
+    }

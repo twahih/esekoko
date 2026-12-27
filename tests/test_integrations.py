@@ -41,6 +41,7 @@ def test_connector_registry_redacts_secrets_and_proposes_raw_result(tmp_path, mo
         db_path=path,
         mode="play",
         connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
     ))
     owner = make_owner(app, path)
 
@@ -88,6 +89,7 @@ def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_pa
         db_path=path,
         mode="play",
         connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
     ))
     owner = make_owner(app, path)
 
@@ -119,6 +121,7 @@ def test_signed_webhook_and_read_only_api_key(tmp_path, monkeypatch):
         db_path=path,
         mode="play",
         connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
     ))
     owner = make_owner(app, path)
 

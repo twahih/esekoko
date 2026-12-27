@@ -21,6 +21,9 @@ class Settings:
     daily_deposit_limit: int = _env("DAILY_DEPOSIT_LIMIT", 100_000)
     dispute_window_seconds: int = _env("DISPUTE_WINDOW_SECONDS", 86400)
     connector_secret_key: str = _env("CONNECTOR_SECRET_KEY", "dev-only-connector-key")
+    csrf_required: int = _env("CSRF_REQUIRED", 1)
+    backup_directory: str = _env("BACKUP_DIRECTORY", "backups")
+    backup_interval_seconds: int = _env("BACKUP_INTERVAL_SECONDS", 86400)
 
     momo_base_url: str = _env("MOMO_BASE_URL", "https://sandbox.momodeveloper.mtn.com")
     momo_target: str = _env("MOMO_TARGET_ENVIRONMENT", "sandbox")
@@ -34,6 +37,8 @@ class Settings:
             raise RuntimeError("FEE_PER_CONTRACT must be 0 or 1")
         if self.dispute_window_seconds < 1:
             raise RuntimeError("DISPUTE_WINDOW_SECONDS must be positive")
+        if self.backup_interval_seconds < 1:
+            raise RuntimeError("BACKUP_INTERVAL_SECONDS must be positive")
         if self.mode == "real":
             problems = []
             if not self.licence_reference:
@@ -48,6 +53,8 @@ class Settings:
                 problems.append("COOKIE_SECURE=1 (HTTPS) is required")
             if self.connector_secret_key == "dev-only-connector-key" or len(self.connector_secret_key) < 32:
                 problems.append("CONNECTOR_SECRET_KEY must be a secret of 32+ characters")
+            if not self.csrf_required:
+                problems.append("CSRF_REQUIRED=1 is required")
             if problems:
                 raise RuntimeError("Real-money mode refused: " + "; ".join(problems))
             self.kyc_auto_approve = 0

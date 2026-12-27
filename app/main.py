@@ -24,8 +24,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import branding, connectors, db, engine, lifecycle, payments, seed
+from . import backups, branding, connectors, db, engine, lifecycle, payments, seed
 from .config import Settings
+from .logging import configure_logging
 
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 log = logging.getLogger("isoko")
@@ -41,6 +42,19 @@ class Register(BaseModel):
 class Login(BaseModel):
     phone: str
     password: str = Field(max_length=100)
+
+
+class PhoneVerification(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
+
+
+class PasswordResetRequest(BaseModel):
+    phone: str
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=8, max_length=100)
 
 
 class AdminLogin(BaseModel):
@@ -287,9 +301,11 @@ def verify_totp(secret, code, timestamp=None):
 def create_app(settings=None):
     s = settings or Settings()
     s.validate()
+    configure_logging()
     db.init(s.db_path, s.mode)
     seed.markets(s.db_path)
     pay = payments.provider(s)
+    next_backup = time.time() + s.backup_interval_seconds
 
     @asynccontextmanager
     async def lifespan(app):
@@ -353,10 +369,42 @@ def create_app(settings=None):
 
     @app.middleware("http")
     async def security_headers(request, call_next):
-        response = await call_next(request)
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+        started = time.perf_counter()
+        status = 500
+        if (s.csrf_required and request.method in ("POST", "PUT", "PATCH", "DELETE")
+                and request.url.path.startswith("/api/")
+                and request.url.path != "/api/csrf"):
+            cookie = request.cookies.get("csrf", "")
+            header = request.headers.get("X-CSRF-Token", "")
+            if not cookie or not header or not hmac.compare_digest(cookie, header):
+                raise HTTPException(403, "CSRF token required")
+        if (request.method in ("POST", "PUT", "PATCH", "DELETE")
+                and request.url.path.startswith("/api/")
+                and request.url.path != "/api/csrf"):
+            throttle(("api-write-ip", request.client.host), limit=60, window=60)
+        try:
+            response = await call_next(request)
+            status = response.status_code
+        finally:
+            duration_ms = round((time.perf_counter() - started) * 1000, 2)
+            log.info(
+                "request_complete",
+                extra={"request_id": request_id, "method": request.method,
+                       "path": request.url.path, "status": status,
+                       "duration_ms": duration_ms},
+            )
+        response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if s.cookie_secure:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return response
 
     def conn():
@@ -460,6 +508,7 @@ def create_app(settings=None):
             "AND (yes>0 OR no>0) LIMIT 1", [user_id, *market_ids]).fetchone())
 
     async def lifecycle_worker():
+        nonlocal next_backup
         while True:
             con = db.connect(s.db_path)
             try:
@@ -468,6 +517,9 @@ def create_app(settings=None):
                     connectors.process_due(con, s.connector_secret_key)
                     connectors.process_webhook_deliveries(
                         con, s.connector_secret_key)
+                if time.time() >= next_backup:
+                    backups.backup(s.db_path, s.backup_directory)
+                    next_backup = time.time() + s.backup_interval_seconds
             except Exception:
                 log.exception("market lifecycle worker failed")
             finally:
@@ -515,6 +567,13 @@ def create_app(settings=None):
                             secure=bool(s.cookie_secure), max_age=7 * 86400)
 
     # ---------- public ----------
+    @app.get("/api/csrf")
+    def csrf(response: Response):
+        token = secrets.token_urlsafe(32)
+        response.set_cookie("csrf", token, httponly=False, samesite="strict",
+                            secure=bool(s.cookie_secure), max_age=7 * 86400)
+        return {"token": token}
+
     @app.get("/api/config")
     def config():
         return {
@@ -531,6 +590,12 @@ def create_app(settings=None):
                 },
             },
         }
+
+    @app.get("/api/health")
+    def health(con=Depends(conn)):
+        result = db.health(con)
+        return {"status": "healthy" if result["ok"] else "degraded",
+                "database": result}
 
     def market_view(con, m):
         b = engine.book(con, m["id"])
@@ -727,6 +792,66 @@ def create_app(settings=None):
         start_session(con, response, user["id"])
         return {"ok": True}
 
+    @app.post("/api/phone-verification/start")
+    def start_phone_verification(user=Depends(current), con=Depends(conn)):
+        if s.mode != "play":
+            raise HTTPException(503, "Real SMS verification is not configured")
+        code = "123456"
+        with db.tx(con):
+            con.execute(
+                "UPDATE users SET verification_code_hash=?,verification_expires=? "
+                "WHERE id=?",
+                (sha(code), time.time() + 600, user["id"]))
+        return {"ok": True, "code": code}
+
+    @app.post("/api/phone-verification/verify")
+    def verify_phone(body: PhoneVerification, user=Depends(current), con=Depends(conn)):
+        fresh = con.execute(
+            "SELECT verification_code_hash,verification_expires FROM users WHERE id=?",
+            (user["id"],)).fetchone()
+        if (not fresh["verification_code_hash"]
+                or fresh["verification_expires"] <= time.time()
+                or not hmac.compare_digest(fresh["verification_code_hash"], sha(body.code))):
+            raise HTTPException(409, "Verification code is missing or expired")
+        with db.tx(con):
+            con.execute(
+                "UPDATE users SET phone_verified=1,verification_code_hash=NULL,"
+                "verification_expires=NULL WHERE id=?", (user["id"],))
+        return {"ok": True}
+
+    @app.post("/api/password-reset/request")
+    def password_reset_request(body: PasswordResetRequest, request: Request,
+                              con=Depends(conn)):
+        phone = normalise_phone(body.phone)
+        throttle(("password-reset", phone), limit=5, window=3600)
+        user = con.execute("SELECT id FROM users WHERE phone=?", (phone,)).fetchone()
+        if not user:
+            return {"ok": True}
+        if s.mode != "play":
+            raise HTTPException(503, "Real password-reset SMS is not configured")
+        token = secrets.token_urlsafe(24)
+        with db.tx(con):
+            con.execute(
+                "UPDATE users SET password_reset_token_hash=?,password_reset_expires=? "
+                "WHERE id=?", (sha(token), time.time() + 900, user["id"]))
+        return {"ok": True, "token": token}
+
+    @app.post("/api/password-reset/confirm")
+    def password_reset_confirm(body: PasswordResetConfirm, con=Depends(conn)):
+        user = con.execute(
+            "SELECT id,password_reset_token_hash,password_reset_expires "
+            "FROM users WHERE password_reset_token_hash=?",
+            (sha(body.token),)).fetchone()
+        if (not user or not user["password_reset_expires"]
+                or user["password_reset_expires"] <= time.time()):
+            raise HTTPException(409, "Reset token is missing or expired")
+        pw_hash = hash_password(body.password)
+        with db.tx(con):
+            con.execute(
+                "UPDATE users SET pw_hash=?,password_reset_token_hash=NULL,"
+                "password_reset_expires=NULL WHERE id=?", (pw_hash, user["id"]))
+        return {"ok": True}
+
     @app.post("/api/admin/login")
     def admin_login(body: AdminLogin, request: Request, response: Response,
                     con=Depends(conn)):
@@ -797,7 +922,7 @@ def create_app(settings=None):
         pending = con.execute("SELECT id, direction, amount, status FROM payments WHERE user_id=? "
                               "ORDER BY id DESC LIMIT 10", (uid,)).fetchall()
         return {**{k: user[k] for k in ("id", "name", "phone", "balance", "kyc_status", "deposit_limit",
-                                        "excluded_until", "is_admin", "admin_role")},
+                                        "excluded_until", "is_admin", "admin_role", "phone_verified")},
                 "available": user["balance"] - engine.reserved(con, uid, s.fee_per_contract),
                 "positions": [dict(r) for r in positions], "orders": [dict(r) for r in orders],
                 "history": [dict(r) for r in history], "payments": [dict(r) for r in pending]}
