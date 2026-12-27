@@ -277,6 +277,52 @@ def test_sportscore_live_job_stops_when_budget_is_exhausted(tmp_path, monkeypatc
     assert runs[0]["outcome"] == "budget_exhausted"
 
 
+def test_scheduled_live_poll_stops_at_cap(tmp_path, monkeypatch):
+    path = str(tmp_path / "scheduled_cap.db")
+    app = main.create_app(Settings(
+        db_path=path,
+        mode="play",
+        connector_secret_key="test-secret-key-with-at-least-32-chars",
+        csrf_required=0,
+    ))
+    owner = make_owner(app, path)
+    created = owner.post("/api/admin/data-sources", json={
+        "source_key": "sportscore",
+        "name": "SportScore NBA",
+        "enabled": True,
+        "config": {"competition_slug": "national-basketball-association"},
+        "request_limit": 3000,
+    })
+    source_id = created.json()["id"]
+    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+    con = db.connect(path)
+    con.execute(
+        "UPDATE data_sources SET requests_used_today=request_limit,request_day=? WHERE id=?",
+        (today, source_id))
+    con.execute(
+        "UPDATE sync_jobs SET next_run=? WHERE source_id=? AND job_type='live'",
+        (time.time(), source_id))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(sportscore, "live", lambda: (_ for _ in ()).throw(
+        AssertionError("scheduled live request must not be made at cap")))
+    with TestClient(app):
+        time.sleep(1.5)
+    con = db.connect(path)
+    source = con.execute(
+        "SELECT requests_used_today,health FROM data_sources WHERE id=?",
+        (source_id,)).fetchone()
+    run = con.execute(
+        "SELECT outcome,requests_used FROM sync_runs "
+        "WHERE source_id=? AND job_type='scheduled-live' ORDER BY id DESC LIMIT 1",
+        (source_id,)).fetchone()
+    con.close()
+    assert source["requests_used_today"] == 3000
+    assert source["health"] == "paused"
+    assert run["outcome"] == "budget_exhausted"
+    assert run["requests_used"] == 0
+
+
 def test_data_source_runs_are_capped_at_latest_20(tmp_path):
     path = str(tmp_path / "runs_limit.db")
     app = main.create_app(Settings(

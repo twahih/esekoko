@@ -622,7 +622,6 @@ def create_app(settings=None):
                     "WHERE id=?", (owner, now + 120, job["id"]))
             started = time.time()
             try:
-                payload = sportscore.live()
                 today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
                 used = source["requests_used_today"] if source["request_day"] == today else 0
                 if used + 1 > source["request_limit"]:
@@ -630,10 +629,6 @@ def create_app(settings=None):
                         con.execute(
                             "UPDATE data_sources SET health='paused',last_error=?,updated=? WHERE id=?",
                             ("Request budget exhausted", time.time(), source["id"]))
-                        con.execute(
-                            "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
-                            "requests_used_today=?,request_day=?,updated=? WHERE id=?",
-                            (time.time(), used + 1, today, time.time(), source["id"]))
                         con.execute(
                             "UPDATE sync_jobs SET schedule_seconds=?,next_run=?,"
                             "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
@@ -646,6 +641,7 @@ def create_app(settings=None):
                             (source["id"], "scheduled-live", started, time.time(),
                              "budget_exhausted", 429, 0, "Request budget exhausted"))
                     continue
+                payload = sportscore.live()
                 records = [
                     r for r in sportscore.normalize_matches(payload)
                     if any(m.get("url") == r["provider_ref"]
@@ -654,6 +650,10 @@ def create_app(settings=None):
                 ]
                 interval = 60 if any(r["status"] == "live" for r in records) else 900
                 with db.tx(con):
+                    con.execute(
+                        "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
+                        "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                        (time.time(), used + 1, today, time.time(), source["id"]))
                     for r in records:
                         provider_ref = str(r["provider_ref"])
                         existing = con.execute(
@@ -663,9 +663,11 @@ def create_app(settings=None):
                         if existing:
                             con.execute(
                                 "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
-                                "start_time=?,last_updated=?,freshness='fresh',updated=? WHERE id=?",
+                                "start_time=?,home_team_name=?,away_team_name=?,"
+                                "last_updated=?,freshness='fresh',updated=? WHERE id=?",
                                 (r["status"], r["status_text"], r["home_score"], r["away_score"],
-                                 r["start_time"], time.time(), time.time(), existing["id"]))
+                                 r["start_time"], r["home"], r["away"],
+                                 time.time(), time.time(), existing["id"]))
                             if r["status"] == "finished":
                                 con.execute(
                                     "UPDATE games SET freshness='final' WHERE id=?",
@@ -674,11 +676,12 @@ def create_app(settings=None):
                             con.execute(
                                 "INSERT INTO games "
                                 "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-                                "start_time,last_updated,freshness,updated) "
-                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                "start_time,home_team_name,away_team_name,"
+                                "last_updated,freshness,updated) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 ("basketball", "national-basketball-association", provider_ref,
                                  r["status"], r["status_text"], r["home_score"], r["away_score"],
-                                 r["start_time"], time.time(),
+                                 r["start_time"], r["home"], r["away"], time.time(),
                                  "final" if r["status"] == "finished" else "fresh",
                                  time.time()))
                     con.execute(
@@ -833,6 +836,7 @@ def create_app(settings=None):
                     "provider_ref": row["provider_ref"], "status": row["status"],
                     "status_text": row["status_text"], "start_time": start,
                     "home_score": row["home_score"], "away_score": row["away_score"],
+                    "home_team_name": row["home_team_name"], "away_team_name": row["away_team_name"],
                     "venue": row["venue"], "last_updated": row["last_updated"],
                     "freshness": freshness,
                 })
@@ -851,13 +855,15 @@ def create_app(settings=None):
             if not row:
                 raise HTTPException(404, "No such NBA game")
             age = time.time() - (row["last_updated"] or 0)
-            freshness = "unavailable" if not row["last_updated"] else (
-                "stale" if age > 900 else "fresh")
+            freshness = row["freshness"] if row["freshness"] == "final" else (
+                "unavailable" if not row["last_updated"] else (
+                    "stale" if age > 900 else "fresh"))
             return {
                 "id": row["id"], "provider_id": row["provider_id"],
                 "provider_ref": row["provider_ref"], "status": row["status"],
                 "status_text": row["status_text"], "start_time": row["start_time"],
                 "home_score": row["home_score"], "away_score": row["away_score"],
+                "home_team_name": row["home_team_name"], "away_team_name": row["away_team_name"],
                 "venue": row["venue"],
                 "periods": json.loads(row["periods_json"]) if row["periods_json"] else None,
                 "box_score": json.loads(row["box_score_json"]) if row["box_score_json"] else None,
@@ -1805,18 +1811,23 @@ def create_app(settings=None):
                         if existing:
                             con.execute(
                                 "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
-                                "start_time=?,last_updated=?,freshness='fresh' WHERE id=?",
+                                "start_time=?,home_team_name=?,away_team_name=?,"
+                                "last_updated=?,freshness=? ,updated=? WHERE id=?",
                                 (record["status"], record["status_text"], record["home_score"],
-                                 record["away_score"], record["start_time"], now, existing["id"]))
+                                 record["away_score"], record["start_time"], record["home"], record["away"],
+                                 now, "final" if record["status"] == "finished" else "fresh",
+                                 now, existing["id"]))
                         else:
                             con.execute(
                                 "INSERT INTO games "
                                 "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-                                "start_time,last_updated,freshness,updated) "
-                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                "start_time,home_team_name,away_team_name,"
+                                "last_updated,freshness,updated) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 ("basketball", competition_slug, provider_ref, record["status"],
                                  record["status_text"], record["home_score"], record["away_score"],
-                                 record["start_time"], now, "fresh", now))
+                                 record["start_time"], record["home"], record["away"], now,
+                                 "final" if record["status"] == "finished" else "fresh", now))
                         records_changed += 1
                 sportscore.live()
                 requests_used += 1

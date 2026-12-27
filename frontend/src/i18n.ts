@@ -101,6 +101,11 @@ interface ExtraMessages {
   'auth.ageError': string;
   'auth.signedInAs': string;
   'auth.bonusNote': string;
+  'nba.loading': string;
+  'nba.unavailable': string;
+  'nba.staleWarning': string;
+  'nba.lastUpdated': string;
+  'nba.attribution': string;
   'chart.chance': string;
   'chart.volume': string;
   'chart.noHistory': string;
@@ -403,6 +408,11 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'auth.ageError': 'You must confirm you are 18 or older.',
     'auth.signedInAs': 'Signed in as',
     'auth.bonusNote': 'New play-money accounts start with RWF 50,000.',
+    'nba.loading': 'Loading NBA games…',
+    'nba.unavailable': 'NBA data unavailable or no games are scheduled.',
+    'nba.staleWarning': 'Cached NBA data may be stale.',
+    'nba.lastUpdated': 'Last updated',
+    'nba.attribution': 'Powered by SportScore',
     'chart.chance': 'Implied chance',
     'chart.volume': 'Vol',
     'chart.noHistory': 'No trade history yet.',
@@ -700,6 +710,11 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'auth.ageError': 'Ugomba kwemeza ko ufite imyaka 18 cyangwa irenga.',
     'auth.signedInAs': 'Winjiye nka',
     'auth.bonusNote': 'Konti nshya yo kwitoza itangirana na RWF 50,000.',
+    'nba.loading': 'Turimo gushyira amakuru ya NBA…',
+    'nba.unavailable': 'Amakuru ya NBA ntabonetse cyangwa nta mikino iteganijwe.',
+    'nba.staleWarning': 'Amakuru ya NBA yabitswe ashobora kuba ashaje.',
+    'nba.lastUpdated': 'Yavuguruwe bwa nyuma',
+    'nba.attribution': 'Amakuru atangwa na SportScore',
     'chart.chance': 'Amahirwe',
     'chart.volume': 'Ingano',
     'chart.noHistory': 'Nta mateka y\'ibiciro arahari.',
@@ -997,6 +1012,11 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'auth.ageError': 'Vous devez confirmer avoir 18 ans ou plus.',
     'auth.signedInAs': 'ConnectÃ© en tant que',
     'auth.bonusNote': 'Les nouveaux comptes fictifs commencent avec 50 000 RWF.',
+    'nba.loading': 'Chargement des matchs NBA…',
+    'nba.unavailable': 'Données NBA indisponibles ou aucun match prévu.',
+    'nba.staleWarning': 'Les données NBA mises en cache peuvent être obsolètes.',
+    'nba.lastUpdated': 'Dernière mise à jour',
+    'nba.attribution': 'Données proposées par SportScore',
     'chart.chance': 'ProbabilitÃ© implicite',
     'chart.volume': 'Vol',
     'chart.noHistory': 'Aucun historique de prix.',

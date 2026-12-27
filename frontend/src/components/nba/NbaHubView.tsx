@@ -1,20 +1,15 @@
-﻿import React, { useMemo, useState } from 'react';
+﻿import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
-  BarChart3,
   Search,
-  Trophy,
   Users,
   X,
 } from 'lucide-react';
-import { SportsLogo } from '../sports/SportsLogo';
-import { formatNumber } from '../../i18n';
+import { formatNumber, translate, type Locale } from '../../i18n';
 import {
   formatNbaMultiplier,
   getTeamsByConference,
-  NBA_DAY_SECTIONS,
-  NBA_GAMES,
   NBA_MARKET_GROUPS,
   NBA_TEAMS,
 } from '../../sports/nbaMockData';
@@ -33,15 +28,23 @@ interface NbaHubViewProps {
   selectedSelectionId: string;
   onSelectOutcome: (selection: NbaTicketSelection, openMobileSheet?: boolean) => void;
   onNotify?: (msg: string) => void;
+  locale?: Locale;
 }
 
 const NBA_TABS: Array<{ id: NbaTab; label: string }> = [
   { id: 'games', label: 'GAMES' },
-  { id: 'futures', label: 'FUTURES' },
-  { id: 'awards', label: 'AWARDS' },
-  { id: 'player-futures', label: 'PLAYER FUTURES' },
-  { id: 'events', label: 'EVENTS' },
 ];
+
+function teamCode(name: string | null): string {
+  if (!name) return 'NBA';
+  const known = Object.entries(NBA_TEAMS).find(([, team]) =>
+    `${team.city} ${team.name}`.toLowerCase() === name.toLowerCase()
+    || team.shortName.toLowerCase() === name.toLowerCase()
+  );
+  if (known) return known[0];
+  const words = name.split(/\s+/).filter(Boolean);
+  return words.at(-1)?.slice(0, 3).toUpperCase() || 'NBA';
+}
 
 const ODDS_GUIDES: Array<{ label: string; tab: NbaTab; scrollId?: string }> = [
   { label: 'NBA MVP odds tracker', tab: 'awards', scrollId: 'awd-mvp' },
@@ -55,12 +58,16 @@ const ODDS_GUIDES: Array<{ label: string; tab: NbaTab; scrollId?: string }> = [
 function makeGameSelection(game: NbaGame, teamSide: 'away' | 'home'): NbaTicketSelection {
   const away = NBA_TEAMS[game.awayTeam];
   const home = NBA_TEAMS[game.homeTeam];
-  const team = teamSide === 'away' ? away : home;
+  const team = teamSide === 'away'
+    ? (away || {code: game.awayTeam, shortName: game.awayTeam, primaryColor: '#1763D6'})
+    : (home || {code: game.homeTeam, shortName: game.homeTeam, primaryColor: '#C22F6B'});
   const prob = teamSide === 'away' ? game.awayProb : game.homeProb;
+  const awayName = away?.shortName || game.awayTeam;
+  const homeName = home?.shortName || game.homeTeam;
   return {
     id: `${game.id}:${team.code}`,
     kind: 'game',
-    eventTitle: `${away.shortName} vs ${home.shortName}`,
+    eventTitle: `${awayName} vs ${homeName}`,
     outcomeLabel: team.shortName,
     teamCode: team.code,
     color: team.primaryColor,
@@ -90,6 +97,7 @@ function makeMarketSelection(
 export const NbaHubView: React.FC<NbaHubViewProps> = ({
   selectedSelectionId,
   onSelectOutcome,
+  locale = 'en',
 }) => {
   const [activeTab, setActiveTab] = useState<NbaTab>('games');
   const [conference, setConference] = useState<'All' | NbaConference>('All');
@@ -97,6 +105,83 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [infoModalTab, setInfoModalTab] = useState<'standings' | 'leaders' | null>(null);
+  const [liveGames, setLiveGames] = useState<Array<{
+    id: number;
+    status: string;
+    status_text: string | null;
+    start_time: string | null;
+    home_score: string | null;
+    away_score: string | null;
+    home_team_name: string | null;
+    away_team_name: string | null;
+    last_updated: number | null;
+    freshness: string;
+  }> | null>(null);
+  const [liveMeta, setLiveMeta] = useState<{ last_updated: number; attribution: {text:string;link:string} } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch('/api/nba/games', { credentials: 'include' });
+        if (!response.ok) throw new Error(`NBA data unavailable (${response.status})`);
+        const data = await response.json();
+        if (!cancelled) {
+          setLiveGames(Array.isArray(data.games) ? data.games : []);
+          setLiveMeta({
+            last_updated: Number(data.last_updated || 0),
+            attribution: data.attribution || {text:'Powered by SportScore',link:'https://sportscore.com/'},
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setLiveGames([]);
+          setLiveMeta(null);
+        }
+      }
+    };
+    void load();
+    const timer = window.setInterval(load, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const liveMappedGames = useMemo<NbaGame[]>(() => {
+    if (!liveGames) return [];
+    return liveGames.map((game) => {
+      const status: NbaGame['status'] =
+        game.status === 'live' ? 'live'
+          : game.status === 'finished' ? 'final'
+            : 'upcoming';
+      const start = game.start_time ? new Date(game.start_time) : null;
+      const dateLabel = start
+        ? start.toLocaleString(locale === 'rw' ? 'rw-RW' : locale === 'fr' ? 'fr-FR' : 'en-US', {
+          weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        })
+        : 'Time unavailable';
+      return {
+        id: String(game.id),
+        dayKey: 'today',
+        dayLabel: status === 'live'
+          ? (locale === 'fr' ? 'En direct' : locale === 'rw' ? 'Birakomeje' : 'Happening now')
+          : status === 'final'
+            ? (locale === 'fr' ? 'Terminé' : locale === 'rw' ? 'Byarangiye' : 'Final')
+            : (locale === 'fr' ? 'Plus tard' : locale === 'rw' ? 'Nyuma y’igihe' : 'Later today'),
+        dateTimeLabel: dateLabel,
+        status,
+        livePeriod: status === 'live' ? (game.status_text || undefined) : undefined,
+        awayTeam: teamCode(game.away_team_name),
+        homeTeam: teamCode(game.home_team_name),
+        awayScore: game.away_score == null ? undefined : Number(game.away_score),
+        homeScore: game.home_score == null ? undefined : Number(game.home_score),
+        awayProb: 50,
+        homeProb: 50,
+        volumeContracts: 0,
+      };
+    });
+  }, [liveGames, locale]);
 
   const filterTeams = useMemo(() => {
     const list = getTeamsByConference(conference);
@@ -105,28 +190,20 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
 
   const filteredGamesByDay = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return NBA_DAY_SECTIONS.map((day) => {
-      const games = NBA_GAMES.filter((game) => {
-        if (game.dayKey !== day.key) return false;
-        const away = NBA_TEAMS[game.awayTeam];
-        const home = NBA_TEAMS[game.homeTeam];
-        if (!away || !home) return false;
-
-        if (conference !== 'All' && away.conference !== conference && home.conference !== conference) {
-          return false;
-        }
+    return [{ key: 'today', label: 'Games', games: liveMappedGames.filter((game) => {
+        const awayName = liveGames?.find((g) => String(g.id) === game.id)?.away_team_name || '';
+        const homeName = liveGames?.find((g) => String(g.id) === game.id)?.home_team_name || '';
         if (selectedTeamCode && game.awayTeam !== selectedTeamCode && game.homeTeam !== selectedTeamCode) {
           return false;
         }
         if (q) {
-          const hay = `${away.city} ${away.name} ${away.code} ${home.city} ${home.name} ${home.code}`.toLowerCase();
+          const hay = `${awayName} ${homeName}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
-      });
-      return { ...day, games };
-    }).filter((d) => d.games.length > 0);
-  }, [conference, selectedTeamCode, query]);
+      }) }]
+      .filter((d) => d.games.length > 0);
+  }, [liveGames, liveMappedGames, selectedTeamCode, query]);
 
   const filteredMarketGroups = useMemo(() => {
     if (activeTab === 'games') return [];
@@ -160,20 +237,9 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
       {/* NBA Header + Search toggle */}
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <SportsLogo
-            src="/assets/sports/leagues/nba.png"
-            alt="NBA"
-            fallbackCode="NBA"
-            color="#1D428A"
-            size="md"
-            rounded="square"
-          />
           <h1 className="heading-tight text-2xl tracking-[-0.025em] text-[var(--text)] sm:text-[30px]">
             NBA
           </h1>
-          <span className="rounded-[6px] border border-[var(--line)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.04em] text-[var(--muted)]">
-            UI Preview
-          </span>
         </div>
 
         <div className="flex items-center gap-2">
@@ -243,6 +309,31 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface-subtle)] px-3 py-2 text-[11px] text-[var(--muted)]">
+        <span>
+          {translate(locale, 'nba.lastUpdated')}: {
+            liveMeta?.last_updated
+              ? new Date(liveMeta.last_updated * 1000).toLocaleString(
+                locale === 'rw' ? 'rw-RW' : locale === 'fr' ? 'fr-FR' : 'en-US'
+              )
+              : '—'
+          }
+        </span>
+        {liveGames?.some((game) => game.freshness === 'stale') && (
+          <span className="font-bold text-[var(--no)]">
+            {translate(locale, 'nba.staleWarning')}
+          </span>
+        )}
+        <a
+          href={liveMeta?.attribution.link || 'https://sportscore.com/'}
+          target="_blank"
+          rel="nofollow noopener noreferrer"
+          className="font-bold text-[var(--primary)] underline underline-offset-2"
+        >
+          {translate(locale, 'nba.attribution')}
+        </a>
+      </div>
+
       {/* GAMES TAB */}
       {activeTab === 'games' && (
         <div className="space-y-5">
@@ -274,24 +365,6 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
               })}
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setInfoModalTab('standings')}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
-              >
-                <Trophy className="h-3.5 w-3.5 text-[var(--muted)]" />
-                <span>Standings</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setInfoModalTab('leaders')}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 text-xs font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)]"
-              >
-                <BarChart3 className="h-3.5 w-3.5 text-[var(--muted)]" />
-                <span>Stat Leaders</span>
-              </button>
-            </div>
           </div>
 
           {/* Clickable Team Filter Grid (matches reference 2-row grid of team chips) */}
@@ -311,7 +384,6 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                       : 'border-[var(--line)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--muted)]/55 hover:bg-[var(--field)]/60'
                   }`}
                 >
-                  <NbaTeamBadge teamCode={team.code} size="xs" />
                   <span>{team.code}</span>
                 </button>
               );
@@ -335,7 +407,18 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
           )}
 
           {/* Chronological Day-Grouped Game Cards */}
-          {filteredGamesByDay.length === 0 ? (
+          {liveGames === null ? (
+            <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-5 py-12 text-center">
+              <p className="text-sm text-[var(--muted)]">{translate(locale, 'nba.loading')}</p>
+            </div>
+          ) : liveGames.length === 0 ? (
+            <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-5 py-12 text-center">
+              <p className="text-sm text-[var(--muted)]">{translate(locale, 'nba.unavailable')}</p>
+              <p className="mt-1 text-[11px] text-[var(--muted)]">
+                {translate(locale, 'nba.staleWarning')}
+              </p>
+            </div>
+          ) : filteredGamesByDay.length === 0 ? (
             <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-5 py-12 text-center">
               <p className="text-sm text-[var(--muted)]">No NBA games match your filters.</p>
               <button
@@ -357,9 +440,9 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                   <h2 className="heading-tight text-lg text-[var(--text)]">{day.label}</h2>
                   <div className="space-y-3">
                     {day.games.map((game) => {
-                      const away = NBA_TEAMS[game.awayTeam];
-                      const home = NBA_TEAMS[game.homeTeam];
-                      if (!away || !home) return null;
+                      const raw = liveGames?.find((g) => String(g.id) === game.id);
+                      const awayName = raw?.away_team_name || game.awayTeam;
+                      const homeName = raw?.home_team_name || game.homeTeam;
 
                       const awaySel = makeGameSelection(game, 'away');
                       const homeSel = makeGameSelection(game, 'home');
@@ -373,17 +456,9 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                         >
                           {/* Card Header */}
                           <div className="flex items-center gap-3 px-4 pt-3.5 pb-2.5">
-                            <SportsLogo
-                              src="/assets/sports/leagues/nba.png"
-                              alt="NBA"
-                              fallbackCode="NBA"
-                              color="#1D428A"
-                              size="md"
-                              rounded="square"
-                            />
                             <div className="min-w-0">
                               <div className="truncate text-sm font-extrabold text-[var(--text)]">
-                                {away.shortName} vs {home.shortName}
+                                {awayName} vs {homeName}
                               </div>
                               <div className="text-[11px] font-medium text-[var(--muted)]">
                                 {game.dateTimeLabel} · NBA
@@ -395,29 +470,27 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                           <div className="space-y-1 px-4 pb-3">
                             {(
                               [
-                                { team: away, prob: game.awayProb, sel: awaySel, active: awayActive },
-                                { team: home, prob: game.homeProb, sel: homeSel, active: homeActive },
+                                { name: awayName, code: game.awayTeam, prob: game.awayProb, sel: awaySel, active: awayActive, score: game.awayScore },
+                                { name: homeName, code: game.homeTeam, prob: game.homeProb, sel: homeSel, active: homeActive, score: game.homeScore },
                               ] as const
-                            ).map(({ team, prob, sel, active }) => (
+                            ).map(({ name, code, prob, sel, active, score }) => (
                               <div
-                                key={team.code}
+                                key={code}
                                 onClick={() => onSelectOutcome(sel, false)}
                                 className={`flex cursor-pointer items-center gap-3 rounded-[10px] px-2 py-2 transition-colors ${
                                   active ? 'bg-[var(--field)]/80' : 'hover:bg-[var(--field)]/45'
                                 }`}
                               >
-                                <NbaTeamBadge teamCode={team.code} size="md" />
-
                                 <div className="min-w-0 flex-1">
                                   <div className="truncate text-xs font-extrabold text-[var(--text)] sm:text-[13px]">
-                                    {team.shortName}
+                                    {name}{score !== undefined ? ` · ${score}` : ''}
                                   </div>
                                   <div className="mt-1.5 h-[3px] w-full max-w-[340px] overflow-hidden rounded-full bg-[var(--field)]">
                                     <div
                                       className="h-full rounded-full transition-all duration-300"
                                       style={{
                                         width: `${Math.max(4, prob)}%`,
-                                        backgroundColor: team.primaryColor,
+                                        backgroundColor: 'var(--primary)',
                                       }}
                                     />
                                   </div>

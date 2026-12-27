@@ -26,7 +26,7 @@ export const NbaTeamBadge: React.FC<NbaTeamBadgeProps> = ({
   className = '',
 }) => {
   const team = teamCode ? NBA_TEAMS[teamCode] : undefined;
-  const resolvedSrc = logoSrc ?? (team ? `/assets/sports/nba/${team.code}.png` : undefined);
+  const resolvedSrc = undefined;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {

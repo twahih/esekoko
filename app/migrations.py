@@ -196,6 +196,14 @@ def source_request_budget(con):
             "INTEGER NOT NULL DEFAULT 3000")
 
 
+@migration(7, "nba-team-names")
+def nba_team_names(con):
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(games)").fetchall()}
+    for name in ("home_team_name", "away_team_name"):
+        if name not in columns:
+            con.execute(f"ALTER TABLE games ADD COLUMN {name} TEXT")
+
+
 def run(con):
     con.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations "

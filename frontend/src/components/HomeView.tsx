@@ -1270,6 +1270,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {sportsLeagueId === 'nba' ? (
             <NbaHubView
               selectedSelectionId={nbaSelection.id}
+              locale={locale}
               onSelectOutcome={(sel, openMobile) => {
                 setNbaSelection(sel);
                 if (openMobile) setNbaMobileSheetOpen(true);
