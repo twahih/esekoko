@@ -19,6 +19,27 @@ Keep both admin accounts separate from trading accounts. The first admin propose
 result; the second approves it.
 Tests: `python -m pytest`
 
+### Generate a development TOTP code
+
+For local development only, this command reads the existing TOTP secret for an admin
+from the SQLite database and prints the current six-digit code. Replace the phone
+number with the exact value stored for that admin:
+
+```powershell
+python -c "import sqlite3, os; from app.main import totp_code; p=os.getenv('ISOKO_DB','isoko.db'); c=sqlite3.connect(p); row=c.execute('SELECT totp_secret FROM users WHERE phone=?', ('250781234567',)).fetchone(); print(totp_code(row[0]) if row and row[0] else 'NO SECRET')"
+```
+
+If the running app uses a non-default database, set `ISOKO_DB` to that same path
+before running the command, for example:
+
+```powershell
+$env:ISOKO_DB="C:\path\to\your.db"
+```
+
+The admin must already have a TOTP secret configured. Codes change every 30 seconds.
+This is a development convenience; for normal use, use an authenticator app and
+never expose the database secret or generated codes.
+
 ## How trading works
 - Every order buys Yes or No. A Yes at 60 matches a No at 40 or more.
 - The waiting order sets the price.
