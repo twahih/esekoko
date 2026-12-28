@@ -9,6 +9,7 @@ import { NbaTeamBadge } from './NbaTeamBadge';
 interface NbaMarketRecord {
   id: number;
   status: string;
+  outcome: string | null;
   ask_yes: number | null;
   ask_no: number | null;
   volume: number;
@@ -77,8 +78,8 @@ function providerTeamNames(providerRef: string): [string, string] | null {
 
 function getGameTeams(game: NbaGameRecord): { away: string; home: string } | null {
   const parsed = providerTeamNames(game.provider_ref);
-  const away = game.away_team_name?.trim() || parsed?.[0];
-  const home = game.home_team_name?.trim() || parsed?.[1];
+  const home = game.home_team_name?.trim() || parsed?.[0];
+  const away = game.away_team_name?.trim() || parsed?.[1];
   return away && home ? { away, home } : null;
 }
 
@@ -159,6 +160,8 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
 }) => {
   const [games, setGames] = useState<NbaGameRecord[] | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [settledPayouts, setSettledPayouts] = useState<Record<number, number>>({});
+  const [portfolioLoadError, setPortfolioLoadError] = useState(false);
   const [attribution, setAttribution] = useState({
     text: 'Powered by SportScore',
     link: 'https://sportscore.com/',
@@ -194,6 +197,25 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
         setLastUpdated(data.last_updated ? Number(data.last_updated) : null);
         if (data.attribution) setAttribution(data.attribution);
         setLoadError(false);
+        if (backendEnabled && !isAdmin) {
+          try {
+            const portfolioResponse = await fetch('/api/portfolio', { credentials: 'include' });
+            if (!portfolioResponse.ok) {
+              throw new Error(`Portfolio unavailable (${portfolioResponse.status})`);
+            }
+            const portfolio = await portfolioResponse.json() as {
+              settled?: Array<{ id: number; payout: number }>;
+            };
+            if (!cancelled) {
+              setSettledPayouts(Object.fromEntries(
+                (portfolio.settled ?? []).map((market) => [market.id, market.payout])
+              ));
+              setPortfolioLoadError(false);
+            }
+          } catch {
+            if (!cancelled) setPortfolioLoadError(true);
+          }
+        }
       } catch {
         if (!cancelled) {
           setGames([]);
@@ -209,7 +231,7 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [backendEnabled, isAdmin]);
 
   const today = currentKigaliDate();
   const tomorrow = plusOneDay(today);
@@ -770,13 +792,15 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                         <span className="truncate text-xs font-bold text-[var(--text)]">
                           {shortTeamName(name)}
                         </span>
-                        <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]"
-                          role="meter" aria-label={`${shortTeamName(name)} market price`}
-                          aria-valuemin={0} aria-valuemax={100}
-                          aria-valuenow={price ?? 0}>
-                          <div className="h-full rounded-full bg-[var(--primary)] transition-[width]"
-                            style={{ width: `${price ?? 0}%` }} />
-                        </div>
+                        {final ? <span aria-hidden="true" /> : (
+                          <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]"
+                            role="meter" aria-label={`${shortTeamName(name)} market price`}
+                            aria-valuemin={0} aria-valuemax={100}
+                            aria-valuenow={price ?? 0}>
+                            <div className="h-full rounded-full bg-[var(--primary)] transition-[width]"
+                              style={{ width: `${price ?? 0}%` }} />
+                          </div>
+                        )}
                         <span className="text-right text-sm font-extrabold tabular-nums text-[var(--text)]">
                           {score ?? '—'}
                         </span>
@@ -829,6 +853,20 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
                       <div className="flex items-center justify-between border-t border-[var(--line)]/70 px-3.5 py-2 text-[10px] text-[var(--muted)]">
                         <span>{localizedText(locale, 'Volume', 'Volume', 'Ingano')}:
                           {' '}{game.market.volume.toLocaleString('en-US')} {localizedText(locale, 'contracts', 'contrats', 'amasezerano')}</span>
+                        {final && (
+                          <span role="status" className="font-bold text-[var(--text)]">
+                            {['settled', 'voided'].includes(game.market.status)
+                              ? localizedText(locale, 'Settled', 'Réglé', 'Byarishyuwe')
+                              : localizedText(locale, 'Awaiting result', 'En attente du résultat', 'Hategerejwe igisubizo')}
+                            {['settled', 'voided'].includes(game.market.status)
+                              && Object.prototype.hasOwnProperty.call(settledPayouts, game.market.id)
+                              ? ` · ${localizedText(locale, 'Payout', 'Paiement', 'Amafaranga yishyuwe')} ${formatMoney(settledPayouts[game.market.id], locale)}`
+                              : ''}
+                            {portfolioLoadError && ['settled', 'voided'].includes(game.market.status)
+                              ? ` · ${localizedText(locale, 'Payout unavailable', 'Paiement indisponible', 'Amafaranga yishyuwe ntabonetse')}`
+                              : ''}
+                          </span>
+                        )}
                         {live && game.freshness === 'stale' && (
                           <span className="font-bold text-[var(--no)]">
                             {localizedText(locale, 'Trading paused · stale', 'Trading suspendu · obsolète', 'Ubucuruzi burahagaze')}

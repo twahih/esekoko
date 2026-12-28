@@ -35,6 +35,8 @@ def nba_game_quote_allowed(con, market_id, now=None):
         (market_id,)).fetchone()
     if not game:
         return True
+    if nba_game_halted(game["status"], game["status_text"]):
+        return False
     if game["status"] in ("upcoming", "scheduled"):
         raw_start = game["start_time"]
         if raw_start is None:
@@ -64,6 +66,12 @@ def nba_game_quote_allowed(con, market_id, now=None):
     if not clock:
         return False
     return int(clock.group(1)) * 60 + int(clock.group(2)) > 120
+
+
+def nba_game_halted(status, status_text=None):
+    """A provider postponement or cancellation requires an explicit admin reopen."""
+    state = " ".join((status or "", status_text or "")).lower()
+    return bool(re.search(r"\b(?:postponed|cancelled|canceled|abandoned)\b", state))
 
 
 def other(side):
@@ -371,8 +379,14 @@ def refresh_liquidity(con, market_id, fee):
     bot_id = config["user_id"]
     con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND status='open'",
                 (bot_id, market_id))
-    yes_bid = config["fair_price"] - config["spread"] // 2
-    no_bid = PAYOUT - config["fair_price"] - (config["spread"] - config["spread"] // 2)
+    inventory = position(con, bot_id, market_id)
+    net_yes = inventory["yes"] - inventory["no"]
+    skew = round(net_yes * config["spread"] / config["inventory_cap"])
+    lower_fair = 1 + config["spread"] // 2
+    upper_fair = 99 - (config["spread"] - config["spread"] // 2)
+    fair_price = max(lower_fair, min(upper_fair, config["fair_price"] - skew))
+    yes_bid = fair_price - config["spread"] // 2
+    no_bid = PAYOUT - fair_price - (config["spread"] - config["spread"] // 2)
     # Do not quote through the configured fair value at the price boundaries.
     if not 1 <= yes_bid <= 99 or not 1 <= no_bid <= 99 or yes_bid + no_bid >= PAYOUT:
         raise TradeError("Liquidity prices must leave a positive spread")

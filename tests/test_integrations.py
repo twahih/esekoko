@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import time
+import threading
 import datetime as dt
 from pathlib import Path
 
@@ -446,8 +447,12 @@ def test_lifespan_scheduler_polls_live_every_20_seconds(tmp_path, monkeypatch):
     })
     source_id = created.json()["id"]
     calls = []
+    live_started = threading.Event()
+    release_live = threading.Event()
 
     def live():
+        live_started.set()
+        release_live.wait(timeout=2)
         calls.append(time.time())
         return {
             "matches": [{
@@ -479,8 +484,30 @@ def test_lifespan_scheduler_polls_live_every_20_seconds(tmp_path, monkeypatch):
     monkeypatch.setattr(sportscore, "live", live)
     monkeypatch.setattr(sportscore, "fixtures", fixtures)
     monkeypatch.setattr(sportscore, "standings", standings)
-    with TestClient(app):
-        time.sleep(1.5)
+    con = db.connect(path)
+    con.execute(
+        "INSERT INTO sync_jobs "
+        "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
+        "VALUES (?,'live',900,?,NULL,NULL)",
+        (source_id, time.time() + 3600))
+    con.commit()
+    con.close()
+
+    timer = threading.Timer(0.6, release_live.set)
+    timer.start()
+    try:
+        with TestClient(app) as running:
+            assert live_started.wait(timeout=1)
+            started_at = time.monotonic()
+            response = running.get("/api/config")
+            api_duration = time.monotonic() - started_at
+            assert response.status_code == 200
+            assert api_duration < 0.4
+            time.sleep(1.5)
+    finally:
+        release_live.set()
+        timer.cancel()
+        timer.join()
     con = db.connect(path)
     runs = con.execute(
         "SELECT * FROM sync_runs WHERE source_id=? AND job_type='scheduled-live'",
@@ -497,7 +524,8 @@ def test_lifespan_scheduler_polls_live_every_20_seconds(tmp_path, monkeypatch):
     source = con.execute(
         "SELECT requests_used_today FROM data_sources WHERE id=?", (source_id,)).fetchone()
     fixture_game = con.execute(
-        "SELECT g.id,ml.market_id,m.status AS market_status FROM games g "
+        "SELECT g.id,g.home_team_name,g.away_team_name,ml.market_id,"
+        "m.status AS market_status,m.title FROM games g "
         "LEFT JOIN market_links ml ON ml.entity_type='game' AND ml.entity_id=g.id "
         "LEFT JOIN markets m ON m.id=ml.market_id "
         "WHERE g.provider_ref LIKE '%dallas-mavericks-vs-phoenix-suns%'"
@@ -512,6 +540,10 @@ def test_lifespan_scheduler_polls_live_every_20_seconds(tmp_path, monkeypatch):
     assert full_run["requests_used"] == 10
     assert source["requests_used_today"] == 11
     assert fixture_game["market_status"] == "open"
+    assert fixture_game["home_team_name"] == "Dallas Mavericks"
+    assert fixture_game["away_team_name"] == "Phoenix Suns"
+    assert fixture_game["title"] == (
+        "Who will win the NBA game: Phoenix Suns vs Dallas Mavericks?")
 
 
 

@@ -189,7 +189,53 @@ def test_started_game_is_never_auto_published_and_admin_gets_block_reason(app, t
     assert "q4" in rejected.json()["detail"].lower()
 
 
-def test_admin_nba_list_recovers_teams_from_provider_slug(app, tmp_path):
+def test_admin_nba_list_localizes_from_authoritative_provider_teams(app, tmp_path):
+    admin = client(app, "250781234988")
+    make_admin(admin, tmp_path, "250781234988")
+    con = db.connect(str(tmp_path / "api.db"))
+    start = time.time() + 3600
+    market_id = con.execute(
+        "INSERT INTO markets "
+        "(category,title,rules,source,closes_at,status,created) "
+        "VALUES ('Sports','Will Home team beat Away team?','Generic rules','SportScore',?,'open',?)",
+        (start + 5 * 3600, time.time())).lastrowid
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,start_time,home_team_name,away_team_name,"
+        "last_updated,freshness,updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association",
+         "/basketball/match/memphis-grizzlies-vs-los-angeles-lakers/",
+         "upcoming", "Scheduled", start, "Los Angeles Lakers", "Memphis Grizzlies",
+         time.time(), "fresh", time.time())
+    ).lastrowid
+    con.execute(
+        "INSERT INTO market_links (market_id,entity_type,entity_id,outcome) "
+        "VALUES (?,'game',?,'home')", (market_id, game_id))
+    con.commit()
+    con.close()
+
+    item = next(row for row in admin.get("/api/admin/nba/markets").json()
+                if row["game_id"] == game_id)
+    con = db.connect(str(tmp_path / "api.db"))
+    market = con.execute(
+        "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+    rw_review = con.execute(
+        "SELECT reviewed FROM translation_reviews "
+        "WHERE locale='rw' AND content_key=?", (f"market.{market_id}.rules",)
+    ).fetchone()
+    con.close()
+    assert item["home_team_name"] == "Los Angeles Lakers"
+    assert item["away_team_name"] == "Memphis Grizzlies"
+    assert item["market_status"] == "open"
+    assert market["title"] == (
+        "Who will win the NBA game: Memphis Grizzlies vs Los Angeles Lakers?")
+    assert "including overtime" in market["rules_en"]
+    assert "NBA.com" in market["rules_fr"]
+    assert "masaha 48" in market["rules_rw"].lower()
+    assert rw_review["reviewed"] == 0
+
+
+def test_admin_nba_list_does_not_guess_team_sides_from_provider_slug(app, tmp_path):
     admin = client(app, "250781234988")
     make_admin(admin, tmp_path, "250781234988")
     con = db.connect(str(tmp_path / "api.db"))
@@ -198,7 +244,7 @@ def test_admin_nba_list_recovers_teams_from_provider_slug(app, tmp_path):
         "(sport,league,provider_ref,status,status_text,start_time,last_updated,freshness,updated) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
         ("basketball", "national-basketball-association",
-         "/basketball/match/boston-celtics-vs-new-york-knicks/",
+         "/basketball/match/new-orleans-pelicans-vs-toronto-raptors/",
          "upcoming", "Scheduled", time.time() + 3600, time.time(), "fresh", time.time())
     ).lastrowid
     con.commit()
@@ -206,9 +252,148 @@ def test_admin_nba_list_recovers_teams_from_provider_slug(app, tmp_path):
 
     item = next(row for row in admin.get("/api/admin/nba/markets").json()
                 if row["game_id"] == game_id)
-    assert item["away_team_name"] == "Boston Celtics"
-    assert item["home_team_name"] == "New York Knicks"
-    assert item["market_status"] == "open"
+    assert item["home_team_name"] is None
+    assert item["away_team_name"] is None
+    assert item["market_id"] is None
+    assert "Team names are not available" in item["publish_reason"]
+
+
+def test_nba_result_and_void_settle_with_two_admins_and_balanced_ledger(tmp_path):
+    path = str(tmp_path / "nba_settlement.db")
+    app = main.create_app(Settings(
+        db_path=path, mode="play", dispute_window_seconds=1, csrf_required=0))
+    with TestClient(app):
+        proposer = client(app, "250781234981")
+        approver = client(app, "250781234982")
+        home_holder = client(app, "250781234983")
+        away_holder = client(app, "250781234984")
+
+        def promote_to_admin(admin_client, phone):
+            con = db.connect(path)
+            secret = main.totp_secret()
+            con.execute(
+                "UPDATE users SET is_admin=1,totp_secret=?,totp_enabled=1 WHERE phone=?",
+                (secret, phone))
+            con.commit()
+            con.close()
+            login = admin_client.post("/api/admin/login", json={
+                "phone": phone, "password": "password1",
+                "totp_code": main.totp_code(secret),
+            })
+            assert login.status_code == 200
+
+        promote_to_admin(proposer, "250781234981")
+        promote_to_admin(approver, "250781234982")
+        now = time.time()
+
+        def game_market(provider_ref, home, away):
+            con = db.connect(path)
+            with db.tx(con):
+                market_id = con.execute(
+                    "INSERT INTO markets "
+                    "(category,title,rules,source,closes_at,status,created) "
+                    "VALUES ('Sports','NBA winner','NBA rules','NBA.com',?,'open',?)",
+                    (now + 10_000, now)).lastrowid
+                game_id = con.execute(
+                    "INSERT INTO games "
+                    "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+                    "start_time,home_team_name,away_team_name,last_updated,freshness,updated) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("basketball", "national-basketball-association", provider_ref,
+                     "upcoming", "Scheduled", None, None, now + 3600, home, away,
+                     now, "fresh", now)).lastrowid
+                con.execute(
+                    "INSERT INTO market_links (market_id,entity_type,entity_id,outcome) "
+                    "VALUES (?,'game',?,'home')", (market_id, game_id))
+            con.close()
+            return market_id, game_id
+
+        def settle(market_id, game_id, outcome, observed_value, source_url):
+            assert proposer.post(f"/api/admin/markets/{market_id}/close").status_code == 200
+            con = db.connect(path)
+            with db.tx(con):
+                if outcome == "void":
+                    con.execute(
+                        "UPDATE games SET status='cancelled',status_text='Cancelled' WHERE id=?",
+                        (game_id,))
+                else:
+                    con.execute(
+                        "UPDATE games SET status='finished',status_text='Final',"
+                        "home_score='102',away_score='119',freshness='final' WHERE id=?",
+                        (game_id,))
+            con.close()
+            proposed = proposer.post(
+                f"/api/admin/markets/{market_id}/determine",
+                json={
+                    "outcome": outcome,
+                    "observed_value": observed_value,
+                    "source_url": source_url,
+                    "evidence_copy": "Saved NBA.com result evidence for test",
+                })
+            assert proposed.status_code == 200, proposed.text
+            approved = approver.post(
+                f"/api/admin/markets/{market_id}/determinations/"
+                f"{proposed.json()['id']}/approve")
+            assert approved.status_code == 200, approved.text
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                con = db.connect(path)
+                status = con.execute(
+                    "SELECT status FROM markets WHERE id=?", (market_id,)
+                ).fetchone()["status"]
+                con.close()
+                if status in ("settled", "voided"):
+                    break
+                time.sleep(0.1)
+            assert status == ("voided" if outcome == "void" else "settled")
+
+        source = "https://www.nba.com/game/hou-vs-okc-0022600446"
+        win_market, win_game = game_market(
+            "/basketball/match/houston-rockets-vs-oklahoma-city-thunder/",
+            "Houston Rockets", "Oklahoma City Thunder")
+        assert home_holder.post("/api/orders", json={
+            "market_id": win_market, "side": "yes", "price": 50, "qty": 5,
+        }).status_code == 200
+        assert away_holder.post("/api/orders", json={
+            "market_id": win_market, "side": "no", "price": 50, "qty": 5,
+        }).status_code == 200
+        settle(win_market, win_game, "no", "Home: 102; Away: 119", source)
+
+        void_market, void_game = game_market(
+            "/basketball/match/toronto-raptors-vs-los-angeles-lakers/",
+            "Toronto Raptors", "Los Angeles Lakers")
+        assert home_holder.post("/api/orders", json={
+            "market_id": void_market, "side": "yes", "price": 50, "qty": 2,
+        }).status_code == 200
+        assert away_holder.post("/api/orders", json={
+            "market_id": void_market, "side": "no", "price": 50, "qty": 2,
+        }).status_code == 200
+        settle(void_market, void_game, "void", "Game cancelled", "https://www.nba.com/")
+
+        con = db.connect(path)
+        fees = con.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM ledger WHERE account='fees'"
+        ).fetchone()[0]
+        total_ledger = con.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM ledger"
+        ).fetchone()[0]
+        user_balances_match_ledger = con.execute(
+            "SELECT COUNT(*) FROM users u WHERE u.balance != "
+            "(SELECT COALESCE(SUM(l.amount),0) FROM ledger l "
+            "WHERE l.user_id=u.id AND l.account='user')"
+        ).fetchone()[0]
+        winning_balance = con.execute(
+            "SELECT balance FROM users WHERE phone='250781234984'"
+        ).fetchone()[0]
+        remaining_positions = con.execute(
+            "SELECT COUNT(*) FROM positions WHERE market_id IN (?,?) AND (yes>0 OR no>0)",
+            (win_market, void_market)).fetchone()[0]
+        con.close()
+        assert fees == 14
+        assert total_ledger == 0
+        assert user_balances_match_ledger == 0
+        assert winning_balance == 50_243
+        assert remaining_positions == 0
 
 
 def test_live_game_uses_lower_server_enforced_position_limit(app, tmp_path):

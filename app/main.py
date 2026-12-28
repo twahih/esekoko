@@ -575,27 +575,99 @@ def create_app(settings=None):
     def game_team_names(game):
         home = (game["home_team_name"] or "").strip()
         away = (game["away_team_name"] or "").strip()
-        if home and away:
-            return home, away
-        slug = re.sub(r"\.html$", "", str(game["provider_ref"] or "").rstrip("/").split("/")[-1])
-        matchup = slug.split("-vs-")
-        if len(matchup) != 2:
-            return home or None, away or None
+        return home or None, away or None
 
-        def display_name(value):
-            return " ".join(
-                word.upper() if len(word) <= 2 else word.capitalize()
-                for word in value.split("-") if word
-            )
+    def nba_market_copy(home, away):
+        return {
+            "title_en": f"Who will win the NBA game: {away} vs {home}?",
+            "title_fr": f"Qui gagnera le match NBA entre {away} et {home} ?",
+            "title_rw": f"Ni iyihe kipe izatsinda umukino wa NBA hagati ya {away} na {home}?",
+            "rules_en": (
+                f"YES if {home} wins this game, including overtime. NO if {away} wins. "
+                "NBA.com is the official source for the final score. If the game is not "
+                "played within 48 hours of its scheduled start, this market is void; "
+                "each YES or NO contract pays RWF 50."
+            ),
+            "rules_fr": (
+                f"OUI si {home} gagne ce match, prolongations comprises. NON si {away} "
+                "gagne. NBA.com est la source officielle du score final. Si le match "
+                "n'est pas joué dans les 48 heures suivant l'heure prévue, le marché "
+                "est annulé (Void) et chaque contrat OUI ou NON paie 50 RWF."
+            ),
+            "rules_rw": (
+                f"YEGO iyo {home} itsinze uyu mukino, harimo n'iminota y'inyongera. "
+                f"OYA iyo {away} itsinze. NBA.com ni isoko ryemewe ry'amanota ya nyuma. "
+                "Niba umukino udakinnwe mu masaha 48 uhereye ku gihe wari uteganyirijwe, "
+                "isoko riba ubusa (Void); buri kontaro ya YEGO cyangwa OYA yishyura RWF 50."
+            ),
+        }
 
-        parsed_away, parsed_home = map(display_name, matchup)
-        return home or parsed_home or None, away or parsed_away or None
+    def sync_game_market_copy(con, game, market_id, start):
+        market = con.execute(
+            "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+        if not market or market["status"] in lifecycle.FINAL_STATES:
+            return
+        copy = nba_market_copy(*game_team_names(game))
+        title = copy["title_en"]
+        rules = copy["rules_en"]
+        latest = start + 48 * 60 * 60
+        closes = start + 5 * 60 * 60
+        expected = start + 6 * 60 * 60
+        has_activity = bool(
+            con.execute("SELECT 1 FROM trades WHERE market_id=? LIMIT 1", (market_id,)).fetchone()
+            or con.execute(
+                "SELECT 1 FROM positions WHERE market_id=? AND (yes>0 OR no>0) LIMIT 1",
+                (market_id,)).fetchone()
+            or con.execute(
+                "SELECT 1 FROM orders WHERE market_id=? AND status='open' AND remaining>0 LIMIT 1",
+                (market_id,)).fetchone()
+        )
+        values = (
+            title, copy["title_rw"], title, copy["title_fr"],
+            rules, copy["rules_rw"], rules, copy["rules_fr"],
+            "NBA.com official final score", closes, start, expected, latest,
+            "Trading pauses for postponement; an admin must reopen after the provider confirms a new start. "
+            "Void if the game is not played within 48 hours of its scheduled start.",
+            "Use the final score shown by NBA.com; a later correction requires a new two-admin review.",
+            "A cancelled game is halted and can only be reopened by an admin; otherwise void under the 48-hour rule.",
+        )
+        current = tuple(market[key] for key in (
+            "title", "title_rw", "title_en", "title_fr", "rules", "rules_rw",
+            "rules_en", "rules_fr", "source", "closes_at", "open_at",
+            "expected_publication_at", "latest_determination_at", "delay_policy",
+            "revision_policy", "cancellation_policy"))
+        desired = (*values[:9], closes, start, expected, latest, *values[13:])
+        if not has_activity and current != desired:
+            con.execute(
+                "UPDATE markets SET title=?,title_rw=?,title_en=?,title_fr=?,rules=?,rules_rw=?,"
+                "rules_en=?,rules_fr=?,source=?,closes_at=?,open_at=?,expected_publication_at=?,"
+                "latest_determination_at=?,delay_policy=?,revision_policy=?,cancellation_policy=? "
+                "WHERE id=?", (*desired, market_id))
+            now = time.time()
+            for locale in db.LOCALES:
+                reviewed = int(locale != "rw")
+                for content in ("title", "rules"):
+                    con.execute(
+                        "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?) ON CONFLICT(locale,content_key) DO UPDATE SET "
+                        "reviewed=excluded.reviewed,updated=excluded.updated",
+                        (locale, f"market.{market_id}.{content}", reviewed, now))
+            lifecycle.audit(con, market_id, "nba-game-market-rules-localized",
+                            market["status"], market["status"],
+                            details={"source": "NBA.com", "kinyarwanda_needs_review": True})
+        elif has_activity and start + 5 * 60 * 60 > market["closes_at"]:
+            con.execute("UPDATE markets SET closes_at=? WHERE id=?",
+                        (closes, market_id))
+            lifecycle.audit(con, market_id, "nba-game-rescheduled",
+                            market["status"], market["status"],
+                            details={"closes_at": closes})
 
     def ensure_game_market_draft(con, game_id):
         game = con.execute(
             "SELECT * FROM games WHERE id=? AND sport='basketball' "
             "AND league='national-basketball-association'", (game_id,)).fetchone()
-        if not game or game["status"] not in ("upcoming", "scheduled", "live"):
+        if not game or game["status"] not in (
+                "upcoming", "scheduled", "live", "finished", "final"):
             return None
         home, away = game_team_names(game)
         if not home or not away:
@@ -605,30 +677,40 @@ def create_app(settings=None):
             "ORDER BY id LIMIT 1", (game_id,)).fetchone()
         if linked:
             market_id = linked["market_id"]
+            start = game_timestamp(game["start_time"])
+            if start is not None:
+                sync_game_market_copy(con, game, market_id, start)
             auto_publish_nba_market(con, game, market_id)
             return market_id
         start = game_timestamp(game["start_time"])
         if start is None:
             return None
-        title = f"Will {home} beat {away}?"
-        rules = (
-            f"YES if {home} has a higher final score than {away}, including overtime, "
-            "in this NBA game. NO if the away team wins. Use the final result published "
-            "by SportScore for this game. Void if the game is cancelled or no official "
-            "final result is published."
-        )
+        copy = nba_market_copy(home, away)
+        title = copy["title_en"]
+        rules = copy["rules_en"]
         closes_at = start + 5 * 60 * 60
         market_id = con.execute(
-            "INSERT INTO markets (category,title,title_en,rules,rules_en,source,closes_at,"
+            "INSERT INTO markets (category,title,title_rw,title_en,title_fr,rules,rules_rw,"
+            "rules_en,rules_fr,source,closes_at,"
             "status,created,open_at,expected_publication_at,latest_determination_at,"
             "delay_policy,revision_policy,cancellation_policy) "
-            "VALUES ('Sports',?,?,?,?,'SportScore NBA final result',?,'draft',?,?,?,?,?,?,?)",
-            (title, title, rules, rules, closes_at, time.time(), start,
-             start + 3 * 60 * 60, start + 7 * 86400,
-             "Keep the market open while the game is delayed; void if no final result is published within 7 days.",
-             "Use the latest official final result if SportScore corrects the score before settlement.",
-             "Void if the game is cancelled or abandoned without an official final result.")
+            "VALUES ('Sports',?,?,?,?,?,?,?,?, 'NBA.com official final score',?,'draft',?,?,?,?,?,?,?)",
+            (title, copy["title_rw"], title, copy["title_fr"], rules,
+             copy["rules_rw"], rules, copy["rules_fr"], closes_at, time.time(), start,
+             start + 6 * 60 * 60, start + 48 * 60 * 60,
+             "Trading pauses for postponement; an admin must reopen after the provider confirms a new start. "
+             "Void if the game is not played within 48 hours of its scheduled start.",
+             "Use the final score shown by NBA.com; a later correction requires a new two-admin review.",
+             "A cancelled game is halted and can only be reopened by an admin; otherwise void under the 48-hour rule.")
         ).lastrowid
+        now = time.time()
+        for locale in db.LOCALES:
+            reviewed = int(locale != "rw")
+            for content in ("title", "rules"):
+                con.execute(
+                    "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                    "VALUES (?,?,?,?)",
+                    (locale, f"market.{market_id}.{content}", reviewed, now))
         con.execute(
             "INSERT INTO market_links (market_id,entity_type,entity_id,outcome) "
             "VALUES (?,'game',?,'home')", (market_id, game_id))
@@ -641,7 +723,8 @@ def create_app(settings=None):
         now = time.time() if now is None else now
         start = game_timestamp(game["start_time"])
         if s.mode != "play" or game["status"] not in ("upcoming", "scheduled") \
-                or start is None or start <= now:
+                or start is None or start <= now \
+                or engine.nba_game_halted(game["status"], game["status_text"]):
             return False
         market = con.execute(
             "SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
@@ -669,9 +752,9 @@ def create_app(settings=None):
             "JOIN games g ON g.id=ml.entity_id "
             "WHERE ml.entity_type='game' AND ml.entity_id=? ORDER BY ml.id LIMIT 1",
             (game_id,)).fetchone()
-        if not pair or pair["status"] not in ("open", "paused", "scheduled"):
+        if not pair or pair["status"] not in ("open", "paused", "scheduled", "draft"):
             return
-        if pair["game_status"] in ("finished", "final") or pair["closes_at"] <= now:
+        if pair["game_status"] in ("finished", "final"):
             con.execute(
                 "UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
                 (pair["id"],))
@@ -681,8 +764,41 @@ def create_app(settings=None):
                 else "nba-market-expired",
                 details={"game_id": game_id, "closed_at": now})
             return
+        if pair["void_due"]:
+            con.execute(
+                "UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
+                (pair["id"],))
+            lifecycle.transition(
+                con, pair["id"], pair["status"], "closed",
+                "nba-market-void-deadline-reached",
+                details={"game_id": game_id, "closed_at": now})
+            return
+        if pair["status"] == "draft":
+            return
+        latest_halt = con.execute(
+            "SELECT action FROM market_audit WHERE market_id=? "
+            "AND action IN ('nba-game-halted','nba-game-reopened') "
+            "ORDER BY id DESC LIMIT 1", (pair["id"],)).fetchone()
+        provider_halted = engine.nba_game_halted(
+            pair["game_status"], pair["status_text"])
+        if provider_halted and (not latest_halt or latest_halt["action"] != "nba-game-halted"):
+            lifecycle.audit(
+                con, pair["id"], "nba-game-halted", pair["status"], pair["status"],
+                details={"game_id": game_id, "status": pair["game_status"],
+                         "status_text": pair["status_text"], "at": now})
+            latest_halt = {"action": "nba-game-halted"}
+        admin_reopen_required = bool(
+            latest_halt and latest_halt["action"] == "nba-game-halted")
+        if pair["closes_at"] <= now and not provider_halted and not admin_reopen_required:
+            con.execute(
+                "UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
+                (pair["id"],))
+            lifecycle.transition(
+                con, pair["id"], pair["status"], "closed", "nba-market-expired",
+                details={"game_id": game_id, "closed_at": now})
+            return
         game_allowed = engine.nba_game_quote_allowed(con, pair["id"], now)
-        desired = "open" if game_allowed else "paused"
+        desired = "open" if game_allowed and not admin_reopen_required else "paused"
         if pair["status"] != desired:
             if desired == "paused":
                 con.execute(
@@ -737,12 +853,13 @@ def create_app(settings=None):
                     for game in con.execute(
                             "SELECT id FROM games WHERE sport='basketball' "
                             "AND league='national-basketball-association'").fetchall():
+                        ensure_game_market_draft(con, game["id"])
                         close_or_pause_game_market(con, game["id"])
                 with db.tx(con):
                     connectors.process_due(con, s.connector_secret_key)
                     connectors.process_webhook_deliveries(
                         con, s.connector_secret_key)
-                process_data_source_jobs(con)
+                await asyncio.to_thread(process_data_source_jobs, s.db_path)
                 if time.time() >= next_backup:
                     backups.backup(s.db_path, s.backup_directory)
                     next_backup = time.time() + s.backup_interval_seconds
@@ -760,27 +877,32 @@ def create_app(settings=None):
             raise HTTPException(429, "Too many attempts. Try again in a few minutes.")
         q.append(time.time())
 
-    def process_data_source_jobs(con):
+    def process_data_source_jobs(db_path):
+        con = db.connect(db_path)
+        try:
+            process_data_source_jobs_with_connection(con)
+        finally:
+            con.close()
+
+    def process_data_source_jobs_with_connection(con):
         now = time.time()
         for source in con.execute(
                 "SELECT * FROM data_sources WHERE enabled=1").fetchall():
             if source["source_key"] != "sportscore":
                 continue
+            for job_type, schedule_seconds in (("live", 900), ("full", 21600)):
+                exists = con.execute(
+                    "SELECT 1 FROM sync_jobs WHERE source_id=? AND job_type=? LIMIT 1",
+                    (source["id"], job_type)).fetchone()
+                if not exists:
+                    con.execute(
+                        "INSERT INTO sync_jobs "
+                        "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
+                        "VALUES (?,?,?,?,NULL,NULL)",
+                        (source["id"], job_type, schedule_seconds, now))
             job = con.execute(
                 "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='live' "
                 "ORDER BY next_run LIMIT 1", (source["id"],)).fetchone()
-            if not job:
-                con.execute(
-                    "INSERT INTO sync_jobs "
-                    "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
-                    "VALUES (?,?,?,?,NULL,NULL)",
-                    (source["id"], "live", 900, now))
-                con.execute(
-                    "INSERT INTO sync_jobs "
-                    "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
-                    "VALUES (?,?,?,?,NULL,NULL)",
-                    (source["id"], "full", 21600, now))
-                continue
             if job["next_run"] > now:
                 continue
             if job["lease_owner"] and (job["lease_expiry"] or 0) > now:
@@ -1081,14 +1203,22 @@ def create_app(settings=None):
         if market_id is not None:
             link = con.execute(
                 "SELECT g.id,g.status,g.status_text,g.live_minute,g.last_updated,g.start_time,"
-                "m.status AS market_status FROM market_links ml "
+                "m.status AS market_status,m.void_due,m.latest_determination_at "
+                "FROM market_links ml "
                 "JOIN games g ON g.id=ml.entity_id "
                 "JOIN markets m ON m.id=ml.market_id "
                 "WHERE ml.market_id=? AND ml.entity_type='game'",
                 (market_id,)).fetchone()
             if link:
+                if link["void_due"] or (link["latest_determination_at"] is not None
+                                        and link["latest_determination_at"] <= time.time()):
+                    raise HTTPException(
+                        403, "Trading is closed at the 48-hour game-result deadline")
                 if link["market_status"] != "open":
                     raise HTTPException(403, "This game market is not open for trading")
+                if engine.nba_game_halted(link["status"], link["status_text"]):
+                    raise HTTPException(
+                        403, "Trading is halted for a postponed or cancelled game; an admin must reopen it")
                 if link["status"] == "live":
                     if not engine.nba_game_quote_allowed(con, market_id):
                         if not link["last_updated"] or time.time() - link["last_updated"] > 45:
@@ -1723,9 +1853,15 @@ def create_app(settings=None):
                 "ORDER BY id DESC LIMIT 1",
                 (row["id"],),
             ).fetchone()
+            payout = con.execute(
+                "SELECT COALESCE(SUM(amount),0) FROM ledger "
+                "WHERE user_id=? AND account='user' AND kind='settlement' AND ref=?",
+                (uid, f"market:{row['id']}"),
+            ).fetchone()[0]
             settled.append({
                 **market_view(con, row),
                 "profit_loss": market_flows.get(row["id"], 0),
+                "payout": payout,
                 "determination": dict(determination) if determination else None,
             })
         orders = con.execute(
@@ -2976,11 +3112,22 @@ def create_app(settings=None):
                                      con=Depends(conn)):
         rows = con.execute(
             "SELECT d.*,m.title AS market_title,m.status AS market_status,"
-            "u.name AS proposer_name FROM determinations d "
+            "u.name AS proposer_name,g.provider_ref,g.home_team_name,g.away_team_name,"
+            "g.home_score,g.away_score,g.status AS game_status "
+            "FROM determinations d "
             "JOIN markets m ON m.id=d.market_id "
             "JOIN users u ON u.id=d.proposer_id "
+            "LEFT JOIN market_links ml ON ml.market_id=m.id AND ml.entity_type='game' "
+            "LEFT JOIN games g ON g.id=ml.entity_id "
             "WHERE d.status='proposed' ORDER BY d.proposed_at,d.id").fetchall()
-        return [dict(row) for row in rows]
+        pending = []
+        for row in rows:
+            item = dict(row)
+            if row["provider_ref"]:
+                home, away = game_team_names(row)
+                item.update({"home_team_name": home, "away_team_name": away})
+            pending.append(item)
+        return pending
 
     @app.post("/api/admin/markets/{market_id}/schedule")
     def schedule_market(market_id: int, body: ScheduleMarket,
@@ -3027,6 +3174,14 @@ def create_app(settings=None):
                 raise HTTPException(404, "No such market")
             if market["status"] != "scheduled" or market["closes_at"] <= time.time():
                 raise HTTPException(409, "Market is not ready to open")
+            game = con.execute(
+                "SELECT ml.market_id,g.status,g.status_text FROM market_links ml "
+                "JOIN games g ON g.id=ml.entity_id "
+                "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+                (market_id,)).fetchone()
+            if game and (engine.nba_game_halted(game["status"], game["status_text"])
+                         or not engine.nba_game_quote_allowed(con, market_id)):
+                raise HTTPException(409, "This NBA game is not in a safe trading window")
             lifecycle.transition(con, market_id, "scheduled", "open", "market-opened",
                                  user["id"], {"opened_at": time.time()})
         return {"status": "open"}
@@ -3054,7 +3209,24 @@ def create_app(settings=None):
                 raise HTTPException(404, "No such market")
             if market["status"] != "paused":
                 raise HTTPException(409, "Only a paused market can resume")
+            game = con.execute(
+                "SELECT g.id,g.status,g.status_text FROM market_links ml "
+                "JOIN games g ON g.id=ml.entity_id "
+                "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+                (market_id,)).fetchone()
+            if game:
+                if engine.nba_game_halted(game["status"], game["status_text"]):
+                    raise HTTPException(
+                        409, "The provider still marks this game postponed or cancelled")
+                if not engine.nba_game_quote_allowed(con, market_id):
+                    raise HTTPException(
+                        409, "The game is not currently inside a safe, fresh trading window")
             lifecycle.transition(con, market_id, "paused", "open", "market-resumed", user["id"])
+            if game:
+                lifecycle.audit(
+                    con, market_id, "nba-game-reopened", "paused", "open", user["id"],
+                    {"game_id": game["id"]})
+                engine.refresh_liquidity(con, market_id, s.fee_per_contract)
         return {"status": "open"}
 
     @app.post("/api/admin/markets/{market_id}/close")
@@ -3113,6 +3285,51 @@ def create_app(settings=None):
                 raise HTTPException(409, "Only a closed market can be determined")
             if market["void_due"] and body.outcome != "void":
                 raise HTTPException(409, "This market is past its latest determination date; propose Void")
+            game = con.execute(
+                "SELECT g.*,ml.outcome AS market_outcome FROM market_links ml "
+                "JOIN games g ON g.id=ml.entity_id "
+                "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+                (market_id,)).fetchone()
+            provider_mismatch = 0
+            if game:
+                hostname = (parsed_url.hostname or "").lower()
+                if parsed_url.scheme != "https" or not (
+                        hostname == "nba.com" or hostname.endswith(".nba.com")):
+                    raise HTTPException(400, "NBA game results require an official HTTPS NBA.com source")
+                if body.outcome in ("yes", "no"):
+                    if game["status"] not in ("finished", "final") \
+                            or game["home_score"] is None or game["away_score"] is None:
+                        raise HTTPException(409, "Wait for a final provider score before proposing a winner")
+                    score = re.fullmatch(
+                        r"\s*Home:\s*(\d+)\s*[;,]\s*Away:\s*(\d+)\s*",
+                        body.observed_value, re.IGNORECASE)
+                    if not score:
+                        raise HTTPException(
+                            400, "Record the NBA.com score as 'Home: <score>; Away: <score>'")
+                    observed_home, observed_away = map(int, score.groups())
+                    if observed_home == observed_away:
+                        raise HTTPException(400, "A final NBA score cannot be tied after overtime")
+                    winner = "home" if observed_home > observed_away else "away"
+                    expected_outcome = "yes" if winner == game["market_outcome"] else "no"
+                    if body.outcome != expected_outcome:
+                        raise HTTPException(400, "The proposed outcome does not match the observed NBA.com score")
+                    try:
+                        provider_mismatch = int(
+                            observed_home != int(game["home_score"])
+                            or observed_away != int(game["away_score"]))
+                    except (TypeError, ValueError):
+                        provider_mismatch = 1
+                elif not (engine.nba_game_halted(game["status"], game["status_text"])
+                          or market["void_due"]):
+                    raise HTTPException(
+                        409, "A game can be proposed as Void only after cancellation or the 48-hour deadline")
+                if provider_mismatch:
+                    lifecycle.audit(
+                        con, market_id, "nba-result-mismatch", "closed", "closed", user["id"],
+                        {"sportscore_home": game["home_score"],
+                         "sportscore_away": game["away_score"],
+                         "nba_com_observed": body.observed_value,
+                         "source_url": body.source_url})
             if has_position(con, user["id"], market_ids) or has_traded(con, user["id"], market_ids):
                 raise HTTPException(403, "Admins who hold or have traded this market/event cannot determine it")
             active_market = con.execute(
@@ -3145,13 +3362,15 @@ def create_app(settings=None):
             now = time.time()
             determination_id = con.execute(
                 "INSERT INTO determinations (market_id,outcome,observed_value,source_url,evidence_copy,"
-                "proposer_id,status,proposed_at) VALUES (?,?,?,?,?,?,'proposed',?)",
+                "proposer_id,provider_mismatch,status,proposed_at) "
+                "VALUES (?,?,?,?,?,?,?,'proposed',?)",
                 (market_id, body.outcome, body.observed_value.strip(), body.source_url,
-                 body.evidence_copy.strip(), user["id"], now)).lastrowid
+                 body.evidence_copy.strip(), user["id"], provider_mismatch, now)).lastrowid
             lifecycle.audit(con, market_id, "determination-proposed", "closed", "closed",
                             user["id"], {"determination_id": determination_id,
                                          "outcome": body.outcome})
-        return {"id": determination_id, "status": "proposed"}
+        return {"id": determination_id, "status": "proposed",
+                "provider_mismatch": bool(provider_mismatch)}
 
     @app.post("/api/admin/markets/{market_id}/determinations/{determination_id}/reject")
     def reject_determination(market_id: int, determination_id: int, body: ReviewReason,
@@ -3462,13 +3681,14 @@ def create_app(settings=None):
         with db.tx(con):
             games = con.execute(
                 "SELECT id FROM games WHERE sport='basketball' "
-                "AND league='national-basketball-association' "
-                "AND status IN ('upcoming','scheduled','live')").fetchall()
+                "AND league='national-basketball-association'").fetchall()
             for game in games:
-                ensure_game_market_draft(con, game["id"])
+                game_market_id = ensure_game_market_draft(con, game["id"])
+                if game_market_id:
+                    close_or_pause_game_market(con, game["id"])
         rows = con.execute(
             "SELECT g.*,m.id AS market_id,m.status AS market_status,m.title AS market_title,"
-            "mm.fair_price "
+            "m.void_due,mm.fair_price "
             "FROM games g LEFT JOIN market_links ml ON ml.entity_type='game' "
             "AND ml.entity_id=g.id LEFT JOIN markets m ON m.id=ml.market_id "
             "LEFT JOIN market_makers mm ON mm.market_id=m.id "
@@ -3478,12 +3698,17 @@ def create_app(settings=None):
         for row in rows:
             home, away = game_team_names(row)
             start = game_timestamp(row["start_time"])
+            determination = con.execute(
+                "SELECT id,outcome,status,provider_mismatch FROM determinations "
+                "WHERE market_id=? ORDER BY id DESC LIMIT 1", (row["market_id"],)
+            ).fetchone() if row["market_id"] else None
             if not home or not away:
                 reason = "Team names are not available from SportScore."
             elif start is None:
                 reason = "Scheduled date and time are not available."
             elif row["status"] in ("finished", "final"):
-                reason = "The game has finished."
+                reason = ("Result ready to check." if row["market_status"] == "closed"
+                          else "The game has finished.")
             elif row["status"] == "live" and row["market_id"] \
                     and not engine.nba_game_quote_allowed(con, row["market_id"]):
                 reason = "Live trading is blocked: the data is stale, overtime has started, or the Q4 clock is unavailable/under two minutes."
@@ -3493,6 +3718,36 @@ def create_app(settings=None):
                 reason = "Draft is ready to publish."
             else:
                 reason = "No market draft could be created."
+            if engine.nba_game_halted(row["status"], row["status_text"]):
+                reason = "Trading halted for a postponed or cancelled game; an admin must reopen it."
+            rules_locked = False
+            if row["market_id"]:
+                has_activity = con.execute(
+                    "SELECT 1 FROM trades WHERE market_id=? "
+                    "UNION ALL SELECT 1 FROM positions WHERE market_id=? AND (yes>0 OR no>0) "
+                    "UNION ALL SELECT 1 FROM orders WHERE market_id=? AND status='open' "
+                    "AND remaining>0 LIMIT 1",
+                    (row["market_id"], row["market_id"], row["market_id"]),
+                ).fetchone()
+                if has_activity:
+                    expected_copy = nba_market_copy(home, away)
+                    current_market = con.execute(
+                        "SELECT title,rules FROM markets WHERE id=?", (row["market_id"],)
+                    ).fetchone()
+                    rules_locked = bool(
+                        current_market and (current_market["title"] != expected_copy["title_en"]
+                                            or current_market["rules"] != expected_copy["rules_en"]))
+            if rules_locked:
+                reason = "Rules are locked after trading; review the original terms before changing anything."
+            if row["void_due"]:
+                reason = "The 48-hour determination deadline passed; only a Void proposal is allowed."
+            result_status = None
+            if row["market_status"] in ("settled", "voided"):
+                result_status = row["market_status"]
+            elif row["market_status"] in ("determined", "disputed"):
+                result_status = "awaiting-result"
+            elif row["status"] in ("finished", "final") and row["market_status"] == "closed":
+                result_status = "result-ready"
             games.append({
                 "game_id": row["id"], "provider_ref": row["provider_ref"],
                 "home_team_name": home, "away_team_name": away,
@@ -3502,7 +3757,11 @@ def create_app(settings=None):
                 "last_updated": row["last_updated"],
                 "market_id": row["market_id"], "market_status": row["market_status"],
                 "market_title": row["market_title"], "fair_price": row["fair_price"],
-                "publish_reason": reason,
+                "publish_reason": reason, "result_status": result_status,
+                "result_mismatch": bool(
+                    determination and determination["provider_mismatch"]),
+                "rules_locked_for_review": rules_locked,
+                "void_due": bool(row["void_due"]),
             })
         return games
 
@@ -3527,6 +3786,8 @@ def create_app(settings=None):
                     "AND league='national-basketball-association'", (game_id,)).fetchone()
                 if not game or game["status"] not in ("upcoming", "scheduled", "live"):
                     raise HTTPException(409, "Every selected game must be upcoming or live")
+                if engine.nba_game_halted(game["status"], game["status_text"]):
+                    raise HTTPException(409, "A postponed or cancelled game cannot be published")
                 market_id = ensure_game_market_draft(con, game_id)
                 market = con.execute(
                     "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone() \

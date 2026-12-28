@@ -95,6 +95,10 @@ export interface BackendAdminNbaGame {
   market_title: string | null;
   fair_price: number | null;
   publish_reason: string;
+  result_status?: string | null;
+  result_mismatch?: boolean;
+  rules_locked_for_review?: boolean;
+  void_due?: boolean;
 }
 
 export type ExtendedMarketStatus =
@@ -114,6 +118,13 @@ export interface BackendDetermination {
   evidence_copy: string;
   proposer_id: number;
   proposer_name?: string;
+  provider_mismatch?: boolean;
+  provider_ref?: string | null;
+  game_status?: string | null;
+  home_team_name?: string | null;
+  away_team_name?: string | null;
+  home_score?: string | null;
+  away_score?: string | null;
   approver_id: number | null;
   approver_name?: string | null;
   status: 'proposed' | 'approved' | 'rejected' | 'disputed' | 'settled';
@@ -266,6 +277,7 @@ export interface BackendPortfolioResponse {
   settled: Array<
     BackendMarketSummary & {
       profit_loss: number;
+      payout: number;
       determination: BackendDetermination | null;
     }
   >;

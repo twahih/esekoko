@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS determinations (
   id INTEGER PRIMARY KEY, market_id INTEGER NOT NULL, outcome TEXT NOT NULL
     CHECK (outcome IN ('yes','no','void')), observed_value TEXT NOT NULL,
   source_url TEXT NOT NULL, evidence_copy TEXT NOT NULL, proposer_id INTEGER NOT NULL,
+  provider_mismatch INTEGER NOT NULL DEFAULT 0 CHECK (provider_mismatch IN (0,1)),
   approver_id INTEGER, status TEXT NOT NULL DEFAULT 'proposed',
   proposed_at REAL NOT NULL, approved_at REAL, dispute_until REAL);
 CREATE INDEX IF NOT EXISTS ix_determination_market ON determinations (market_id, id);
@@ -209,6 +210,9 @@ def init(path, mode):
         "markets": {
             "title_rw": "TEXT", "title_en": "TEXT", "title_fr": "TEXT",
             "rules_rw": "TEXT", "rules_en": "TEXT", "rules_fr": "TEXT",
+        },
+        "determinations": {
+            "provider_mismatch": "INTEGER NOT NULL DEFAULT 0",
         },
         "market_clarifications": {
             "text_rw": "TEXT", "text_en": "TEXT", "text_fr": "TEXT",

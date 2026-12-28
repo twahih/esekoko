@@ -453,6 +453,9 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const eligibleNbaGames = nbaGames.filter(
     (game) => game.status === 'upcoming' || game.status === 'scheduled' || game.status === 'live'
   );
+  const finishedNbaGames = nbaGames.filter(
+    (game) => (game.status === 'finished' || game.status === 'final') && game.market_id
+  );
   const selectedNbaRows = eligibleNbaGames.filter(
     (game) => selectedNbaGames.includes(game.game_id)
   );
@@ -832,6 +835,75 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                 </button>
               </div>
             </div>
+
+            <section className="space-y-2 border-t border-[var(--line)] pt-3">
+              <div>
+                <h3 className="text-xs font-extrabold text-[var(--text)]">
+                  Results ready to check ({finishedNbaGames.length})
+                </h3>
+                <p className="mt-1 text-[10px] text-[var(--muted)]">
+                  Compare each SportScore final score with NBA.com. Kinyarwanda market copy is marked needs review.
+                </p>
+              </div>
+              {finishedNbaGames.length ? (
+                <div className="max-h-64 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--line)] p-2">
+                  {finishedNbaGames.map((game) => (
+                    <div key={game.game_id}
+                      className="flex flex-wrap items-center gap-2 rounded-[7px] border border-[var(--line)] px-3 py-2 text-xs">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-bold text-[var(--text)]">
+                          {game.away_team_name} @ {game.home_team_name}
+                        </span>
+                        <span className="block text-[10px] text-[var(--muted)]">
+                          SportScore final: {game.away_score ?? '—'}–{game.home_score ?? '—'}
+                          {' · '}{game.result_status === 'result-ready' ? 'Result ready to check'
+                            : game.result_status === 'awaiting-result' ? 'Awaiting approval / dispute window'
+                              : game.result_status === 'settled' ? 'Settled'
+                                : game.result_status === 'voided' ? 'Voided' : game.market_status}
+                          {game.void_due ? ' · 48-hour deadline passed; Void only' : ''}
+                        </span>
+                        {game.result_mismatch && (
+                          <span className="block text-[10px] font-bold text-[var(--no)]">
+                            NBA.com score differs from SportScore; verify the saved source before approval.
+                          </span>
+                        )}
+                        {game.rules_locked_for_review && (
+                          <span className="block text-[10px] font-bold text-[var(--no)]">
+                            Existing market terms are locked after trading; do not edit them.
+                          </span>
+                        )}
+                      </span>
+                      <a href="https://www.nba.com/games" target="_blank" rel="noopener noreferrer"
+                        className="text-[10px] font-bold text-[var(--primary)] underline">
+                        NBA.com
+                      </a>
+                      {game.result_status === 'result-ready' && game.market_id && (
+                        <button type="button"
+                          onClick={() => {
+                            const homeScore = Number(game.home_score);
+                            const awayScore = Number(game.away_score);
+                            setSelectedMarketId(game.market_id!);
+                            setDetObserved(game.void_due
+                              ? 'Game was not played within 48 hours'
+                              : `Home: ${game.home_score}; Away: ${game.away_score}`);
+                            setDetOutcome(game.void_due ? 'void' : homeScore > awayScore ? 'yes' : 'no');
+                            setDetSourceUrl('https://www.nba.com/games');
+                            setDetEvidence('');
+                            setTab('governance');
+                          }}
+                          className="h-8 rounded-[7px] bg-[var(--primary)] px-3 text-[10px] font-extrabold text-[var(--on-primary)]">
+                          Review result
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-[8px] bg-[var(--surface-subtle)] px-3 py-3 text-[10px] text-[var(--muted)]">
+                  No finished connected-source games need result review.
+                </p>
+              )}
+            </section>
 
             <form className="flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-3"
               onSubmit={(event) => {
@@ -1232,6 +1304,20 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                           Proposed by {item.proposer_name} · {item.observed_value}
                           {ownProposal ? ' · You cannot approve your own proposal' : ''}
                         </span>
+                        {item.provider_ref && (
+                          <span className="block text-[10px] text-[var(--muted)]">
+                            SportScore: {item.away_team_name} {item.away_score ?? '—'} @ {item.home_team_name} {item.home_score ?? '—'}
+                          </span>
+                        )}
+                        {item.provider_mismatch && (
+                          <span className="block text-[10px] font-bold text-[var(--no)]">
+                            NBA.com observation differs from SportScore; verify the evidence before approval.
+                          </span>
+                        )}
+                        <a href={item.source_url} target="_blank" rel="noopener noreferrer"
+                          className="mt-1 inline-block text-[10px] font-bold text-[var(--primary)] underline">
+                          Open evidence source
+                        </a>
                       </span>
                     </label>
                   );
@@ -1286,6 +1372,12 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                     <Gavel className="h-4 w-4 text-[var(--primary)]" />
                     Propose determination (2-admin approval)
                   </div>
+                  {nbaGames.some((game) => game.market_id === selectedMarket.id) && (
+                    <p className="rounded-[7px] bg-[var(--surface-subtle)] p-2 text-[10px] text-[var(--muted)]">
+                      NBA results require an official HTTPS NBA.com link and a saved evidence copy.
+                      Enter the observed score as Home: score; Away: score. Kinyarwanda copy needs review.
+                    </p>
+                  )}
                   <div className="grid grid-cols-3 gap-2">
                     {(['yes', 'no', 'void'] as const).map((o) => (
                       <button

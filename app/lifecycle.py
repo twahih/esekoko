@@ -81,6 +81,19 @@ def process_due(con, dispute_window_seconds, now=None):
     for market in con.execute(
         "SELECT * FROM markets WHERE status IN ('open','paused','scheduled') AND closes_at<=?",
         (now,)).fetchall():
+        game = con.execute(
+            "SELECT g.status,g.status_text FROM market_links ml "
+            "JOIN games g ON g.id=ml.entity_id "
+            "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+            (market["id"],)).fetchone()
+        if game and engine.nba_game_halted(game["status"], game["status_text"]):
+            continue
+        halt = con.execute(
+            "SELECT action FROM market_audit WHERE market_id=? "
+            "AND action IN ('nba-game-halted','nba-game-reopened') "
+            "ORDER BY id DESC LIMIT 1", (market["id"],)).fetchone()
+        if halt and halt["action"] == "nba-game-halted":
+            continue
         _close(con, market, "market-close-time-reached", now)
 
     for market in con.execute(
