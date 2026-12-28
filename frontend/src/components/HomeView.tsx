@@ -1207,16 +1207,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                       {isExpanded && (
                         <div className="ml-4 mt-0.5 space-y-0.5 border-l border-[var(--line)] pl-2.5">
-                          {grp.leagueIds.map((lid) => {
+                          {grp.leagueIds.filter((lid) => lid !== 'nba').map((lid) => {
                             const league = LEAGUE_BY_ID[lid];
                             if (!league) return null;
                             const active = sportsLeagueId === league.id;
                             const lCount =
                               lid === 'rpl'
                                 ? sportsMarkets.length
-                                : lid === 'nba'
-                                  ? NBA_GAMES.length
-                                  : LEAGUE_MARKETS.filter((m) => m.leagueId === lid).length;
+                                : LEAGUE_MARKETS.filter((m) => m.leagueId === lid).length;
                             return (
                               <button
                                 key={league.id}
