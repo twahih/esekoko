@@ -28,15 +28,13 @@ import {
   LEAGUE_MARKETS,
   SPORT_ACCORDION_GROUPS,
 } from '../sports/leaguesData';
-import { NBA_GAMES, NBA_SCOREBOARD_TICKER, NBA_TEAMS } from '../sports/nbaMockData';
-import type { NbaComboLeg, NbaTicketSelection } from '../sports/nbaTypes';
+import type { NbaTicketSelection } from '../sports/nbaTypes';
 import type { ExchangeState, Market, OrderResult, Side } from '../types';
 import { BetTicket } from './BetTicket';
 import { CategoryIcon } from './CategoryIcon';
 import { FeaturedCarousel, type FeaturedSlide } from './FeaturedCarousel';
 import { MarketCard, type DiscoveryViewMode } from './MarketCard';
 import { NbaHubView } from './nba/NbaHubView';
-import { NbaTeamBadge } from './nba/NbaTeamBadge';
 import { NbaTradeTicket } from './nba/NbaTradeTicket';
 import { LeagueHubView } from './sports/LeagueHubView';
 import { SportsLogo } from './sports/SportsLogo';
@@ -79,9 +77,8 @@ function getDelta(m: Market): number {
 }
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return 'â€”';
-  const m = PAYOUT / ask;
-  return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
+  if (ask <= 0) return '—';
+  return `RWF ${ask}`;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -125,30 +122,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // Preview selection state for NBA & other Sports hubs (ready for backend API swap)
   const [nbaSelection, setNbaSelection] = useState<NbaTicketSelection>(() => {
-    const defaultGame = NBA_GAMES[1] ?? NBA_GAMES[0];
-    const away = NBA_TEAMS[defaultGame.awayTeam];
-    const home = NBA_TEAMS[defaultGame.homeTeam];
     return {
-      id: `${defaultGame.id}:${away.code}`,
+      id: 'nba-source',
       kind: 'game',
-      eventTitle: `${away.shortName} vs ${home.shortName}`,
-      outcomeLabel: away.shortName,
-      teamCode: away.code,
-      logoSrc: `/assets/sports/nba/${away.code}.png`,
-      color: away.primaryColor,
-      yesProb: defaultGame.awayProb,
-      subtitle: `${defaultGame.dateTimeLabel} · NBA`,
+      eventTitle: 'NBA',
+      outcomeLabel: 'NBA',
+      teamCode: 'NBA',
+      color: '#1763D6',
+      yesProb: 50,
+      subtitle: 'Source data',
       side: 'yes',
     };
   });
-  const [nbaComboLegs, setNbaComboLegs] = useState<NbaComboLeg[]>([]);
   const [nbaMobileSheetOpen, setNbaMobileSheetOpen] = useState(false);
 
   // Selection state for Weather, Finance, and Companies hubs
   const [hubSelection, setHubSelection] = useState<NbaTicketSelection>(() =>
     makeWeatherMarketSelection(WEATHER_MARKETS[0], WEATHER_MARKETS[0].outcomes[0])
   );
-  const [hubComboLegs, setHubComboLegs] = useState<NbaComboLeg[]>([]);
   const [hubLiveMarketId, setHubLiveMarketId] = useState<string | null>(null);
   const [hubTicketSide, setHubTicketSide] = useState<Side>('yes');
   const [hubMobileSheetOpen, setHubMobileSheetOpen] = useState(false);
@@ -161,19 +152,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setSportsLeagueId(leagueId);
     setSubFilterId(leagueId);
     if (leagueId === 'nba') {
-      const g = NBA_GAMES[1] ?? NBA_GAMES[0];
-      const away = NBA_TEAMS[g.awayTeam];
-      const home = NBA_TEAMS[g.homeTeam];
       setNbaSelection({
-        id: `${g.id}:${away.code}`,
+        id: 'nba-source',
         kind: 'game',
-        eventTitle: `${away.shortName} vs ${home.shortName}`,
-        outcomeLabel: away.shortName,
-        teamCode: away.code,
-        logoSrc: `/assets/sports/nba/${away.code}.png`,
-        color: away.primaryColor,
-        yesProb: g.awayProb,
-        subtitle: `${g.dateTimeLabel} · NBA`,
+        eventTitle: 'NBA',
+        outcomeLabel: 'NBA',
+        teamCode: 'NBA',
+        color: '#1763D6',
+        yesProb: 50,
+        subtitle: 'Source data',
         side: 'yes',
       });
     } else if (leagueId !== 'rpl') {
@@ -991,139 +978,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
           })}
         </div>
 
-        {/* Top Horizontal Sports Ticker Strip (real official logos for NFL, EPL, NBA, BAL, BK Pro!) */}
-        <div className="no-scrollbar mb-6 flex gap-3 overflow-x-auto pb-1">
-          {NBA_SCOREBOARD_TICKER.map((item) => {
-            const resolveTickerLogo = (league: string, code: string) => {
-              if (league === 'NBA') return { src: `/assets/sports/nba/${code}.png`, pad: false };
-              if (league === 'NFL') {
-                const map: Record<string, string> = { NE: 'nfl_ne', NYJ: 'nfl_nyj', CAR: 'nfl_car', PIT: 'nfl_pit', CLE: 'nfl_cle', BAL: 'nfl_bal' };
-                return map[code] ? { src: `/assets/sports/clubs/${map[code]}.png`, pad: false } : undefined;
-              }
-              if (league === 'EPL') {
-                const map: Record<string, string> = { MUN: 'manutd', NFO: 'nfo', CRY: 'cry', ARS: 'arsenal' };
-                return map[code] ? { src: `/assets/sports/clubs/${map[code]}.png`, pad: false } : undefined;
-              }
-              return undefined;
-            };
-            const awayLogo = resolveTickerLogo(item.league, item.awayCode);
-            const homeLogo = resolveTickerLogo(item.league, item.homeCode);
-            const isActive =
-              item.nbaGameId
-                ? sportsLeagueId === 'nba' && nbaSelection.id.startsWith(`${item.nbaGameId}:`)
-                : sportsLeagueId === item.league.toLowerCase();
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (item.nbaGameId) {
-                    setSportsLeagueId('nba');
-                    setSubFilterId('nba');
-                    const g = NBA_GAMES.find((x) => x.id === item.nbaGameId);
-                    if (!g) return;
-                    const away = NBA_TEAMS[g.awayTeam];
-                    const home = NBA_TEAMS[g.homeTeam];
-                    setNbaSelection({
-                      id: `${g.id}:${away.code}`,
-                      kind: 'game',
-                      eventTitle: `${away.shortName} vs ${home.shortName}`,
-                      outcomeLabel: away.shortName,
-                      teamCode: away.code,
-                      logoSrc: `/assets/sports/nba/${away.code}.png`,
-                      color: away.primaryColor,
-                      yesProb: g.awayProb,
-                      subtitle: `${g.dateTimeLabel} · NBA`,
-                      side: 'yes',
-                    });
-                  } else if (item.league === 'EPL') {
-                    selectSportsLeague('epl');
-                  } else if (item.league === 'NFL') {
-                    selectSportsLeague('nfl');
-                  }
-                }}
-                className={`min-w-[205px] shrink-0 rounded-[12px] border px-3.5 py-2.5 text-left transition-colors ${
-                  isActive
-                    ? 'border-[var(--primary)] bg-[var(--surface)]'
-                    : 'border-[var(--line)] bg-[var(--surface)] hover:border-[var(--muted)]/55'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.04em] text-[var(--muted)]">
-                  <span>
-                    <strong className="text-[var(--text)]">{item.league}</strong> ·{' '}
-                    {item.groupMeta}
-                  </span>
-                  {item.status === 'live' ? (
-                    <span className="inline-flex items-center gap-1 text-[#EF4444]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444]" />
-                      LIVE
-                    </span>
-                  ) : (
-                    <span className="truncate">{item.timeOrStatus}</span>
-                  )}
-                </div>
-                <div className="mt-2 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <SportsLogo
-                        src={awayLogo?.src}
-                        alt={item.awayLabel}
-                        fallbackCode={item.awayCode}
-                        color={item.awayColor}
-                        pad={awayLogo?.pad}
-                        size="xs"
-                      />
-                      <span className="truncate font-bold text-[var(--text)]">
-                        {item.awayLabel}
-                      </span>
-                    </span>
-                    <span className="shrink-0 font-extrabold text-[var(--text)]">
-                      {item.awayValue}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <SportsLogo
-                        src={homeLogo?.src}
-                        alt={item.homeLabel}
-                        fallbackCode={item.homeCode}
-                        color={item.homeColor}
-                        pad={homeLogo?.pad}
-                        size="xs"
-                      />
-                      <span className="truncate font-bold text-[var(--text)]">
-                        {item.homeLabel}
-                      </span>
-                    </span>
-                    <span className="shrink-0 font-extrabold text-[var(--text)]">
-                      {item.homeValue}
-                    </span>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* 3-Column Sports Hub: Left Rail + Center Outcomes + Right Inline Ticket */}
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[224px_minmax(0,1fr)_330px]">
+        {/* Sports hub: source data only for NBA */}
+        <div className={`grid grid-cols-1 items-start gap-6 ${
+          sportsLeagueId === 'nba'
+            ? 'lg:grid-cols-[224px_minmax(0,1fr)]'
+            : 'lg:grid-cols-[224px_minmax(0,1fr)_330px]'
+        }`}>
           {/* SPORTS-SPECIFIC LEFT RAIL: Featured (Rwanda + Global) + All other sports accordions */}
           <aside className="hidden space-y-5 lg:sticky lg:top-[128px] lg:block">
             {/* FEATURED SECTION */}
             <div>
               <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.05em] text-[var(--muted)]">
-                Featured
+                {locale === 'fr' ? 'À la une' : locale === 'rw' ? 'Ibyatoranyijwe' : 'Featured'}
               </div>
               <div className="mt-1.5 space-y-0.5">
                 {FEATURED_LEAGUES.map((league) => {
                   const active = sportsLeagueId === league.id;
-                  const count =
-                    league.id === 'rpl'
-                      ? sportsMarkets.length
-                      : league.id === 'nba'
-                        ? NBA_GAMES.length
-                        : LEAGUE_MARKETS.filter((m) => m.leagueId === league.id).length;
                   return (
                     <button
                       key={league.id}
@@ -1147,7 +1017,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         />
                         <span className="truncate">{league.label}</span>
                       </span>
-                      <span className="text-[11px] text-[var(--muted)]">{count}</span>
                     </button>
                   );
                 })}
@@ -1157,16 +1026,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {/* ALL OTHER SPORTS (Expandable accordions matching screenshot) */}
             <div className="border-t border-[var(--line)] pt-4">
               <div className="mb-1.5 px-2.5 text-[11px] font-extrabold uppercase tracking-[0.05em] text-[var(--muted)]">
-                All sports
+                {locale === 'fr' ? 'Tous les sports' : locale === 'rw' ? 'Imikino yose' : 'All sports'}
               </div>
               <div className="space-y-1">
                 {SPORT_ACCORDION_GROUPS.map((grp) => {
                   const isExpanded = Boolean(expandedSports[grp.sport]);
-                  const grpCount = grp.leagueIds.reduce((acc, lid) => {
-                    if (lid === 'rpl') return acc + sportsMarkets.length;
-                    if (lid === 'nba') return acc + NBA_GAMES.length;
-                    return acc + LEAGUE_MARKETS.filter((m) => m.leagueId === lid).length;
-                  }, 0);
                   const containsActive = grp.leagueIds.includes(sportsLeagueId);
                   return (
                     <div key={grp.sport}>
@@ -1194,9 +1058,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             rounded="square"
                           />
                           <span className="truncate">{grp.label}</span>
-                          <span className="text-[11px] font-medium text-[var(--muted)]">
-                            ({grpCount})
-                          </span>
                         </span>
                         <ChevronDown
                           className={`h-3.5 w-3.5 shrink-0 text-[var(--muted)] transition-transform ${
@@ -1211,10 +1072,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             const league = LEAGUE_BY_ID[lid];
                             if (!league) return null;
                             const active = sportsLeagueId === league.id;
-                            const lCount =
-                              lid === 'rpl'
-                                ? sportsMarkets.length
-                                : LEAGUE_MARKETS.filter((m) => m.leagueId === lid).length;
                             return (
                               <button
                                 key={league.id}
@@ -1237,10 +1094,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                   />
                                   <span className="truncate">{league.label}</span>
                                 </span>
-                                <span className="">{lCount}</span>
                               </button>
                             );
                           })}
+                           {grp.sport === 'Basketball' && (
+                             <button
+                               type="button"
+                               onClick={() => selectSportsLeague('nba')}
+                               className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[11px] transition-colors ${
+                                 sportsLeagueId === 'nba'
+                                   ? 'font-extrabold text-[var(--primary)]'
+                                   : 'text-[var(--muted)] hover:bg-[var(--field)]/60'
+                               }`}
+                             >
+                               <span>NBA</span>
+                               <span>{locale === 'rw' ? 'Amakuru' : 'Source'}</span>
+                             </button>
+                           )}
                         </div>
                       )}
                     </div>
@@ -1266,15 +1136,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           {/* CENTER SPORTS COLUMN */}
           {sportsLeagueId === 'nba' ? (
-            <NbaHubView
-              selectedSelectionId={nbaSelection.id}
-              locale={locale}
-              onSelectOutcome={(sel, openMobile) => {
-                setNbaSelection(sel);
-                if (openMobile) setNbaMobileSheetOpen(true);
-              }}
-              onNotify={onNotify}
-            />
+            <NbaHubView locale={locale} />
           ) : sportsLeagueId !== 'rpl' ? (
             <LeagueHubView
               leagueId={sportsLeagueId}
@@ -1473,25 +1335,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
 
           {/* RIGHT-RAIL INLINE BET TICKET */}
+          {sportsLeagueId !== 'nba' && (
           <aside className="hidden lg:sticky lg:top-[128px] lg:block">
             {sportsLeagueId !== 'rpl' ? (
               <NbaTradeTicket
                 selection={nbaSelection}
-                comboLegs={nbaComboLegs}
                 availableCash={availableCash}
                 locale={locale}
                 onChangeSide={(side) => setNbaSelection((prev) => ({ ...prev, side }))}
-                onToggleComboLeg={(leg) =>
-                  setNbaComboLegs((prev) =>
-                    prev.some((l) => l.selectionId === leg.selectionId)
-                      ? prev.filter((l) => l.selectionId !== leg.selectionId)
-                      : [...prev, leg]
-                  )
-                }
-                onRemoveComboLeg={(id) =>
-                  setNbaComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
-                }
-                onClearCombo={() => setNbaComboLegs([])}
                 onSubmitOrder={(summary) => onNotify?.(summary)}
               />
             ) : (
@@ -1506,11 +1357,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )
             )}
           </aside>
+          )}
         </div>
 
         {/* MOBILE PREVIEW TRADE SHEET (for NBA, BK Pro, BAL, Volleyball, EPL & other sports) */}
         <AnimatePresence>
-          {sportsLeagueId !== 'rpl' && nbaMobileSheetOpen && (
+          {sportsLeagueId !== 'rpl' && sportsLeagueId !== 'nba' && nbaMobileSheetOpen && (
             <div className="fixed inset-0 z-50 flex items-end justify-center lg:hidden">
               <motion.div
                 initial={{ opacity: 0 }}
@@ -1528,22 +1380,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               >
                 <NbaTradeTicket
                   selection={nbaSelection}
-                  comboLegs={nbaComboLegs}
                   availableCash={availableCash}
                   locale={locale}
                   isSheet
                   onChangeSide={(side) => setNbaSelection((prev) => ({ ...prev, side }))}
-                  onToggleComboLeg={(leg) =>
-                    setNbaComboLegs((prev) =>
-                      prev.some((l) => l.selectionId === leg.selectionId)
-                        ? prev.filter((l) => l.selectionId !== leg.selectionId)
-                        : [...prev, leg]
-                    )
-                  }
-                  onRemoveComboLeg={(id) =>
-                    setNbaComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
-                  }
-                  onClearCombo={() => setNbaComboLegs([])}
                   onSubmitOrder={(summary) => {
                     onNotify?.(summary);
                     setNbaMobileSheetOpen(false);
@@ -1652,21 +1492,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             ) : (
               <NbaTradeTicket
                 selection={hubSelection}
-                comboLegs={hubComboLegs}
                 availableCash={availableCash}
                 locale={locale}
                 onChangeSide={(side) => setHubSelection((prev) => ({ ...prev, side }))}
-                onToggleComboLeg={(leg) =>
-                  setHubComboLegs((prev) =>
-                    prev.some((l) => l.selectionId === leg.selectionId)
-                      ? prev.filter((l) => l.selectionId !== leg.selectionId)
-                      : [...prev, leg]
-                  )
-                }
-                onRemoveComboLeg={(id) =>
-                  setHubComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
-                }
-                onClearCombo={() => setHubComboLegs([])}
                 onSubmitOrder={(summary) => onNotify?.(summary)}
               />
             )}
@@ -1693,22 +1521,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
               >
                 <NbaTradeTicket
                   selection={hubSelection}
-                  comboLegs={hubComboLegs}
                   availableCash={availableCash}
                   locale={locale}
                   isSheet
                   onChangeSide={(side) => setHubSelection((prev) => ({ ...prev, side }))}
-                  onToggleComboLeg={(leg) =>
-                    setHubComboLegs((prev) =>
-                      prev.some((l) => l.selectionId === leg.selectionId)
-                        ? prev.filter((l) => l.selectionId !== leg.selectionId)
-                        : [...prev, leg]
-                    )
-                  }
-                  onRemoveComboLeg={(id) =>
-                    setHubComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
-                  }
-                  onClearCombo={() => setHubComboLegs([])}
                   onSubmitOrder={(summary) => {
                     onNotify?.(summary);
                     setHubMobileSheetOpen(false);

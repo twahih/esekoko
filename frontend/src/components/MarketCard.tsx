@@ -29,9 +29,8 @@ interface MarketCardProps {
 }
 
 function formatMultiplier(price: number): string {
-  if (price <= 0) return 'â€”';
-  const mult = PAYOUT / price;
-  return `${mult >= 10 ? mult.toFixed(1) : mult.toFixed(2)}x`;
+  if (price <= 0) return '—';
+  return `RWF ${price}`;
 }
 
 export const MarketCard: React.FC<MarketCardProps> = ({

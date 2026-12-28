@@ -328,6 +328,7 @@ def init(path, mode):
         con.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?)", (mode,))
         con.execute("INSERT OR IGNORE INTO meta VALUES ('liquidity_bot_enabled', '0')")
         con.execute("INSERT OR IGNORE INTO meta VALUES ('trading_emergency_stop', '0')")
+        con.execute("INSERT OR IGNORE INTO meta VALUES ('logos_enabled', '1')")
         con.execute(
             "UPDATE markets SET status=CASE WHEN outcome='void' THEN 'voided' ELSE 'settled' END "
             "WHERE status='resolved'")

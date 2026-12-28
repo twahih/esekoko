@@ -2088,6 +2088,25 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                   </span>
                   <span>Payment adapter</span>
                   <span className="font-bold text-[var(--text)]">{settings.payment_provider}</span>
+                  <span>Team & league logos</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const enabled = !settings.logos_enabled;
+                      try {
+                        await services.http.post('/api/admin/settings/logos', { enabled });
+                        setSettings({ ...settings, logos_enabled: enabled });
+                        localStorage.setItem('esekoko_logos_enabled', String(enabled));
+                        window.dispatchEvent(new Event('esekoko-logo-setting'));
+                        onNotify(enabled ? 'Team and league logos enabled.' : 'Logos disabled; text badges are active.');
+                      } catch (error) {
+                        onNotify(error instanceof Error ? error.message : 'Could not update logo setting.');
+                      }
+                    }}
+                    className="justify-self-start rounded-[6px] border border-[var(--line)] px-2 py-1 text-[11px] font-bold text-[var(--text)]"
+                  >
+                    {settings.logos_enabled ? 'On' : 'Off'}
+                  </button>
                 </div>
               </section>
             )}

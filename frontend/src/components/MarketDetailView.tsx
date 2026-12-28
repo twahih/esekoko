@@ -60,9 +60,8 @@ const LIFECYCLE_STEPS = [
 ] as const;
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return 'â€”';
-  const m = PAYOUT / ask;
-  return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
+  if (ask <= 0) return '—';
+  return `RWF ${ask}`;
 }
 
 export const MarketDetailView: React.FC<MarketDetailViewProps> = ({

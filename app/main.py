@@ -97,6 +97,10 @@ class EmergencyStop(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
 
 
+class LogoSetting(BaseModel):
+    enabled: bool
+
+
 class ConnectorSave(BaseModel):
     type: str
     name: str = Field(min_length=2, max_length=100)
@@ -754,7 +758,7 @@ def create_app(settings=None):
                                 (source["id"], "scheduled-full", started, time.time(),
                                  "error", None, 10, str(exc)[:500]))
 
-    def may_play(user, con):
+    def may_play(user, con, market_id=None):
         """Gate for anything that puts more money at risk."""
         emergency = con.execute(
             "SELECT value FROM meta WHERE key='trading_emergency_stop'").fetchone()
@@ -764,6 +768,23 @@ def create_app(settings=None):
             raise HTTPException(403, "Your account is self-excluded")
         if user["is_admin"]:
             raise HTTPException(403, "Admin accounts settle markets, so they cannot trade")
+        if market_id is not None:
+            link = con.execute(
+                "SELECT g.start_time FROM market_links ml "
+                "JOIN games g ON g.id=ml.entity_id "
+                "WHERE ml.market_id=? AND ml.entity_type='game'",
+                (market_id,)).fetchone()
+            if link and link["start_time"]:
+                raw = str(link["start_time"]).strip()
+                try:
+                    tipoff = float(raw)
+                except ValueError:
+                    parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+                    tipoff = parsed.timestamp()
+                if tipoff <= time.time():
+                    raise HTTPException(403, "Trading is closed at the scheduled tip-off")
         if s.mode == "real" and user["kyc_status"] != "verified":
             raise HTTPException(403, "Verify your national ID first")
 
@@ -798,7 +819,9 @@ def create_app(settings=None):
         return {"token": token}
 
     @app.get("/api/config")
-    def config():
+    def config(con=Depends(conn)):
+        logos = con.execute(
+            "SELECT value FROM meta WHERE key='logos_enabled'").fetchone()
         return {
             "mode": s.mode,
             "fee": s.fee_per_contract,
@@ -812,6 +835,7 @@ def create_app(settings=None):
                     "dark": "/brand-logo/lockup-dark.svg",
                 },
             },
+            "logos_enabled": logos["value"] == "1" if logos else True,
         }
 
     @app.get("/api/nba/games")
@@ -1469,11 +1493,13 @@ def create_app(settings=None):
     # ---------- trading ----------
     @app.post("/api/quote")
     def quote(body: Quote, user=Depends(current), con=Depends(conn)):
+        may_play(user, con, body.market_id)
         return engine.quote_buy(con, body.market_id, body.side, body.amount,
                                 body.max_price, s.fee_per_contract, user["id"])
 
     @app.post("/api/quote/cashout")
     def cashout_quote(body: Cashout, user=Depends(current), con=Depends(conn)):
+        may_play(user, con, body.market_id)
         return engine.quote_cashout(con, user["id"], body.market_id, body.side,
                                     body.qty, s.fee_per_contract)
 
@@ -1482,7 +1508,7 @@ def create_app(settings=None):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            may_play(fresh, con)
+            may_play(fresh, con, body.market_id)
             enforce_position_limit(con, user["id"], body.market_id, body.qty)
             result = engine.place_order(con, user["id"], body.market_id, body.side, body.price,
                                         body.qty, s.fee_per_contract)
@@ -1494,7 +1520,7 @@ def create_app(settings=None):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            may_play(fresh, con)
+            may_play(fresh, con, body.market_id)
             quote = engine.quote_buy(con, body.market_id, body.side, body.amount,
                                      body.max_price, s.fee_per_contract, user["id"])
             if not quote["contracts"]:
@@ -1517,7 +1543,7 @@ def create_app(settings=None):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             fresh = con.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-            may_play(fresh, con)
+            may_play(fresh, con, body.market_id)
             engine.quote_cashout(con, user["id"], body.market_id, body.side,
                                  body.qty, s.fee_per_contract)
             result = engine.place_order(con, user["id"], body.market_id, engine.other(body.side),
@@ -2326,6 +2352,8 @@ def create_app(settings=None):
             "SELECT value FROM meta WHERE key='trading_emergency_stop'").fetchone()
         liquidity = con.execute(
             "SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
+        logos = con.execute(
+            "SELECT value FROM meta WHERE key='logos_enabled'").fetchone()
         return {
             "mode": s.mode,
             "fee": s.fee_per_contract,
@@ -2333,7 +2361,19 @@ def create_app(settings=None):
             "payment_provider": s.payment_provider,
             "emergency_stop": emergency["value"] == "1" if emergency else False,
             "liquidity_enabled": liquidity["value"] == "1" if liquidity else False,
+            "logos_enabled": logos["value"] == "1" if logos else True,
         }
+
+    @app.post("/api/admin/settings/logos")
+    def admin_logos_setting(body: LogoSetting,
+                            user=Depends(admin_roles("owner")), con=Depends(conn)):
+        with db.tx(con):
+            con.execute(
+                "UPDATE meta SET value=? WHERE key='logos_enabled'",
+                ("1" if body.enabled else "0",))
+            audit_admin(con, user["id"], "logo-setting-changed", "settings", None,
+                        {"enabled": body.enabled})
+        return {"enabled": body.enabled}
 
     @app.get("/api/admin/audit")
     def admin_audit(user=Depends(admin_roles("read_only")), con=Depends(conn)):

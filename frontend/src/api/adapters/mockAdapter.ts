@@ -1709,6 +1709,7 @@ export class MockAdapter implements ExchangeApiAdapter {
       payment_provider: 'mtn_momo (play-money stub)',
       emergency_stop: this.ops.emergencyStop,
       liquidity_enabled: this.ops.liquidityEnabled,
+      logos_enabled: true,
     });
   }
 

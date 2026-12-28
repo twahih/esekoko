@@ -176,6 +176,15 @@ export default function App() {
   const stateRef = useRef<ExchangeState>(state);
   const { services } = useExchangeIntegration(stateRef, setState);
 
+  useEffect(() => {
+    void services.http.get<{ logos_enabled?: boolean }>('/api/config').then((config) => {
+      if (typeof config.logos_enabled === 'boolean') {
+        localStorage.setItem('esekoko_logos_enabled', String(config.logos_enabled));
+        window.dispatchEvent(new Event('esekoko-logo-setting'));
+      }
+    }).catch(() => undefined);
+  }, [services.http]);
+
   // Keep latest state ref for delayed async modal callbacks & persist exchange state
   useEffect(() => {
     stateRef.current = state;

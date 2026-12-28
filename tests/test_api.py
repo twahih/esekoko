@@ -38,6 +38,38 @@ def make_admin(app_client, tmp_path, phone):
     assert login.status_code == 200
 
 
+def test_game_market_rejects_orders_after_scheduled_tipoff(app, tmp_path):
+    user = client(app, "0781234999")
+    con = db.connect(str(tmp_path / "api.db"))
+    market = con.execute(
+        "SELECT id FROM markets WHERE status='open' ORDER BY id LIMIT 1").fetchone()
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+        "start_time,home_team_name,away_team_name,last_updated,freshness,updated) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association",
+         "test-houston-oklahoma", "upcoming", "Scheduled",
+         None, None, time.time() - 60, "Houston Rockets", "Oklahoma City Thunder",
+         time.time(), "fresh", time.time())).lastrowid
+    con.execute(
+        "INSERT INTO market_links "
+        "(market_id,entity_type,entity_id,outcome,comparison,series_code) "
+        "VALUES (?,?,?,?,?,?)",
+        (market["id"], "game", game_id, "home", "==", None))
+    con.commit()
+    con.close()
+
+    quote = user.post("/api/quote", json={
+        "market_id": market["id"], "side": "yes", "amount": 100, "max_price": 60,
+    })
+    assert quote.status_code == 403
+    order = user.post("/api/orders", json={
+        "market_id": market["id"], "side": "yes", "price": 60, "qty": 1,
+    })
+    assert order.status_code == 403
+
+
 def test_api_errors_include_stable_codes(app):
     anonymous = TestClient(app)
     assert anonymous.get("/api/me").json()["code"] == "auth_required"

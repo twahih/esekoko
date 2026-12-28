@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface SportsLogoProps {
   src?: string;
@@ -30,8 +30,23 @@ export const SportsLogo: React.FC<SportsLogoProps> = ({
 }) => {
   const [failed, setFailed] = useState(false);
   const shape = rounded === 'square' ? 'rounded-[8px]' : 'rounded-full';
+  const [logosEnabled, setLogosEnabled] = useState(() =>
+    typeof window === 'undefined'
+      ? true
+      : window.localStorage.getItem('esekoko_logos_enabled') !== 'false');
 
-  if (!src || failed) {
+  useEffect(() => {
+    const update = () => setLogosEnabled(
+      window.localStorage.getItem('esekoko_logos_enabled') !== 'false');
+    window.addEventListener('storage', update);
+    window.addEventListener('esekoko-logo-setting', update);
+    return () => {
+      window.removeEventListener('storage', update);
+      window.removeEventListener('esekoko-logo-setting', update);
+    };
+  }, []);
+
+  if (!logosEnabled || !src || failed) {
     const code = (fallbackCode ?? alt).slice(0, 3).toUpperCase();
     return (
       <span

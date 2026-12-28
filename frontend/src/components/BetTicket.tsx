@@ -29,9 +29,8 @@ interface BetTicketProps {
 }
 
 function formatMult(ask: number): string {
-  if (ask <= 0) return 'â€”';
-  const m = PAYOUT / ask;
-  return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
+  if (ask <= 0) return '—';
+  return `RWF ${ask}`;
 }
 
 export const BetTicket: React.FC<BetTicketProps> = ({
@@ -369,12 +368,12 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             })}
           </div>
 
-          {/* Kalshi-style Odds / Payout Breakdown */}
+          {/* Price / Payout Breakdown */}
           <div className="space-y-2 border-t border-[var(--line)] pt-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[var(--muted)]">{translate(locale, 'kalshi.odds')}</span>
               <span className="font-bold text-[var(--text)]">
-                {activeAsk}% · {formatMult(activeAsk)}
+                {formatMoney(activeAsk, locale)}
               </span>
             </div>
             <div className="flex items-center justify-between">

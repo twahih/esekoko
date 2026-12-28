@@ -1,40 +1,34 @@
 # Gate C NBA screen evidence
 
-## Backend
+## Data and API
 
-- `/api/nba/games` serves Esekoko database records only.
-- `/api/nba/games/{id}` and `/api/nba/standings` are implemented server-side.
-- The app database contains Houston Rockets vs Oklahoma City Thunder as:
-  - Home: Houston Rockets
-  - Away: Oklahoma City Thunder
-  - Final: Houston 102, Oklahoma City 119
-  - Sport: basketball
-  - League: National Basketball Association
-- The `games` table stores normalized team names, provider status, scores,
-  freshness and UTC last-updated time.
+- The NBA screen reads game records from `GET /api/nba/games`; it does not render
+  local fixture, score, volume, or price mocks.
+- The source database contains the 27 December Rockets–Thunder record:
+  Houston Rockets at home, Oklahoma City Thunder away, final 102–119.
+- Finished games display a final score only. No prices or trading controls are
+  shown for source game records.
+- Game-linked market trading is rejected by the API at or after scheduled
+  tip-off. The API test covers that boundary.
+- SportScore live polling increments the daily request count and last-success
+  timestamp. The scheduled job stops before making a request at the daily cap;
+  `test_scheduled_live_poll_stops_at_cap` covers this.
 
-## Live poll cap
+## NBA presentation
 
-The scheduled live polling job checks the source request count before making
-an HTTP request. A successful live poll increments `requests_used_today` and
-`last_success`. At the configured request limit, the worker records
-`budget_exhausted`, sets source health to `paused`, makes no provider request,
-and remains below the cap.
+- SportScore attribution is a visible link, and the last-updated time is shown.
+- Cached game data is marked stale only after 15 minutes; the notice explains
+  that threshold.
+- Team and league marks share the default-on logo setting. Turning it off uses
+  team-colour text badges instead.
+- English, French, and Kinyarwanda labels are available. The app identifies the
+  English settlement rules as authoritative and the other language versions as
+  drafts for review.
+- Unbacked NBA ticket prices and the nonfunctional combo builder are not shown.
 
-Test: `test_scheduled_live_poll_stops_at_cap` passes.
+## Screenshot evidence
 
-## UI
-
-The NBA hub:
-
-- Uses `/api/nba/games`, not frontend mock game records.
-- Shows loading, empty/unavailable and stale-data states.
-- Shows the last successful database update time.
-- Shows a visible “Powered by SportScore” link.
-- Uses text team names and no team or league logos.
-- Provides English, French and Kinyarwanda UI strings.
-
-## Screenshots
-
-- [Desktop NBA hub](/C:/Users/homer/OneDrive/Desktop/isoko/docs/screenshots/gate-c-nba-desktop-verified.png)
-- [Phone NBA hub](/C:/Users/homer/OneDrive/Desktop/isoko/docs/screenshots/gate-c-nba-phone-verified.png)
+Six current captures (desktop and 390px phone in English, French, and
+Kinyarwanda) are attached to the task response. They were captured from the
+local frontend preview; its NBA API requests were proxied to the running local
+backend and database. These captures are not stored as repository PNGs.

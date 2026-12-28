@@ -499,8 +499,7 @@ export const NBA_STAT_LEADERS: NbaStatCategory[] = [
 
 export function formatNbaMultiplier(prob: number): string {
   const clamped = Math.max(1, Math.min(99, prob));
-  const mult = 100 / clamped;
-  return `${mult >= 10 ? mult.toFixed(1) : mult.toFixed(2)}x`;
+  return `RWF ${clamped}`;
 }
 
 export function getTeamsByConference(conf: 'All' | 'East' | 'West'): NbaTeam[] {

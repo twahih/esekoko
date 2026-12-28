@@ -396,6 +396,7 @@ export interface BackendAdminSettings {
   payment_provider: string;
   emergency_stop: boolean;
   liquidity_enabled: boolean;
+  logos_enabled: boolean;
 }
 
 export interface BackendConnectorField {
