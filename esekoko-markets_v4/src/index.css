@@ -1,0 +1,184 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Official Esekoko design tokens from esekoko-brand/tokens.css */
+:root {
+  color-scheme: light;
+  --ink: #08140F;
+  --green: #00875F;
+  --mint: #2EE6A6;
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-subtle: #F7F9F8;
+  --text: #08140F;
+  --muted: #5F6D66;
+  --line: #E6EAE8;
+  --field: #F2F4F3;
+  --primary: #00875F;
+  --primary-hover: #007250;
+  --on-primary: #FFFFFF;
+  --yes: #1763D6;
+  --yes-hover: #1252B3;
+  --yes-bg: #E8F0FC;
+  --yes-bg-hover: #D9E6FA;
+  --yes-tint: rgba(23, 99, 214, 0.12);
+  --no: #D92D20;
+  --no-hover: #B42318;
+  --no-bg: #FEECEC;
+  --no-bg-hover: #FCDADA;
+  --no-text: #B42318;
+  --no-tint: rgba(217, 45, 32, 0.12);
+  --no-solid: #D92D20;
+  --no-solid-hover: #B42318;
+  --series-1: #00875F;
+  --series-2: #1763D6;
+  --series-3: #C97A10;
+  --series-4: #6D7A73;
+  --scrollbar-thumb: #D1D9D5;
+  --scrollbar-thumb-hover: #9AA8A1;
+  --scrollbar-track: transparent;
+  --font: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-sheet: 20px;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --bg: #08140F;
+  --surface: #111F19;
+  --surface-subtle: #0D1914;
+  --text: #F1F7F4;
+  --muted: #93A69D;
+  --line: #23342C;
+  --field: #16271F;
+  --primary: #2EE6A6;
+  --primary-hover: #25CC92;
+  --on-primary: #08140F;
+  --yes: #6FA8FF;
+  --yes-hover: #89B8FF;
+  --yes-bg: #12253F;
+  --yes-bg-hover: #193255;
+  --yes-tint: rgba(111, 168, 255, 0.16);
+  --no: #F87171;
+  --no-hover: #FCA5A5;
+  --no-bg: #3A1517;
+  --no-bg-hover: #4C1C1F;
+  --no-text: #F87171;
+  --no-tint: rgba(248, 113, 113, 0.16);
+  --no-solid: #DC2626;
+  --no-solid-hover: #B91C1C;
+  --series-1: #2EE6A6;
+  --series-2: #6FA8FF;
+  --series-3: #F0A342;
+  --series-4: #8FA398;
+  --scrollbar-thumb: #2A3F35;
+  --scrollbar-thumb-hover: #415F51;
+  --scrollbar-track: #08140F;
+}
+
+@layer base {
+  html {
+    font-family: var(--font);
+    background-color: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: clip;
+  }
+
+  button, a, input, select, textarea {
+    font-family: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  /* Theme-aware thin scrollbars across root & scrollable containers */
+  html,
+  *:not(.no-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+.heading-tight {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+/* Hide scrollbars cleanly on horizontal mobile tab strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Safe area padding for mobile bottom bar and sheet */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Range input clean styling */
+input[type="range"].esekoko-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+}
+input[type="range"].esekoko-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--primary);
+  border: 2px solid var(--bg);
+  cursor: pointer;
+}
+input[type="range"].esekoko-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--primary);
+  border: 2px solid var(--bg);
+  cursor: pointer;
+}
