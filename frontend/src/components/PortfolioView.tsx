@@ -5,6 +5,8 @@ import {
   getReservedCash,
   PAYOUT,
 } from '../engine';
+import { mapBackendMarket } from '../api/adapters/backendAdapter';
+import type { BackendPortfolioResponse } from '../api/contracts';
 import {
   formatKigaliDate,
   formatKigaliTime,
@@ -22,6 +24,17 @@ interface PortfolioViewProps {
   onCancelOrder: (orderId: string) => void;
   onCashout: (market: Market, side: Side) => void;
   onBrowseMarkets: () => void;
+  backendPortfolio: BackendPortfolioResponse | null;
+}
+
+interface PositionRow {
+  key: string;
+  market: Market;
+  side: Side;
+  qty: number;
+  avgCost: number | null;
+  value: number;
+  pnl: number | null;
 }
 
 export const PortfolioView: React.FC<PortfolioViewProps> = ({
@@ -31,59 +44,96 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
   onCancelOrder,
   onCashout,
   onBrowseMarkets,
+  backendPortfolio,
 }) => {
-  const available = getAvailableCash(state);
-  const reserved = getReservedCash(state);
+  const available = backendPortfolio?.available ?? getAvailableCash(state);
+  const reserved = backendPortfolio
+    ? backendPortfolio.balance - backendPortfolio.available
+    : getReservedCash(state);
 
-  const positionRows = Object.values(state.positions).flatMap((pos) => {
-    const market = state.markets.find((m) => m.id === pos.marketId);
-    if (!market) return [];
-    const rows: Array<{
-      key: string;
-      market: Market;
-      side: Side;
-      qty: number;
-      avgCost: number;
-      markPrice: number;
-      value: number;
-      pnl: number;
-    }> = [];
-    if (pos.yes > 0) {
-      const avg = pos.yesCostTotal / pos.yes;
-      const mark = market.lastYesPrice;
-      const val = pos.yes * mark;
-      rows.push({
-        key: `${pos.marketId}_yes`,
+  const positionRows: PositionRow[] = backendPortfolio
+    ? backendPortfolio.positions.flatMap((position) => {
+      const market = mapBackendMarket(position);
+      return [
+        { side: 'yes' as const, qty: position.yes, mark: position.chance },
+        { side: 'no' as const, qty: position.no, mark: PAYOUT - position.chance },
+      ].filter((row) => row.qty > 0).map((row) => ({
+        key: `${position.id}_${row.side}`,
         market,
-        side: 'yes',
-        qty: pos.yes,
-        avgCost: Math.round(avg),
-        markPrice: mark,
-        value: val,
-        pnl: Math.round(val - pos.yesCostTotal),
-      });
-    }
-    if (pos.no > 0) {
-      const avg = pos.noCostTotal / pos.no;
-      const mark = PAYOUT - market.lastYesPrice;
-      const val = pos.no * mark;
-      rows.push({
-        key: `${pos.marketId}_no`,
-        market,
-        side: 'no',
-        qty: pos.no,
-        avgCost: Math.round(avg),
-        markPrice: mark,
-        value: val,
-        pnl: Math.round(val - pos.noCostTotal),
-      });
-    }
-    return rows;
-  });
+        side: row.side,
+        qty: row.qty,
+        avgCost: null,
+        value: row.qty * row.mark,
+        pnl: null,
+      }));
+    })
+    : Object.values(state.positions).flatMap((pos) => {
+      const market = state.markets.find((m) => m.id === pos.marketId);
+      if (!market) return [];
+      const rows: PositionRow[] = [];
+      if (pos.yes > 0) {
+        const avg = pos.yesCostTotal / pos.yes;
+        const value = pos.yes * market.lastYesPrice;
+        rows.push({
+          key: `${pos.marketId}_yes`,
+          market,
+          side: 'yes',
+          qty: pos.yes,
+          avgCost: Math.round(avg),
+          value,
+          pnl: Math.round(value - pos.yesCostTotal),
+        });
+      }
+      if (pos.no > 0) {
+        const avg = pos.noCostTotal / pos.no;
+        const value = pos.no * (PAYOUT - market.lastYesPrice);
+        rows.push({
+          key: `${pos.marketId}_no`,
+          market,
+          side: 'no',
+          qty: pos.no,
+          avgCost: Math.round(avg),
+          value,
+          pnl: Math.round(value - pos.noCostTotal),
+        });
+      }
+      return rows;
+    });
 
-  const positionsValue = positionRows.reduce((sum, r) => sum + r.value, 0);
-  const totalPnl = positionRows.reduce((sum, r) => sum + r.pnl, 0);
-  const openOrders = state.orders.filter((o) => o.userId === state.user.id && o.status === 'open');
+  const positionsValue = backendPortfolio
+    ? backendPortfolio.positions.reduce((sum, position) => sum + position.mark_value, 0)
+    : positionRows.reduce((sum, row) => sum + row.value, 0);
+  const totalPnl = backendPortfolio
+    ? backendPortfolio.profit_loss
+    : positionRows.reduce((sum, row) => sum + (row.pnl ?? 0), 0);
+  const openOrders = backendPortfolio
+    ? backendPortfolio.orders.map((order) => ({
+      id: String(order.id),
+      marketId: String(order.market_id),
+      side: order.side,
+      price: order.price,
+      remaining: order.remaining,
+      title: order.title,
+    }))
+    : state.orders.filter((order) =>
+      order.userId === state.user.id && order.status === 'open'
+    ).map((order) => ({
+      id: order.id,
+      marketId: order.marketId,
+      side: order.side,
+      price: order.price,
+      remaining: order.remaining,
+      title: '',
+    }));
+  const ledgerRows = backendPortfolio
+    ? backendPortfolio.history.map((entry) => ({
+      id: String(entry.id),
+      amount: entry.amount,
+      kind: entry.kind.startsWith('ledger.') ? entry.kind.slice('ledger.'.length) : entry.kind,
+      createdAt: entry.created > 1e12 ? entry.created : entry.created * 1000,
+      marketTitle: null,
+    }))
+    : state.ledger;
   const yesWord = translate(locale, 'answer.yes');
   const noWord = translate(locale, 'answer.no');
 
@@ -205,7 +255,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                       {translate(locale, 'portfolio.avgEntry')}
                     </div>
                     <div className="text-xs font-bold text-[var(--text)]">
-                      {row.avgCost} RWF
+                      {row.avgCost === null ? '—' : `${row.avgCost} RWF`}
                     </div>
                   </div>
                   <div className="text-left sm:text-right">
@@ -264,7 +314,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                       </span>
                     </div>
                     <div className="mt-0.5 truncate text-sm font-bold text-[var(--text)]">
-                      {market ? market.title[locale] : order.marketId}
+                      {market ? market.title[locale] : order.title || order.marketId}
                     </div>
                   </div>
                   <button
@@ -286,7 +336,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
         <div className="border-b border-[var(--line)] px-4 py-3 text-sm font-extrabold tracking-[-0.01em] text-[var(--text)]">
           {translate(locale, 'portfolio.history')}
         </div>
-        {state.ledger.length === 0 ? (
+        {ledgerRows.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-[var(--muted)]">
             {translate(locale, 'portfolio.ledgerEmpty')}
           </div>
@@ -301,7 +351,7 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--line)]/60">
-                {state.ledger.slice(0, 20).map((entry) => (
+                {ledgerRows.slice(0, 20).map((entry) => (
                   <tr key={entry.id} className="h-10">
                     <td className="px-4 text-[var(--muted)] whitespace-nowrap">
                       {formatKigaliDate(entry.createdAt, locale)} · {formatKigaliTime(entry.createdAt)}

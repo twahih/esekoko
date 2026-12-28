@@ -84,6 +84,12 @@ function csvCell(v: unknown): string {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+function canManageNbaGame(game: BackendAdminNbaGame): boolean {
+  return (game.market_status === 'draft' && game.publish_reason === 'Draft is ready to publish.')
+    || ((game.market_status === 'open' || game.market_status === 'paused')
+      && game.publish_reason.startsWith('Published;'));
+}
+
 export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   state,
   services,
@@ -162,11 +168,11 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const [liqMaxLoss, setLiqMaxLoss] = useState(25000);
   const [nbaGames, setNbaGames] = useState<BackendAdminNbaGame[]>([]);
   const [selectedNbaGames, setSelectedNbaGames] = useState<number[]>([]);
-  const [nbaFairPrice, setNbaFairPrice] = useState('');
+  const [nbaFairPrice, setNbaFairPrice] = useState('50');
   const [nbaSpread, setNbaSpread] = useState('10');
-  const [nbaQuoteSize, setNbaQuoteSize] = useState('25');
-  const [nbaInventoryCap, setNbaInventoryCap] = useState('250');
-  const [nbaMaxLoss, setNbaMaxLoss] = useState('25000');
+  const [nbaQuoteSize, setNbaQuoteSize] = useState('2');
+  const [nbaInventoryCap, setNbaInventoryCap] = useState('2');
+  const [nbaMaxLoss, setNbaMaxLoss] = useState('200');
   const [nbaLivePositionLimit, setNbaLivePositionLimit] = useState('100');
   const [pendingDeterminations, setPendingDeterminations] = useState<BackendDetermination[]>([]);
   const [selectedDeterminations, setSelectedDeterminations] = useState<number[]>([]);
@@ -252,7 +258,13 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
         services.backend.adminNbaMarkets(),
         services.backend.adminPendingDeterminations(),
       ]);
-      if (nbaRes.ok && nbaRes.data) setNbaGames(nbaRes.data);
+      const nbaRows = nbaRes.data;
+      if (nbaRes.ok && nbaRows) {
+        setNbaGames(nbaRows);
+        setSelectedNbaGames((previous) => previous.filter((id) =>
+          nbaRows.some((game) => game.game_id === id && canManageNbaGame(game))
+        ));
+      }
       if (pendingRes.ok && pendingRes.data) setPendingDeterminations(pendingRes.data);
     }
     if (setRes.ok && setRes.data) {
@@ -439,9 +451,15 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
 
   const selectedMarket = markets.find((m) => m.id === selectedMarketId) ?? null;
   const eligibleNbaGames = nbaGames.filter(
-    (game) => (game.status === 'upcoming' || game.status === 'scheduled' || game.status === 'live')
-      && game.market_status === 'draft'
+    (game) => game.status === 'upcoming' || game.status === 'scheduled' || game.status === 'live'
   );
+  const selectedNbaRows = eligibleNbaGames.filter(
+    (game) => selectedNbaGames.includes(game.game_id)
+  );
+  const selectedOnlyPublished = selectedNbaRows.length > 0
+    && selectedNbaRows.every((game) => game.market_status === 'open' || game.market_status === 'paused');
+  const selectedOnlyDrafts = selectedNbaRows.length > 0
+    && selectedNbaRows.every((game) => game.market_status === 'draft');
   const nbaMarketInputs = [
     { label: 'Yes fair price', value: nbaFairPrice, onChange: setNbaFairPrice, placeholder: '2–98' },
     { label: 'Spread', value: nbaSpread, onChange: setNbaSpread, placeholder: '2–98' },
@@ -727,9 +745,9 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               <div>
                 <h2 className="text-sm font-extrabold text-[var(--text)]">NBA game markets</h2>
                 <p className="mt-1 max-w-3xl text-xs leading-relaxed text-[var(--muted)]">
-                  Connected upcoming/live games receive one draft each. Publishing requires an
-                  explicit Yes fair price; Yes resolves to the home team. Quotes use the standard
-                  funded maker and will not use a generated default price.
+                  Eligible upcoming games auto-publish at RWF 50 before tip-off. Change a published
+                  market's fair price here. Games first received after tip-off remain drafts and
+                  require an explicit manual publish while their live trading window is safe.
                 </p>
               </div>
               <button type="button" onClick={() => void loadAll()}
@@ -738,29 +756,42 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               </button>
             </div>
 
-            {eligibleNbaGames.length > 0 ? (
-              <div className="max-h-52 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--line)] p-2">
+            {nbaGames.length > 0 ? (
+              <div className="max-h-80 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--line)] p-2">
                 {eligibleNbaGames.map((game) => (
                   <label key={game.game_id}
-                    className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 text-xs hover:bg-[var(--field)]">
+                    className={`flex items-center gap-2 rounded-[6px] px-2 py-1.5 text-xs hover:bg-[var(--field)] ${
+                      canManageNbaGame(game) ? 'cursor-pointer' : 'cursor-not-allowed opacity-65'
+                    }`}>
                     <input type="checkbox" checked={selectedNbaGames.includes(game.game_id)}
+                      disabled={!canManageNbaGame(game)}
                       onChange={() => setSelectedNbaGames((previous) =>
                         previous.includes(game.game_id)
                           ? previous.filter((id) => id !== game.game_id)
                           : [...previous, game.game_id]
                       )} />
-                    <span className="min-w-0 flex-1 truncate font-semibold text-[var(--text)]">
-                      {game.away_team_name} @ {game.home_team_name}
-                    </span>
-                    <span className="shrink-0 text-[var(--muted)]">
-                      {game.status_text || game.status} · Draft
-                    </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-[var(--text)]">
+                          {game.away_team_name || 'Away team unavailable'} @ {game.home_team_name || 'Home team unavailable'}
+                        </span>
+                        <span className="block text-[10px] text-[var(--muted)]">
+                          {game.start_time
+                            ? new Intl.DateTimeFormat('en-GB', {
+                              timeZone: 'Africa/Kigali', dateStyle: 'medium', timeStyle: 'short',
+                            }).format(new Date(game.start_time))
+                            : 'Scheduled time unavailable'}
+                          {' · '}{game.status_text || game.status}
+                          {' · '}{game.market_status || 'No market'}
+                          {game.fair_price !== null && ` · Fair RWF ${game.fair_price}`}
+                        </span>
+                        <span className="block text-[10px] text-[var(--muted)]">{game.publish_reason}</span>
+                      </span>
                   </label>
                 ))}
               </div>
             ) : (
               <p className="rounded-[8px] bg-[var(--surface-subtle)] px-3 py-4 text-xs text-[var(--muted)]">
-                No connected NBA draft markets are waiting to be published.
+                No upcoming or live NBA markets are available.
               </p>
             )}
 
@@ -776,7 +807,8 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
               ))}
               <div className="flex items-end">
                 <button type="button"
-                  disabled={!selectedNbaGames.length || !Number.isInteger(Number(nbaFairPrice))
+                  disabled={!selectedNbaRows.length || (!selectedOnlyDrafts && !selectedOnlyPublished)
+                    || !Number.isInteger(Number(nbaFairPrice))
                     || Number(nbaFairPrice) < 2 || Number(nbaFairPrice) > 98 || loading}
                   onClick={() => {
                     void runAction(
@@ -788,13 +820,15 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
                         inventoryCap: Number(nbaInventoryCap),
                         maxLoss: Number(nbaMaxLoss),
                       }),
-                      'Selected NBA game markets published with the explicitly entered fair price.'
+                      selectedOnlyPublished
+                        ? 'Selected NBA market prices updated.'
+                        : 'Selected NBA game markets published with the entered fair price.'
                     ).then((ok) => {
                       if (ok) setSelectedNbaGames([]);
                     });
                   }}
                   className="h-9 w-full rounded-[7px] bg-[var(--primary)] px-3 text-xs font-extrabold text-[var(--on-primary)] disabled:opacity-45">
-                  Publish selected ({selectedNbaGames.length})
+                  {selectedOnlyPublished ? 'Update selected price' : 'Publish selected'} ({selectedNbaGames.length})
                 </button>
               </div>
             </div>

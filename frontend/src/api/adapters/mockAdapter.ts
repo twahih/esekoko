@@ -665,6 +665,12 @@ export class MockAdapter implements ExchangeApiAdapter {
       positions,
       orders,
       settled: [],
+      history: s.ledger.slice(-40).reverse().map((entry, index) => ({
+        id: index + 1,
+        amount: entry.amount,
+        kind: entry.kind,
+        created: Math.floor(entry.createdAt / 1000),
+      })),
     });
   }
 

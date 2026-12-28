@@ -117,6 +117,7 @@ interface ExtraMessages {
   'ledger.fee': string;
   'ledger.netting': string;
   'ledger.settlement': string;
+  'ledger.signup': string;
   'footer.rulesNote': string;
   'nav.suggest': string;
   'nav.admin': string;
@@ -426,6 +427,7 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'ledger.fee': 'Trading fee',
     'ledger.netting': 'Matched pair payout',
     'ledger.settlement': 'Settlement',
+    'ledger.signup': 'Play-money signup bonus',
     'footer.rulesNote': 'Each contract pays RWF 100 if right and RWF 0 if wrong. Fee RWF 1 per contract.',
     'nav.suggest': 'Suggest a market',
     'nav.admin': 'Admin',
@@ -730,6 +732,7 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'ledger.fee': 'Serivisi',
     'ledger.netting': 'Amaserano ahuye',
     'ledger.settlement': 'Icyishyurwa',
+    'ledger.signup': 'Amafaranga ya bonus yo kwiyandikisha',
     'footer.rulesNote': 'Buri masezerano yishyura RWF 100 iyo uvuze ukuri. Serivisi ni RWF 1.',
     'nav.suggest': 'Saba isoko',
     'nav.admin': 'Ubuyobozi',
@@ -1034,6 +1037,7 @@ const EXTRA: Record<Locale, ExtraMessages> = {
     'ledger.fee': 'Frais d\'échange',
     'ledger.netting': 'Compensation de paire',
     'ledger.settlement': 'Règlement',
+    'ledger.signup': 'Bonus d’inscription en monnaie fictive',
     'footer.rulesNote': 'Chaque contrat paie 100 RWF si exact et 0 RWF sinon. Frais 1 RWF par contrat.',
     'nav.suggest': 'Proposer un marché',
     'nav.admin': 'Admin',

@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import type { ExchangeApiAdapter } from '../../api/contracts';
 import { formatMoney, translate, type Locale } from '../../i18n';
 import { NBA_TEAMS } from '../../sports/nbaMockData';
-import type { BuyQuote, Side } from '../../types';
+import type { BuyQuote, CashoutQuote, Side } from '../../types';
 import { NbaTeamBadge } from './NbaTeamBadge';
 
 interface NbaMarketRecord {
@@ -73,6 +73,23 @@ function providerTeamNames(providerRef: string): [string, string] | null {
   const titleCase = (value: string) =>
     value.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
   return [titleCase(matchup[0]), titleCase(matchup[1])];
+}
+
+function getGameTeams(game: NbaGameRecord): { away: string; home: string } | null {
+  const parsed = providerTeamNames(game.provider_ref);
+  const away = game.away_team_name?.trim() || parsed?.[0];
+  const home = game.home_team_name?.trim() || parsed?.[1];
+  return away && home ? { away, home } : null;
+}
+
+function shortTeamName(name: string): string {
+  const code = teamCode(name);
+  return NBA_TEAMS[code]?.shortName ?? name;
+}
+
+function gameProbability(game: NbaGameRecord, side: Side): number | null {
+  if (!game.market || game.market.status !== 'open') return null;
+  return side === 'yes' ? game.market.ask_yes : game.market.ask_no;
 }
 
 function kigaliDateKey(value: string | null): string | null {
@@ -149,10 +166,17 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'games' | 'results'>('games');
+  const [conferenceFilter, setConferenceFilter] = useState<'all' | 'East' | 'West'>('all');
   const [teamFilter, setTeamFilter] = useState('all');
   const [selected, setSelected] = useState<{ gameId: number; side: Side } | null>(null);
   const [amount, setAmount] = useState('500');
+  const [limitPrice, setLimitPrice] = useState('50');
+  const [sellQuantity, setSellQuantity] = useState('1');
+  const [ticketAction, setTicketAction] = useState<'buy' | 'sell'>('buy');
+  const [reviewing, setReviewing] = useState(false);
+  const [heldQuantity, setHeldQuantity] = useState(0);
   const [quote, setQuote] = useState<BuyQuote | null>(null);
+  const [cashoutQuote, setCashoutQuote] = useState<CashoutQuote | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [tradeLoading, setTradeLoading] = useState(false);
@@ -195,18 +219,29 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
       if ((activeTab === 'results') !== isFinal(game)) return false;
       const home = game.home_team_name ?? '';
       const away = game.away_team_name ?? '';
-      if (normalizedQuery && !`${away} ${home}`.toLowerCase().includes(normalizedQuery)) return false;
-      if (teamFilter !== 'all' && teamCode(home) !== teamFilter && teamCode(away) !== teamFilter) {
+      const teams = getGameTeams(game);
+      if (!teams || !game.market) return false;
+      if (normalizedQuery && !`${teams.away} ${teams.home} ${away} ${home}`.toLowerCase().includes(normalizedQuery)) return false;
+      const awayCode = teamCode(teams.away);
+      const homeCode = teamCode(teams.home);
+      if (conferenceFilter !== 'all'
+          && NBA_TEAMS[homeCode]?.conference !== conferenceFilter
+          && NBA_TEAMS[awayCode]?.conference !== conferenceFilter) {
+        return false;
+      }
+      if (teamFilter !== 'all' && homeCode !== teamFilter && awayCode !== teamFilter) {
         return false;
       }
       return true;
     });
-  }, [games, query, activeTab, teamFilter]);
+  }, [games, query, activeTab, conferenceFilter, teamFilter]);
 
   const teamOptions = useMemo(() => {
     const unique = new Map<string, { code: string; name: string }>();
     for (const game of games ?? []) {
-      for (const name of [game.away_team_name, game.home_team_name]) {
+      const teams = getGameTeams(game);
+      if (!teams) continue;
+      for (const name of [teams.away, teams.home]) {
         if (!name) continue;
         unique.set(teamCode(name), { code: teamCode(name), name });
       }
@@ -249,36 +284,84 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
     ? (games ?? []).find((game) => game.id === selected.gameId) ?? null
     : null;
   const selectedMarket = selectedGame?.market ?? null;
-  const selectedPrice = selected && selectedMarket
-    ? (selected.side === 'yes' ? selectedMarket.ask_yes : selectedMarket.ask_no)
-    : null;
+  const selectedPrice = selected && selectedGame ? gameProbability(selectedGame, selected.side) : null;
   const parsedAmount = Math.max(100, Math.floor(Number(amount.replace(/\D/g, '')) || 100));
+  const parsedLimitPrice = Math.min(98, Math.max(2, Math.floor(Number(limitPrice) || 50)));
+  const parsedSellQuantity = Math.max(1, Math.floor(Number(sellQuantity) || 1));
 
   useEffect(() => {
     let cancelled = false;
     setQuote(null);
+    setCashoutQuote(null);
     setQuoteError(null);
-    if (!selected || !selectedMarket || selectedPrice === null || selectedPrice === undefined
-        || !backendEnabled || isAdmin) {
+    setReviewing(false);
+    if (!selected || !selectedMarket || !backendEnabled || isAdmin
+        || selectedMarket.status !== 'open') {
       setQuoteLoading(false);
       return () => { cancelled = true; };
     }
     setQuoteLoading(true);
     const timer = window.setTimeout(async () => {
-      const result = await api.quoteBuy({
+      if (ticketAction === 'buy') {
+        if (selectedPrice === null) {
+          setQuoteLoading(false);
+          return;
+        }
+        const result = await api.quoteBuy({
+          marketId: String(selectedMarket.id),
+          side: selected.side,
+          amount: parsedAmount,
+          maxPrice: selectedPrice,
+        });
+        if (cancelled) return;
+        if (result.ok && result.data) {
+          setQuote(result.data);
+          setQuoteError(null);
+        } else {
+          setQuote(null);
+          setQuoteError(result.error ?? localizedText(
+            locale, 'Quote unavailable', 'Devis indisponible', 'Igiciro ntikiboneka'
+          ));
+        }
+        setQuoteLoading(false);
+        return;
+      }
+
+      const me = await api.getMe();
+      if (cancelled) return;
+      if (!me.ok || !me.data) {
+        setHeldQuantity(0);
+        setQuoteError(me.error ?? localizedText(
+          locale, 'Could not load your position.', 'Impossible de charger votre position.',
+          'Ntibyashobotse kubona umwanya wawe.'
+        ));
+        setQuoteLoading(false);
+        return;
+      }
+      const position = me.data.positions.find(
+        (item) => item.market_id === selectedMarket.id
+      );
+      const held = position ? (selected.side === 'yes' ? position.yes : position.no) : 0;
+      setHeldQuantity(held);
+      if (held <= 0) {
+        setCashoutQuote(null);
+        setQuoteLoading(false);
+        return;
+      }
+      const cashout = await api.quoteCashout({
         marketId: String(selectedMarket.id),
         side: selected.side,
-        amount: parsedAmount,
-        maxPrice: selectedPrice,
+        qty: Math.min(parsedSellQuantity, held),
       });
       if (cancelled) return;
-      if (result.ok && result.data) {
-        setQuote(result.data);
+      if (cashout.ok && cashout.data) {
+        setCashoutQuote(cashout.data);
         setQuoteError(null);
       } else {
-        setQuote(null);
-        setQuoteError(result.error ?? localizedText(
-          locale, 'Quote unavailable', 'Devis indisponible', 'Igiciro ntikiboneka'
+        setCashoutQuote(null);
+        setQuoteError(cashout.error ?? localizedText(
+          locale, 'Cashout quote unavailable', 'Devis de vente indisponible',
+          'Igiciro cyo kugurisha ntikiboneka'
         ));
       }
       setQuoteLoading(false);
@@ -287,23 +370,84 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [selected?.gameId, selected?.side, selectedMarket?.id, selectedPrice,
-    parsedAmount, api, backendEnabled, isAdmin, locale]);
+  }, [selected?.gameId, selected?.side, selectedMarket?.id, selectedMarket?.status,
+    selectedPrice, parsedAmount, parsedSellQuantity, ticketAction, api, backendEnabled,
+    isAdmin, locale]);
 
   const stale = games?.some((game) => game.status === 'live' && game.freshness === 'stale') ?? false;
-  const teamLabel = (game: NbaGameRecord, side: Side) => {
-    const name = side === 'yes' ? game.home_team_name : game.away_team_name;
-    return name ?? localizedText(locale, 'Team unavailable', 'Équipe indisponible', 'Ikipe ntiboneka');
+  const selectedTeams = selectedGame ? getGameTeams(selectedGame) : null;
+  const selectedTeamName = selectedTeams
+    ? (selected?.side === 'yes' ? selectedTeams.home : selectedTeams.away)
+    : '';
+  const buyHasLiquidity = Boolean(quote && quote.contracts > 0);
+  const sellHasLiquidity = Boolean(cashoutQuote && cashoutQuote.contracts > 0);
+  const hasLiquidity = ticketAction === 'buy' ? buyHasLiquidity : sellHasLiquidity;
+  const limitQuantity = ticketAction === 'buy'
+    ? Math.floor(parsedAmount / (parsedLimitPrice + 1))
+    : Math.min(parsedSellQuantity, heldQuantity);
+
+  const submitTicket = async () => {
+    if (!selected || !selectedMarket) return;
+    setTradeLoading(true);
+    setQuoteError(null);
+    let result;
+    if (ticketAction === 'buy' && buyHasLiquidity && selectedPrice !== null) {
+      result = await api.quickBet({
+        marketId: String(selectedMarket.id),
+        side: selected.side,
+        amount: parsedAmount,
+        maxPrice: selectedPrice,
+      });
+    } else if (ticketAction === 'sell' && sellHasLiquidity && cashoutQuote) {
+      result = await api.cashout({
+        marketId: String(selectedMarket.id),
+        side: selected.side,
+        qty: cashoutQuote.contracts,
+      });
+    } else {
+      result = await api.placeOrder({
+        marketId: String(selectedMarket.id),
+        side: ticketAction === 'buy'
+          ? selected.side
+          : selected.side === 'yes' ? 'no' : 'yes',
+        price: parsedLimitPrice,
+        qty: limitQuantity,
+      });
+    }
+    setTradeLoading(false);
+    if (!result.ok || !result.data) {
+      setQuoteError(result.error ?? localizedText(
+        locale, 'Order failed. Please try again.', 'Ordre refusé. Réessayez.',
+        'Itegeko ntiryakunze. Ongera ugerageze.'
+      ));
+      return;
+    }
+    await onRefreshBackendUser();
+    const message = localizedText(
+      locale,
+      `${result.data.filled} filled · ${result.data.resting} resting.`,
+      `${result.data.filled} exécutés · ${result.data.resting} en attente.`,
+      `${result.data.filled} byakozwe · ${result.data.resting} bitegereje.`
+    );
+    setTradeMessage(message);
+    onNotify?.(message);
+    setReviewing(false);
+    setQuote(null);
+    setCashoutQuote(null);
+    const response = await fetch('/api/nba/games', { credentials: 'include' });
+    if (response.ok) {
+      const data = await response.json() as NbaGamesResponse;
+      setGames(Array.isArray(data.games) ? data.games : []);
+      setLastUpdated(data.last_updated ? Number(data.last_updated) : null);
+    }
   };
+
   const ticket = selectedGame && selected && selectedMarket ? (
     <div className="space-y-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[10px] font-extrabold uppercase tracking-wide text-[var(--muted)]">
-            {localizedText(locale, 'Game winner', 'Vainqueur du match', 'Uwatsinze umukino')}
-          </div>
           <h2 className="mt-1 text-sm font-extrabold text-[var(--text)]">
-            {selectedGame.away_team_name} @ {selectedGame.home_team_name}
+            {selectedTeams?.away} vs {selectedTeams?.home}
           </h2>
         </div>
         <button type="button" onClick={() => setSelected(null)}
@@ -313,51 +457,120 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
         </button>
       </div>
 
-      <div className="rounded-[10px] bg-[var(--surface-subtle)] p-3">
-        <div className="flex items-center gap-2">
-          <NbaTeamBadge teamCode={teamCode(teamLabel(selectedGame, selected.side))} size="sm" />
-          <span className="min-w-0 flex-1 truncate text-sm font-extrabold text-[var(--text)]">
-            {teamLabel(selectedGame, selected.side)}
-          </span>
-          <span className="text-sm font-extrabold tabular-nums text-[var(--text)]">
-            {selectedPrice == null
-              ? localizedText(locale, 'No current ask', 'Aucune offre actuelle', 'Nta giciro gihari')
-              : `${formatMoney(selectedPrice, locale)} / ${localizedText(locale, 'contract', 'contrat', 'amasezerano')}`}
-          </span>
-        </div>
-        <div className="mt-1 text-[10px] text-[var(--muted)]">
-          {localizedText(locale, 'Real order-book ask · Yes = home team, No = away team',
-            'Offre réelle du carnet · Oui = équipe à domicile, Non = équipe extérieure',
-            'Igiciro cyo muri order book · Yego = ikipe yakiriye, Oya = ikipe yasuye')}
-        </div>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => { setTicketAction('buy'); setReviewing(false); }}
+          className={`rounded-md px-3 py-2 text-xs font-extrabold uppercase ${
+            ticketAction === 'buy' ? 'bg-[var(--primary)] text-[var(--on-primary)]'
+              : 'text-[var(--muted)] hover:bg-[var(--field)]'
+          }`}>Buy</button>
+        <button type="button" onClick={() => { setTicketAction('sell'); setReviewing(false); }}
+          className={`rounded-md px-3 py-2 text-xs font-extrabold uppercase ${
+            ticketAction === 'sell' ? 'bg-[var(--primary)] text-[var(--on-primary)]'
+              : 'text-[var(--muted)] hover:bg-[var(--field)]'
+          }`}>Sell</button>
+      </div>
+
+      <div className="flex items-center gap-2 rounded-[10px] bg-[var(--surface-subtle)] p-3">
+        <NbaTeamBadge teamCode={teamCode(selectedTeamName)} size="sm" />
+        <span className="min-w-0 flex-1 truncate text-sm font-extrabold text-[var(--text)]">
+          {shortTeamName(selectedTeamName)}
+        </span>
+        <span className="text-[10px] text-[var(--muted)]">YES = home · NO = away</span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        {(['yes', 'no'] as const).map((side) => {
+          const price = side === 'yes' ? selectedMarket.ask_yes : selectedMarket.ask_no;
+          return (
+            <button key={side} type="button"
+              onClick={() => { setSelected({ gameId: selectedGame.id, side }); setReviewing(false); }}
+              className={`rounded-lg border px-3 py-2 text-xs font-extrabold ${
+                selected.side === side ? 'border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)]'
+                  : 'border-[var(--line)] text-[var(--muted)]'
+              }`}>
+              {side.toUpperCase()} {price === null ? '—' : `${price}%`}
+            </button>
+          );
+        })}
       </div>
 
       <div className="space-y-2">
         <label htmlFor="nba-bet-amount" className="block text-xs font-bold text-[var(--muted)]">
-          {localizedText(locale, 'Amount (RWF)', 'Montant (RWF)', 'Amafaranga (RWF)')}
+          {ticketAction === 'buy'
+            ? localizedText(locale, 'Amount (RWF)', 'Montant (RWF)', 'Amafaranga (RWF)')
+            : localizedText(locale, 'Contracts to sell', 'Contrats à vendre', 'Amasezerano yo kugurisha')}
         </label>
-        <input id="nba-bet-amount" inputMode="numeric" min="100" step="100" type="number"
-          value={amount} onChange={(event) => setAmount(event.target.value)}
+        <input id="nba-bet-amount" inputMode="numeric" min="1" step="1" type="number"
+          value={ticketAction === 'buy' ? amount : sellQuantity}
+          onChange={(event) => {
+            if (ticketAction === 'buy') setAmount(event.target.value);
+            else setSellQuantity(event.target.value);
+            setReviewing(false);
+          }}
           className="h-11 w-full rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-sm font-bold text-[var(--text)] focus:border-[var(--primary)] focus:outline-none" />
-        <div className="grid grid-cols-3 gap-2">
-          {[500, 1000, 5000].map((preset) => (
-            <button type="button" key={preset} onClick={() => setAmount(String(preset))}
-              className="rounded-[7px] border border-[var(--line)] py-1.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--text)]">
-              {preset.toLocaleString('en-US')}
-            </button>
-          ))}
+        {ticketAction === 'buy' ? (
+          <div className="grid grid-cols-3 gap-2">
+            {[500, 1000, 5000].map((preset) => (
+              <button type="button" key={preset} onClick={() => { setAmount(String(preset)); setReviewing(false); }}
+                className="rounded-[7px] border border-[var(--line)] py-1.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--text)]">
+                {preset.toLocaleString('en-US')}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[10px] text-[var(--muted)]">
+            {localizedText(locale, `Position available: ${heldQuantity} contracts.`,
+              `Position disponible : ${heldQuantity} contrats.`,
+              `Amasezerano ufite: ${heldQuantity}.`)}
+          </p>
+        )}
+        <div className="flex items-center justify-between text-[10px] text-[var(--muted)]">
+          <span>{localizedText(locale, 'Available balance', 'Solde disponible', 'Amafaranga ahari')}</span>
+          <span>{formatMoney(availableCash, locale)}</span>
         </div>
       </div>
 
+      {ticketAction === 'buy' && !buyHasLiquidity && !quoteLoading && (
+        <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
+          <p className="text-xs font-bold text-[var(--no)]">
+            {localizedText(locale, 'No liquidity at this price. Place a limit order instead.',
+              'Aucune liquidité à ce prix. Placez plutôt un ordre limite.',
+              'Nta biciro biriho kuri iki giciro. Shyiraho itegeko rigena igiciro.')}
+          </p>
+          <label htmlFor="nba-limit-price" className="block text-[10px] font-bold text-[var(--muted)]">
+            {localizedText(locale, 'Limit price per contract (RWF)', 'Prix limite par contrat (RWF)',
+              'Igiciro ntarengwa kuri buri masezerano (RWF)')}
+          </label>
+          <input id="nba-limit-price" type="number" min="2" max="98" value={limitPrice}
+            onChange={(event) => { setLimitPrice(event.target.value); setReviewing(false); }}
+            className="h-9 w-full rounded-md border border-[var(--line)] bg-[var(--field)] px-2 text-sm text-[var(--text)]" />
+          <p className="text-[10px] text-[var(--muted)]">
+            {limitQuantity} contracts · GTC, may rest until matched or cancelled.
+          </p>
+        </div>
+      )}
       <div className="space-y-1.5 border-t border-[var(--line)] pt-3 text-xs">
-        <div className="flex justify-between gap-3"><span className="text-[var(--muted)]">{localizedText(locale, 'Contracts', 'Contrats', 'Amasezerano')}</span><b>{quoteLoading ? '…' : quote?.contracts ?? '—'}</b></div>
-        <div className="flex justify-between gap-3"><span className="text-[var(--muted)]">{localizedText(locale, 'Average price', 'Prix moyen', 'Igiciro mpuzandengo')}</span><b>{quote?.averagePrice == null ? '—' : formatMoney(quote.averagePrice, locale)}</b></div>
-        <div className="flex justify-between gap-3"><span className="text-[var(--muted)]">{localizedText(locale, 'Fee', 'Frais', 'Amafaranga ya serivisi')}</span><b>{quote ? formatMoney(quote.fee, locale) : '—'}</b></div>
-        <div className="flex justify-between gap-3"><span className="text-[var(--muted)]">{localizedText(locale, 'Payout if right', 'Gain si correct', 'Ibyishyurwa nibyo')}</span><b>{quote ? formatMoney(quote.payout, locale) : '—'}</b></div>
-        <div className="flex justify-between gap-3 font-extrabold"><span>{localizedText(locale, 'Potential profit', 'Profit potentiel', 'Inyungu ishoboka')}</span><b>{quote ? formatMoney(quote.profit, locale) : '—'}</b></div>
-        <div className="flex justify-between gap-3 pt-1 text-[10px] text-[var(--muted)]">
-          <span>{localizedText(locale, 'Available balance', 'Solde disponible', 'Amafaranga ahari')}</span>
-          <span>{formatMoney(availableCash, locale)}</span>
+        <div className="flex justify-between gap-3">
+          <span className="text-[var(--muted)]">{localizedText(locale, 'Price per contract',
+            'Prix par contrat', 'Igiciro kuri buri masezerano')}</span>
+          <b>{ticketAction === 'buy'
+            ? (buyHasLiquidity && quote?.averagePrice !== null
+              ? formatMoney(quote?.averagePrice ?? 0, locale)
+              : !buyHasLiquidity ? formatMoney(parsedLimitPrice, locale) : '—')
+            : (cashoutQuote?.averagePrice == null ? '—'
+              : formatMoney(Math.round(cashoutQuote.averagePrice), locale))}</b>
+        </div>
+        <div className="flex justify-between gap-3"><span className="text-[var(--muted)]">
+          {localizedText(locale, 'Fee', 'Frais', 'Amafaranga ya serivisi')}</span>
+          <b>{ticketAction === 'buy' && quote ? formatMoney(quote.fee, locale)
+            : ticketAction === 'sell' && cashoutQuote ? formatMoney(cashoutQuote.fee, locale) : '—'}</b>
+        </div>
+        <div className="flex justify-between gap-3 font-extrabold">
+          <span>{ticketAction === 'buy'
+            ? localizedText(locale, 'Max payout', 'Gain maximal', 'Amafaranga ntarengwa')
+            : localizedText(locale, 'Cashout receive', 'Montant de vente', 'Amafaranga yakirwa')}</span>
+          <b>{ticketAction === 'buy' && quote ? formatMoney(quote.payout, locale)
+            : ticketAction === 'sell' && cashoutQuote ? formatMoney(cashoutQuote.receive, locale) : '—'}</b>
         </div>
       </div>
 
@@ -371,49 +584,63 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
         <p role="alert" className="text-xs text-[var(--no)]">
           {localizedText(locale, 'Live backend trading is unavailable.', 'Le trading backend est indisponible.', 'Ubucuruzi bwa seriveri ntibuboneka.')}
         </p>
+      ) : selectedMarket.status !== 'open' ? (
+        <p role="alert" className="text-xs text-[var(--no)]">
+          {localizedText(locale, 'This market is not open for trading.',
+            'Ce marché n’est pas ouvert au trading.', 'Iri soko ntiryemera ubucuruzi.')}
+        </p>
+      ) : reviewing ? (
+        <div className="space-y-2">
+          <p className="rounded-lg bg-[var(--surface-subtle)] p-3 text-xs text-[var(--text)]">
+            {ticketAction === 'buy'
+              ? `${quote?.contracts ?? limitQuantity} contracts · ${quote ? formatMoney(quote.estimatedCost, locale) : formatMoney(limitQuantity * (parsedLimitPrice + 1), locale)} total`
+              : `${cashoutQuote?.contracts ?? limitQuantity} contracts · ${cashoutQuote ? formatMoney(cashoutQuote.receive, locale) : 'Limit order, not an immediate sale'}`}
+          </p>
+          <button type="button" disabled={tradeLoading || limitQuantity <= 0
+              || (ticketAction === 'sell' && heldQuantity <= 0)}
+            onClick={() => void submitTicket()}
+            className="h-11 w-full rounded-[9px] bg-[var(--primary)] text-sm font-extrabold text-[var(--on-primary)] disabled:opacity-45">
+            {tradeLoading ? localizedText(locale, 'Submitting…', 'Envoi…', 'Birimo koherezwa…')
+              : localizedText(locale, ticketAction === 'buy' ? 'Place buy' : 'Place sell',
+                ticketAction === 'buy' ? 'Confirmer l’achat' : 'Confirmer la vente',
+                ticketAction === 'buy' ? 'Emeza kugura' : 'Emeza kugurisha')}
+          </button>
+          <button type="button" onClick={() => setReviewing(false)}
+            className="h-9 w-full rounded-[9px] border border-[var(--line)] text-xs font-bold text-[var(--muted)]">
+            {localizedText(locale, 'Edit order', 'Modifier', 'Hindura')}
+          </button>
+        </div>
       ) : (
-        <button type="button" disabled={!quote || quote.contracts <= 0 || quoteLoading || tradeLoading}
-          onClick={async () => {
-            if (!quote || !selected || !selectedMarket || selectedPrice == null) return;
-            setTradeLoading(true);
-            setTradeMessage(null);
-            const result = await api.quickBet({
-              marketId: String(selectedMarket.id),
-              side: selected.side,
-              amount: parsedAmount,
-              maxPrice: selectedPrice,
-            });
-            setTradeLoading(false);
-            if (!result.ok || !result.data) {
-              setQuoteError(result.error ?? localizedText(
-                locale, 'Trade failed. Please try again.', 'Échec de l’ordre. Réessayez.',
-                'Ubucuruzi ntibwakozwe. Ongera ugerageze.'
-              ));
-              return;
-            }
-            await onRefreshBackendUser();
-            const message = localizedText(
-              locale,
-              `Filled ${result.data.filled} contracts.`,
-              `${result.data.filled} contrats exécutés.`,
-              `Hakozwe amasezerano ${result.data.filled}.`
-            );
-            setTradeMessage(message);
-            onNotify?.(message);
-            setQuote(null);
-            setSelected(null);
-          }}
+        <button type="button"
+          disabled={quoteLoading || tradeLoading || (ticketAction === 'sell' && heldQuantity <= 0)
+            || (!hasLiquidity && limitQuantity <= 0)}
+          onClick={() => setReviewing(true)}
           className="h-11 w-full rounded-[9px] bg-[var(--primary)] text-sm font-extrabold text-[var(--on-primary)] disabled:cursor-not-allowed disabled:opacity-45">
-          {tradeLoading
-            ? localizedText(locale, 'Submitting…', 'Envoi…', 'Birimo koherezwa…')
-            : localizedText(locale, 'Confirm quick bet', 'Confirmer le pari rapide', 'Emeza itega ryihuse')}
+          {ticketAction === 'buy'
+            ? localizedText(locale, buyHasLiquidity ? 'Review Buy' : 'Review limit order',
+              buyHasLiquidity ? 'Vérifier l’achat' : 'Vérifier l’ordre limite',
+              buyHasLiquidity ? 'Suzuma ibyo ugura' : 'Suzuma itegeko ntarengwa')
+            : localizedText(locale, sellHasLiquidity ? 'Review Sell' : 'Review limit sell',
+              sellHasLiquidity ? 'Vérifier la vente' : 'Vérifier la vente limite',
+              sellHasLiquidity ? 'Suzuma ibyo ugurisha' : 'Suzuma igurisha ntarengwa')}
         </button>
       )}
-      <p className="text-[10px] leading-relaxed text-[var(--muted)]">
-        {localizedText(locale, 'Immediate-or-cancel. The order will not rest on the book.',
-          'Exécution immédiate ou annulation. L’ordre ne restera pas dans le carnet.',
-          'Bikorwa ako kanya cyangwa bigahagarara. Itegeko ntirisigara muri order book.')}
-      </p>
+      {ticketAction === 'sell' && !sellHasLiquidity && !quoteLoading && heldQuantity > 0 && (
+        <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
+          <p className="text-xs font-bold text-[var(--no)]">
+            {localizedText(locale, 'No liquidity to cash out now. A limit order buys the opposite side.',
+              'Aucune liquidité pour vendre maintenant. Un ordre limite achète le côté opposé.',
+              'Nta biciro byo kugurisha ubu. Itegeko ntarengwa rigura uruhande rutandukanye.')}
+          </p>
+          <label htmlFor="nba-limit-price-sell" className="block text-[10px] font-bold text-[var(--muted)]">
+            {localizedText(locale, 'Opposite-side limit price (RWF)', 'Prix limite du côté opposé (RWF)',
+              'Igiciro ntarengwa cy’uruhande rutandukanye (RWF)')}
+          </label>
+          <input id="nba-limit-price-sell" type="number" min="2" max="98" value={limitPrice}
+            onChange={(event) => { setLimitPrice(event.target.value); setReviewing(false); }}
+            className="h-9 w-full rounded-md border border-[var(--line)] bg-[var(--field)] px-2 text-sm text-[var(--text)]" />
+        </div>
+      )}
     </div>
   ) : null;
 
@@ -427,11 +654,14 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
   return (
     <div className="min-w-0 space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[var(--primary)]">Esekoko · NBA</div>
-          <h1 className="heading-tight mt-1 text-2xl tracking-[-0.025em] text-[var(--text)] sm:text-[30px]">
-            {localizedText(locale, 'Games & markets', 'Matchs et marchés', 'Imikino n’amasoko')}
-          </h1>
+        <div className="flex items-center gap-3">
+          <img src="/assets/sports/leagues/nba.png" alt="NBA" className="h-10 w-10 object-contain" />
+          <div>
+            <div className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[var(--primary)]">Esekoko · NBA</div>
+            <h1 className="heading-tight mt-1 text-2xl tracking-[-0.025em] text-[var(--text)] sm:text-[30px]">
+              {localizedText(locale, 'Games & markets', 'Matchs et marchés', 'Imikino n’amasoko')}
+            </h1>
+          </div>
         </div>
         <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
           placeholder={localizedText(locale, 'Search teams', 'Rechercher des équipes', 'Shakisha amakipe')}
@@ -455,21 +685,34 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
         </span>
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar" aria-label={localizedText(
-        locale, 'Filter by team', 'Filtrer par équipe', 'Shakisha ukurikije ikipe'
+      <div className="flex gap-2" aria-label={localizedText(
+        locale, 'Filter by conference', 'Filtrer par conférence', 'Shakisha ukurikije akarere'
       )}>
-        <button type="button" onClick={() => setTeamFilter('all')}
-          className={`shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold ${teamFilter === 'all'
-            ? 'border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]'
-            : 'border-[var(--line)] text-[var(--muted)]'}`}>
-          {localizedText(locale, 'All teams', 'Toutes les équipes', 'Amakipe yose')}
-        </button>
+        {([
+          ['all', localizedText(locale, 'All', 'Tous', 'Byose')],
+          ['East', 'East'],
+          ['West', 'West'],
+        ] as const).map(([conference, label]) => (
+          <button type="button" key={conference}
+            onClick={() => { setConferenceFilter(conference); setTeamFilter('all'); }}
+            className={`rounded-full border px-4 py-2 text-xs font-extrabold ${
+              conferenceFilter === conference
+                ? 'border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]'
+                : 'border-[var(--line)] text-[var(--muted)]'
+            }`}>{label}</button>
+        ))}
+      </div>
+
+      <div className="grid auto-cols-max grid-flow-col grid-rows-2 gap-2 overflow-x-auto pb-1 no-scrollbar"
+        aria-label={localizedText(locale, 'Filter by team', 'Filtrer par équipe', 'Shakisha ukurikije ikipe')}>
         {teamOptions.map((team) => (
           <button type="button" key={team.code} onClick={() => setTeamFilter(
             teamFilter === team.code ? 'all' : team.code
-          )} className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${teamFilter === team.code
-            ? 'border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]'
-            : 'border-[var(--line)] text-[var(--muted)]'}`}>
+          )} className={`flex items-center gap-2 rounded-full border px-3 py-2 text-[11px] font-bold ${
+            teamFilter === team.code
+              ? 'border-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)]'
+              : 'border-[var(--line)] text-[var(--muted)]'
+          }`}>
             <NbaTeamBadge teamCode={team.code} size="xs" />
             {team.code}
           </button>
@@ -514,119 +757,84 @@ export const NbaHubView: React.FC<NbaHubViewProps> = ({
               </h2>
               <div className="space-y-2.5">
                 {section.games.map((game) => {
-                  const teams = providerTeamNames(game.provider_ref);
-                  const away = game.away_team_name || teams?.[0] || localizedText(
-                    locale, 'Away team', 'Équipe visiteuse', 'Ikipe yasuye'
-                  );
-                  const home = game.home_team_name || teams?.[1] || localizedText(
-                    locale, 'Home team', 'Équipe à domicile', 'Ikipe yakiriye'
-                  );
+                  const teams = getGameTeams(game);
+                  if (!teams || !game.market) return null;
+                  const { away, home } = teams;
                   const final = isFinal(game);
                   const live = game.status === 'live';
-                  const pricesAvailable = Boolean(
-                    game.market?.status === 'open' && game.freshness === 'fresh'
-                    && (game.status === 'upcoming' || game.status === 'scheduled' || live)
-                  );
-                  const renderPrice = (side: Side) => {
-                    const price = side === 'yes' ? game.market?.ask_yes : game.market?.ask_no;
-                    const team = side === 'yes' ? home : away;
+                  const renderTeamRow = (name: string, side: Side, score: string | null) => {
+                    const price = gameProbability(game, side);
                     return (
-                      <button type="button" key={side}
-                        disabled={!pricesAvailable || price == null || isAdmin || !backendEnabled}
-                        onClick={() => {
-                          setSelected({ gameId: game.id, side });
-                          setTradeMessage(null);
-                        }}
-                        className={`flex min-w-0 items-center justify-between gap-2 rounded-[8px] border px-2.5 py-2 text-left transition-colors ${
-                          selected?.gameId === game.id && selected.side === side
-                            ? 'border-[var(--primary)] bg-[var(--primary)]/10'
-                            : 'border-[var(--line)] bg-[var(--surface-subtle)] hover:border-[var(--primary)]/60'
-                        } disabled:cursor-not-allowed disabled:opacity-55`}>
-                        <span className="min-w-0 truncate text-[10px] font-bold text-[var(--muted)]">
-                          {side === 'yes' ? localizedText(locale, 'HOME', 'DOM.', 'YAKIRIYE')
-                            : localizedText(locale, 'AWAY', 'EXT.', 'YASUYE')} · {team}
+                      <div key={side} className="grid grid-cols-[28px_minmax(75px,1fr)_minmax(50px,1.3fr)_38px_76px] items-center gap-2.5 px-3 py-2.5">
+                        <NbaTeamBadge teamCode={teamCode(name)} size="sm" />
+                        <span className="truncate text-xs font-bold text-[var(--text)]">
+                          {shortTeamName(name)}
                         </span>
-                        <span className="shrink-0 text-xs font-extrabold tabular-nums text-[var(--text)]">
-                          {price == null ? '—' : formatMoney(price, locale)}
+                        <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]"
+                          role="meter" aria-label={`${shortTeamName(name)} market price`}
+                          aria-valuemin={0} aria-valuemax={100}
+                          aria-valuenow={price ?? 0}>
+                          <div className="h-full rounded-full bg-[var(--primary)] transition-[width]"
+                            style={{ width: `${price ?? 0}%` }} />
+                        </div>
+                        <span className="text-right text-sm font-extrabold tabular-nums text-[var(--text)]">
+                          {score ?? '—'}
                         </span>
-                      </button>
+                        {final ? (
+                          <span className="text-center text-[10px] font-bold text-[var(--muted)]">
+                            {localizedText(locale, 'Final', 'Final', 'Yarangiye')}
+                          </span>
+                        ) : (
+                          <button type="button"
+                            aria-label={`${localizedText(locale, 'Open ticket for', 'Ouvrir le ticket pour',
+                              'Fungura itike ya')} ${shortTeamName(name)} · ${price === null ? 'No liquidity' : `${price}%`}`}
+                            onClick={() => {
+                              setSelected({ gameId: game.id, side });
+                              setTicketAction('buy');
+                              setReviewing(false);
+                              setTradeMessage(null);
+                            }}
+                            className={`rounded-[8px] border px-2 py-2 text-center text-xs font-extrabold tabular-nums ${
+                              selected?.gameId === game.id && selected.side === side
+                                ? 'border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)]'
+                                : 'border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--text)] hover:border-[var(--primary)]'
+                            }`}>
+                            {price === null ? '—' : `${price}%`}
+                          </button>
+                        )}
+                      </div>
                     );
                   };
                   return (
                     <article key={game.id} className="overflow-hidden rounded-[12px] border border-[var(--line)] bg-[var(--surface)]">
-                      <div className="flex items-center justify-between gap-3 px-3.5 py-3">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex -space-x-1.5">
-                            <NbaTeamBadge teamCode={teamCode(away)} size="sm" />
-                            <NbaTeamBadge teamCode={teamCode(home)} size="sm" />
-                          </div>
-                          <div className="min-w-0">
-                            <h3 className="truncate text-[13px] font-extrabold text-[var(--text)]">
-                              {away} <span className="text-[var(--muted)]">@</span> {home}
-                            </h3>
-                            <div className="truncate text-[10px] text-[var(--muted)]">
-                              {final ? localizedText(locale, 'Final', 'Final', 'Yarangiye')
-                                : live
-                                  ? [
-                                    game.status_text || localizedText(
-                                      locale, 'Live', 'En direct', 'Birakomeje'
-                                    ),
-                                    game.live_minute || localizedText(
-                                      locale, 'Clock unavailable', 'Chronomètre indisponible',
-                                      'Isaha y’umukino ntiboneka'
-                                    ),
-                                  ].join(' · ')
-                                  : formatKigaliDateTime(game.start_time, locale)}
-                            </div>
+                      <div className="flex items-center gap-3 border-b border-[var(--line)] px-3.5 py-3">
+                        <img src="/assets/sports/leagues/nba.png" alt="NBA" className="h-8 w-8 shrink-0 object-contain" />
+                        <div className="min-w-0">
+                          <h3 className="truncate text-[13px] font-extrabold text-[var(--text)]">
+                            {shortTeamName(away)} vs {shortTeamName(home)}
+                          </h3>
+                          <div className="truncate text-[10px] font-semibold text-[var(--muted)]">
+                            {final ? localizedText(locale, 'Final', 'Final', 'Yarangiye')
+                              : live
+                                ? [game.status_text || localizedText(locale, 'Live', 'En direct', 'Birakomeje'),
+                                  game.live_minute].filter(Boolean).join(' · ')
+                                : formatKigaliDateTime(game.start_time, locale)}
                           </div>
                         </div>
-                        {(live || final) && (
-                          <div className="flex shrink-0 items-center gap-2 text-sm font-extrabold tabular-nums text-[var(--text)]">
-                            <span>{game.away_score ?? '—'}</span>
-                            <span className="text-[var(--muted)]">–</span>
-                            <span>{game.home_score ?? '—'}</span>
-                            {live && <span className="rounded-full bg-[var(--no-bg)] px-2 py-1 text-[9px] uppercase text-[var(--no)]">LIVE</span>}
-                          </div>
-                        )}
                       </div>
-
-                      {final && (
-                        <div className="space-y-1 border-t border-[var(--line)] px-3.5 py-2">
-                          {[
-                            { name: away, score: game.away_score },
-                            { name: home, score: game.home_score },
-                          ].map((team) => (
-                            <div key={team.name} className="flex items-center gap-2">
-                              <NbaTeamBadge teamCode={teamCode(team.name)} size="xs" />
-                              <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[var(--text)]">
-                                {team.name}
-                              </span>
-                              <span className="text-sm font-extrabold tabular-nums text-[var(--text)]">
-                                {team.score ?? '—'}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {!final && (
-                        <div className="grid grid-cols-2 gap-2 border-t border-[var(--line)] px-3.5 py-2.5">
-                          {renderPrice('no')}
-                          {renderPrice('yes')}
-                        </div>
-                      )}
+                      <div className="divide-y divide-[var(--line)]/70">
+                        {renderTeamRow(away, 'no', game.away_score)}
+                        {renderTeamRow(home, 'yes', game.home_score)}
+                      </div>
                       <div className="flex items-center justify-between border-t border-[var(--line)]/70 px-3.5 py-2 text-[10px] text-[var(--muted)]">
-                        <span>{final
-                          ? `${localizedText(locale, 'Final score', 'Score final', 'Amanota ya nyuma')}: ${game.away_score ?? '—'}–${game.home_score ?? '—'}`
-                          : game.market
-                            ? `${localizedText(locale, 'Volume', 'Volume', 'Ingano')}: ${game.market.volume.toLocaleString('en-US')} ${localizedText(locale, 'contracts', 'contrats', 'amasezerano')}`
-                            : game.market_draft
-                              ? localizedText(locale, 'Market awaiting publication', 'Marché en attente de publication', 'Isoko ritegereje gutangazwa')
-                              : localizedText(locale, 'Market not published', 'Marché non publié', 'Isoko ntiratangazwa')}</span>
+                        <span>{localizedText(locale, 'Volume', 'Volume', 'Ingano')}:
+                          {' '}{game.market.volume.toLocaleString('en-US')} {localizedText(locale, 'contracts', 'contrats', 'amasezerano')}</span>
                         {live && game.freshness === 'stale' && (
-                          <span className="font-bold text-[var(--no)]">{localizedText(locale, 'Trading paused · stale', 'Trading suspendu · obsolète', 'Ubucuruzi burahagaze')}</span>
+                          <span className="font-bold text-[var(--no)]">
+                            {localizedText(locale, 'Trading paused · stale', 'Trading suspendu · obsolète', 'Ubucuruzi burahagaze')}
+                          </span>
                         )}
-                        {live && game.freshness !== 'stale' && game.market?.status === 'paused' && (
+                        {live && game.freshness !== 'stale' && game.market.status === 'paused' && (
                           <span className="font-bold text-[var(--no)]">
                             {/(?:overtime|\bot\b)/i.test(game.status_text ?? '')
                               ? localizedText(locale, 'Trading closed in overtime', 'Trading fermé en prolongation', 'Ubucuruzi bwahagaritswe mu minota y’inyongera')

@@ -34,6 +34,7 @@ import {
   translate,
   type Locale,
 } from './i18n';
+import type { BackendPortfolioResponse } from './api/contracts';
 import type {
   ActiveRoute,
   AlertDirection,
@@ -98,6 +99,7 @@ function authPathForMode(mode: AuthPageMode): string {
 
 export default function App() {
   const [state, setState] = useState<ExchangeState>(() => loadState());
+  const [backendPortfolio, setBackendPortfolio] = useState<BackendPortfolioResponse | null>(null);
   const [locale, setLocale] = useState<Locale>(() => {
     const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
     if (saved === 'rw' || saved === 'en' || saved === 'fr') return saved;
@@ -504,6 +506,8 @@ export default function App() {
     const me = await services.core.getMe();
     if (me.ok && me.data) {
       const d = me.data;
+      const portfolio = await services.core.getPortfolio();
+      setBackendPortfolio(portfolio.ok && portfolio.data ? portfolio.data : null);
       setState((prev) => ({
         ...prev,
         user: {
@@ -527,9 +531,10 @@ export default function App() {
   useEffect(() => {
     if (services.core.kind !== 'backend') return;
     let active = true;
-    void services.core.getMe().then((me) => {
+    void Promise.all([services.core.getMe(), services.core.getPortfolio()]).then(([me, portfolio]) => {
       if (!active || !me.ok || !me.data) return;
       const d = me.data;
+      setBackendPortfolio(portfolio.ok && portfolio.data ? portfolio.data : null);
       setState((prev) => ({
         ...prev,
         user: {
@@ -626,6 +631,7 @@ export default function App() {
     if (services.core.kind === 'backend') {
       await services.core.logout();
     }
+    setBackendPortfolio(null);
     setState((prev) => signOutAccount(prev));
     showToast(translate(locale, 'auth.signedOut'));
     if (navigateToSignOutPage) {
@@ -1041,6 +1047,7 @@ export default function App() {
                   setTicketState({ market, side, mode: 'cashout' })
                 }
                 onBrowseMarkets={() => setRoute({ view: 'home' })}
+                backendPortfolio={backendPortfolio}
               />
             )}
 

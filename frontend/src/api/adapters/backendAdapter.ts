@@ -729,7 +729,10 @@ export class BackendAdapter implements ExchangeApiAdapter {
     maxLoss: number;
   }) {
     try {
-      return ok(await this.http.post<{ published: Array<{ game_id: number; market_id: number }> }>(
+      return ok(await this.http.post<{
+        published: Array<{ game_id: number; market_id: number }>;
+        updated: Array<{ game_id: number; market_id: number }>;
+      }>(
         '/api/admin/nba/markets/publish',
         {
           game_ids: input.gameIds,

@@ -103,10 +103,12 @@ def test_game_market_trading_requires_fresh_and_open_game_state(app, tmp_path):
     assert overtime.status_code == 403
 
 
-def test_admin_bulk_publishes_priced_game_market_and_quotes_are_book_backed(app, tmp_path):
+def test_upcoming_game_auto_publishes_at_50_and_admin_price_change_quotes_and_trades(app, tmp_path):
     admin = client(app, "250781234988")
     make_admin(admin, tmp_path, "250781234988")
+    user = client(app, "250781234989")
     con = db.connect(str(tmp_path / "api.db"))
+    con.execute("UPDATE meta SET value='1' WHERE key='liquidity_bot_enabled'")
     game_id = con.execute(
         "INSERT INTO games "
         "(sport,league,provider_ref,status,status_text,home_score,away_score,"
@@ -122,20 +124,22 @@ def test_admin_bulk_publishes_priced_game_market_and_quotes_are_book_backed(app,
     listed = admin.get("/api/admin/nba/markets")
     assert listed.status_code == 200
     item = next(row for row in listed.json() if row["game_id"] == game_id)
-    assert item["market_status"] == "draft"
+    assert item["market_status"] == "open"
+    assert item["fair_price"] == 50
+    assert item["home_team_name"] == "Houston Rockets"
+    assert item["away_team_name"] == "Oklahoma City Thunder"
+    assert item["start_time"]
 
-    published = admin.post("/api/admin/nba/markets/publish", json={
+    updated = admin.post("/api/admin/nba/markets/publish", json={
         "game_ids": [game_id],
         "fair_price": 60,
         "spread": 10,
         "size": 2,
-        "inventory_cap": 10,
-        "max_loss": 10000,
+        "inventory_cap": 2,
+        "max_loss": 200,
     })
-    assert published.status_code == 200, published.text
-    market_id = published.json()["published"][0]["market_id"]
-    enabled = admin.post("/api/admin/liquidity/kill", json={"enabled": True})
-    assert enabled.status_code == 200
+    assert updated.status_code == 200, updated.text
+    market_id = updated.json()["updated"][0]["market_id"]
 
     game = next(
         row for row in admin.get("/api/nba/games").json()["games"]
@@ -144,6 +148,67 @@ def test_admin_bulk_publishes_priced_game_market_and_quotes_are_book_backed(app,
     assert game["market"]["id"] == market_id
     assert game["market"]["ask_yes"] == 65
     assert game["market"]["ask_no"] == 45
+    bought = user.post("/api/quick-bets", json={
+        "market_id": market_id, "side": "yes", "amount": 500, "max_price": 65,
+    })
+    assert bought.status_code == 200, bought.text
+    assert bought.json()["filled"] > 0
+    portfolio = user.get("/api/portfolio")
+    assert portfolio.status_code == 200
+    position = next(item for item in portfolio.json()["positions"]
+                    if item["id"] == market_id)
+    assert position["yes"] == bought.json()["filled"]
+    assert any(entry["kind"] == "trade" for entry in portfolio.json()["history"])
+
+
+def test_started_game_is_never_auto_published_and_admin_gets_block_reason(app, tmp_path):
+    admin = client(app, "250781234988")
+    make_admin(admin, tmp_path, "250781234988")
+    con = db.connect(str(tmp_path / "api.db"))
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+        "start_time,home_team_name,away_team_name,last_updated,freshness,updated,live_minute) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association", "started-test",
+         "live", "4th quarter", "40", "42",
+         time.time() - 300, "Houston Rockets", "Oklahoma City Thunder",
+         time.time(), "fresh", time.time(), None)).lastrowid
+    con.commit()
+    con.close()
+
+    listed = admin.get("/api/admin/nba/markets")
+    item = next(row for row in listed.json() if row["game_id"] == game_id)
+    assert item["market_status"] == "draft"
+    assert "Q4 clock is unavailable" in item["publish_reason"]
+    rejected = admin.post("/api/admin/nba/markets/publish", json={
+        "game_ids": [game_id], "fair_price": 50, "spread": 10,
+        "size": 2, "inventory_cap": 2, "max_loss": 200,
+    })
+    assert rejected.status_code == 409
+    assert "q4" in rejected.json()["detail"].lower()
+
+
+def test_admin_nba_list_recovers_teams_from_provider_slug(app, tmp_path):
+    admin = client(app, "250781234988")
+    make_admin(admin, tmp_path, "250781234988")
+    con = db.connect(str(tmp_path / "api.db"))
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,start_time,last_updated,freshness,updated) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association",
+         "/basketball/match/boston-celtics-vs-new-york-knicks/",
+         "upcoming", "Scheduled", time.time() + 3600, time.time(), "fresh", time.time())
+    ).lastrowid
+    con.commit()
+    con.close()
+
+    item = next(row for row in admin.get("/api/admin/nba/markets").json()
+                if row["game_id"] == game_id)
+    assert item["away_team_name"] == "Boston Celtics"
+    assert item["home_team_name"] == "New York Knicks"
+    assert item["market_status"] == "open"
 
 
 def test_live_game_uses_lower_server_enforced_position_limit(app, tmp_path):

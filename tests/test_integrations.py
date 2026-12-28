@@ -511,7 +511,7 @@ def test_lifespan_scheduler_polls_live_every_20_seconds(tmp_path, monkeypatch):
     assert game["live_minute"] == "04:52"
     assert full_run["requests_used"] == 10
     assert source["requests_used_today"] == 11
-    assert fixture_game["market_status"] == "draft"
+    assert fixture_game["market_status"] == "open"
 
 
 

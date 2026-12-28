@@ -93,6 +93,8 @@ export interface BackendAdminNbaGame {
   market_id: number | null;
   market_status: ExtendedMarketStatus | null;
   market_title: string | null;
+  fair_price: number | null;
+  publish_reason: string;
 }
 
 export type ExtendedMarketStatus =
@@ -267,6 +269,7 @@ export interface BackendPortfolioResponse {
       determination: BackendDetermination | null;
     }
   >;
+  history: Array<{ id: number; amount: number; kind: string; created: number }>;
 }
 
 export interface BackendNotificationRecord {

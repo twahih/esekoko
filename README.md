@@ -40,6 +40,16 @@ Tests: `python -m pytest`
   risk is shown as remaining headroom. The global kill switch cancels its open
   orders. The bot cannot be enabled in real mode.
 
+## NBA game markets
+- SportScore sync creates one Yes/No winner market per eligible game. Future
+  scheduled games auto-publish at a fair price of RWF 50; games first seen after
+  tip-off are never auto-published.
+- The play-money market maker provides quotes only while its global switch is on.
+  Admins can update an open game's fair price from the NBA market list; updates are
+  blocked when the live-data or game-clock trading gates are closed.
+- The market's Yes outcome is the home team winning, including overtime. The API
+  enforces the live-game trading limits regardless of the interface.
+
 ## Market lifecycle and settlement
 
 - New admin markets start as drafts. Schedule them with an opening and closing time;

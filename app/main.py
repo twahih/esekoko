@@ -572,22 +572,44 @@ def create_app(settings=None):
                 parsed = parsed.replace(tzinfo=dt.timezone.utc)
             return parsed.timestamp()
 
+    def game_team_names(game):
+        home = (game["home_team_name"] or "").strip()
+        away = (game["away_team_name"] or "").strip()
+        if home and away:
+            return home, away
+        slug = re.sub(r"\.html$", "", str(game["provider_ref"] or "").rstrip("/").split("/")[-1])
+        matchup = slug.split("-vs-")
+        if len(matchup) != 2:
+            return home or None, away or None
+
+        def display_name(value):
+            return " ".join(
+                word.upper() if len(word) <= 2 else word.capitalize()
+                for word in value.split("-") if word
+            )
+
+        parsed_away, parsed_home = map(display_name, matchup)
+        return home or parsed_home or None, away or parsed_away or None
+
     def ensure_game_market_draft(con, game_id):
         game = con.execute(
             "SELECT * FROM games WHERE id=? AND sport='basketball' "
             "AND league='national-basketball-association'", (game_id,)).fetchone()
         if not game or game["status"] not in ("upcoming", "scheduled", "live"):
             return None
+        home, away = game_team_names(game)
+        if not home or not away:
+            return None
         linked = con.execute(
             "SELECT market_id FROM market_links WHERE entity_type='game' AND entity_id=? "
             "ORDER BY id LIMIT 1", (game_id,)).fetchone()
         if linked:
-            return linked["market_id"]
+            market_id = linked["market_id"]
+            auto_publish_nba_market(con, game, market_id)
+            return market_id
         start = game_timestamp(game["start_time"])
         if start is None:
             return None
-        home = game["home_team_name"] or "Home team"
-        away = game["away_team_name"] or "Away team"
         title = f"Will {home} beat {away}?"
         rules = (
             f"YES if {home} has a higher final score than {away}, including overtime, "
@@ -612,7 +634,32 @@ def create_app(settings=None):
             "VALUES (?,'game',?,'home')", (market_id, game_id))
         lifecycle.audit(con, market_id, "nba-game-market-drafted", None, "draft",
                         details={"game_id": game_id, "provider_ref": game["provider_ref"]})
+        auto_publish_nba_market(con, game, market_id)
         return market_id
+
+    def auto_publish_nba_market(con, game, market_id, now=None):
+        now = time.time() if now is None else now
+        start = game_timestamp(game["start_time"])
+        if s.mode != "play" or game["status"] not in ("upcoming", "scheduled") \
+                or start is None or start <= now:
+            return False
+        market = con.execute(
+            "SELECT status FROM markets WHERE id=?", (market_id,)).fetchone()
+        if not market or market["status"] != "draft":
+            return False
+        configure_nba_market_maker(
+            con, market_id, 50, spread=10, size=2, inventory_cap=2, max_loss=200)
+        con.execute("UPDATE markets SET status='open' WHERE id=? AND status='draft'",
+                    (market_id,))
+        lifecycle.audit(
+            con, market_id, "nba-game-market-auto-published", "draft", "open",
+            details={"game_id": game["id"], "fair_price": 50,
+                     "start_time": game["start_time"]})
+        enabled = con.execute(
+            "SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
+        if enabled and enabled["value"] == "1":
+            engine.refresh_liquidity(con, market_id, s.fee_per_contract)
+        return True
 
     def close_or_pause_game_market(con, game_id, now=None):
         now = time.time() if now is None else now
@@ -1137,7 +1184,8 @@ def create_app(settings=None):
         con = db.connect(s.db_path)
         try:
             rows = con.execute(
-                "SELECT * FROM games WHERE sport='basketball' ORDER BY start_time,id").fetchall()
+                "SELECT * FROM games WHERE sport='basketball' "
+                "AND league='national-basketball-association' ORDER BY start_time,id").fetchall()
             games = []
             now = time.time()
             for row in rows:
@@ -1177,7 +1225,8 @@ def create_app(settings=None):
         con = db.connect(s.db_path)
         try:
             row = con.execute(
-                "SELECT * FROM games WHERE id=? AND sport='basketball'", (game_id,)).fetchone()
+                "SELECT * FROM games WHERE id=? AND sport='basketball' "
+                "AND league='national-basketball-association'", (game_id,)).fetchone()
             if not row:
                 raise HTTPException(404, "No such NBA game")
             age = time.time() - (row["last_updated"] or 0)
@@ -1609,7 +1658,7 @@ def create_app(settings=None):
         if user["is_admin"]:
             return {
                 "balance": 0, "available": 0, "value": 0, "profit_loss": 0,
-                "positions": [], "orders": [], "settled": [],
+                "positions": [], "orders": [], "settled": [], "history": [],
             }
         position_rows = con.execute(
             "SELECT p.*,m.* FROM positions p JOIN markets m ON m.id=p.market_id "
@@ -1686,6 +1735,11 @@ def create_app(settings=None):
             "WHERE o.user_id=? AND o.status='open' ORDER BY o.id DESC",
             (uid,),
         ).fetchall()
+        history = con.execute(
+            "SELECT id,amount,kind,created FROM ledger "
+            "WHERE user_id=? AND account='user' ORDER BY id DESC LIMIT 40",
+            (uid,),
+        ).fetchall()
         profit_loss = sum(market_flows.values()) + marked_value
         return {
             "balance": user["balance"],
@@ -1695,6 +1749,7 @@ def create_app(settings=None):
             "positions": positions,
             "orders": [dict(row) for row in orders],
             "settled": settled,
+            "history": [dict(row) for row in history],
         }
 
     @app.get("/api/notifications")
@@ -3365,6 +3420,42 @@ def create_app(settings=None):
              hash_password(secrets.token_urlsafe(32)), 0, time.time())
         ).lastrowid
 
+    def configure_nba_market_maker(
+            con, market_id, fair_price, spread=None, size=None,
+            inventory_cap=None, max_loss=None):
+        maker = con.execute(
+            "SELECT * FROM market_makers WHERE market_id=?", (market_id,)).fetchone()
+        if maker:
+            spread = maker["spread"] if spread is None else spread
+            size = maker["size"] if size is None else size
+            inventory_cap = maker["inventory_cap"] if inventory_cap is None else inventory_cap
+            max_loss = maker["max_loss"] if max_loss is None else max_loss
+        else:
+            spread = 10 if spread is None else spread
+            size = 2 if size is None else size
+            inventory_cap = 2 if inventory_cap is None else inventory_cap
+            max_loss = 200 if max_loss is None else max_loss
+        maker_id = ensure_maker_user(con)
+        con.execute(
+            "INSERT INTO market_makers "
+            "(market_id,user_id,fair_price,spread,size,inventory_cap,max_loss) "
+            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(market_id) DO UPDATE SET "
+            "user_id=excluded.user_id,fair_price=excluded.fair_price,"
+            "spread=excluded.spread,size=excluded.size,"
+            "inventory_cap=excluded.inventory_cap,max_loss=excluded.max_loss",
+            (market_id, maker_id, fair_price, spread, size, inventory_cap, max_loss))
+        required = con.execute(
+            "SELECT COALESCE(SUM(max_loss + inventory_cap * 100),0) "
+            "FROM market_makers").fetchone()[0]
+        balance = con.execute(
+            "SELECT balance FROM users WHERE id=?", (maker_id,)).fetchone()[0]
+        if balance < required:
+            db.post(con, required - balance, "liquidity-funding",
+                    user_id=maker_id, ref="play-mode-maker-bankroll")
+            db.post(con, -(required - balance), "liquidity-funding",
+                    account="external", ref="play-mode-maker-bankroll")
+        return maker_id
+
     @app.get("/api/admin/nba/markets")
     def admin_nba_markets(user=Depends(admin_roles(
             "owner", "market_creator", "resolver", "read_only")), con=Depends(conn)):
@@ -3376,22 +3467,44 @@ def create_app(settings=None):
             for game in games:
                 ensure_game_market_draft(con, game["id"])
         rows = con.execute(
-            "SELECT g.*,m.id AS market_id,m.status AS market_status,m.title AS market_title "
+            "SELECT g.*,m.id AS market_id,m.status AS market_status,m.title AS market_title,"
+            "mm.fair_price "
             "FROM games g LEFT JOIN market_links ml ON ml.entity_type='game' "
             "AND ml.entity_id=g.id LEFT JOIN markets m ON m.id=ml.market_id "
+            "LEFT JOIN market_makers mm ON mm.market_id=m.id "
             "WHERE g.sport='basketball' AND g.league='national-basketball-association' "
             "ORDER BY g.start_time,g.id").fetchall()
-        return [{
-            "game_id": row["id"], "provider_ref": row["provider_ref"],
-            "home_team_name": row["home_team_name"],
-            "away_team_name": row["away_team_name"],
-            "home_score": row["home_score"], "away_score": row["away_score"],
-            "status": row["status"], "status_text": row["status_text"],
-            "live_minute": row["live_minute"], "start_time": row["start_time"],
-            "last_updated": row["last_updated"],
-            "market_id": row["market_id"], "market_status": row["market_status"],
-            "market_title": row["market_title"],
-        } for row in rows]
+        games = []
+        for row in rows:
+            home, away = game_team_names(row)
+            start = game_timestamp(row["start_time"])
+            if not home or not away:
+                reason = "Team names are not available from SportScore."
+            elif start is None:
+                reason = "Scheduled date and time are not available."
+            elif row["status"] in ("finished", "final"):
+                reason = "The game has finished."
+            elif row["status"] == "live" and row["market_id"] \
+                    and not engine.nba_game_quote_allowed(con, row["market_id"]):
+                reason = "Live trading is blocked: the data is stale, overtime has started, or the Q4 clock is unavailable/under two minutes."
+            elif row["market_status"] in ("open", "paused"):
+                reason = "Published; the fair price can be changed."
+            elif row["market_status"] == "draft":
+                reason = "Draft is ready to publish."
+            else:
+                reason = "No market draft could be created."
+            games.append({
+                "game_id": row["id"], "provider_ref": row["provider_ref"],
+                "home_team_name": home, "away_team_name": away,
+                "home_score": row["home_score"], "away_score": row["away_score"],
+                "status": row["status"], "status_text": row["status_text"],
+                "live_minute": row["live_minute"], "start_time": row["start_time"],
+                "last_updated": row["last_updated"],
+                "market_id": row["market_id"], "market_status": row["market_status"],
+                "market_title": row["market_title"], "fair_price": row["fair_price"],
+                "publish_reason": reason,
+            })
+        return games
 
     @app.post("/api/admin/nba/markets/publish")
     def publish_nba_markets(body: BulkGamePublish,
@@ -3406,8 +3519,8 @@ def create_app(settings=None):
         if len(set(body.game_ids)) != len(body.game_ids):
             raise HTTPException(422, "A game can appear only once in a publish batch")
         published = []
+        updated = []
         with db.tx(con):
-            maker_id = ensure_maker_user(con)
             for game_id in body.game_ids:
                 game = con.execute(
                     "SELECT * FROM games WHERE id=? AND sport='basketball' "
@@ -3418,44 +3531,48 @@ def create_app(settings=None):
                 market = con.execute(
                     "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone() \
                     if market_id else None
-                if not market or market["status"] != "draft":
+                if not market or market["status"] not in ("draft", "open", "paused"):
                     raise HTTPException(
-                        409, "Every selected game must have an unpublished draft market")
+                        409, "Every selected game needs a draft or an editable published market")
+                start = game_timestamp(game["start_time"])
+                if market["status"] == "draft" and game["status"] != "live" \
+                        and (start is None or start <= time.time()):
+                    raise HTTPException(
+                        409, "The game's scheduled start has passed; wait for live confirmation")
                 if game["status"] == "live" and not engine.nba_game_quote_allowed(con, market_id):
-                    raise HTTPException(409, "Live data is stale or trading is closed for this game")
-                con.execute(
-                    "UPDATE markets SET status='open' WHERE id=? AND status='draft'",
-                    (market_id,))
-                lifecycle.audit(con, market_id, "nba-game-market-published",
-                                "draft", "open", user["id"],
-                                {"game_id": game_id, "fair_price": body.fair_price,
-                                 "spread": body.spread})
-                con.execute(
-                    "INSERT INTO market_makers "
-                    "(market_id,user_id,fair_price,spread,size,inventory_cap,max_loss) "
-                    "VALUES (?,?,?,?,?,?,?) ON CONFLICT(market_id) DO UPDATE SET "
-                    "user_id=excluded.user_id,fair_price=excluded.fair_price,"
-                    "spread=excluded.spread,size=excluded.size,"
-                    "inventory_cap=excluded.inventory_cap,max_loss=excluded.max_loss",
-                    (market_id, maker_id, body.fair_price, body.spread, body.size,
-                     body.inventory_cap, body.max_loss))
-                published.append({"game_id": game_id, "market_id": market_id})
-            required = con.execute(
-                "SELECT COALESCE(SUM(max_loss + inventory_cap * 100),0) "
-                "FROM market_makers").fetchone()[0]
-            balance = con.execute(
-                "SELECT balance FROM users WHERE id=?", (maker_id,)).fetchone()[0]
-            if balance < required:
-                db.post(con, required - balance, "liquidity-funding",
-                        user_id=maker_id, ref="play-mode-maker-bankroll")
-                db.post(con, -(required - balance), "liquidity-funding",
-                        account="external", ref="play-mode-maker-bankroll")
+                    raise HTTPException(
+                        409, "Live data is stale, overtime has started, or the Q4 clock is unavailable/under two minutes")
+                previous = con.execute(
+                    "SELECT fair_price FROM market_makers WHERE market_id=?",
+                    (market_id,)).fetchone()
+                configure_nba_market_maker(
+                    con, market_id, body.fair_price,
+                    spread=body.spread if market["status"] == "draft" else None,
+                    size=body.size if market["status"] == "draft" else None,
+                    inventory_cap=(body.inventory_cap if market["status"] == "draft" else None),
+                    max_loss=body.max_loss if market["status"] == "draft" else None)
+                if market["status"] == "draft":
+                    con.execute(
+                        "UPDATE markets SET status='open' WHERE id=? AND status='draft'",
+                        (market_id,))
+                    lifecycle.audit(con, market_id, "nba-game-market-published",
+                                    "draft", "open", user["id"],
+                                    {"game_id": game_id, "fair_price": body.fair_price})
+                    published.append({"game_id": game_id, "market_id": market_id})
+                else:
+                    lifecycle.audit(con, market_id, "nba-game-market-price-updated",
+                                    market["status"], market["status"], user["id"],
+                                    {"game_id": game_id,
+                                     "previous_fair_price": previous["fair_price"]
+                                     if previous else None,
+                                     "fair_price": body.fair_price})
+                    updated.append({"game_id": game_id, "market_id": market_id})
             enabled = con.execute(
                 "SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
             if enabled and enabled["value"] == "1":
-                for item in published:
+                for item in published + updated:
                     engine.refresh_liquidity(con, item["market_id"], s.fee_per_contract)
-        return {"published": published}
+        return {"published": published, "updated": updated}
 
     @app.post("/api/admin/nba/live-risk")
     def set_nba_live_position_limit(body: LivePositionCap,
