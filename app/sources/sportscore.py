@@ -42,24 +42,26 @@ def _get(url: str, timeout: float = 12.0, retries: int = 3):
     raise RuntimeError("SportScore request failed")
 
 
-def fixtures(date: str, competition_slug: str):
+def fixtures(date: str, competition_slug: str, retries: int = 3):
     return _get(
         f"{BASE_URL}/api/v1/fixtures/?sport=basketball&date={date}"
-        f"&competition={competition_slug}"
+        f"&competition={competition_slug}",
+        retries=retries,
     )
 
 
 def live():
-    return _get(f"{BASE_URL}/api/v1/basketball/live/")
+    return _get(f"{BASE_URL}/api/v1/basketball/live/", retries=1)
 
 
 def detail(slug: str):
     return _get(f"{BASE_URL}/api/v1/match/?sport=basketball&slug={slug}")
 
 
-def standings(competition_slug: str):
+def standings(competition_slug: str, retries: int = 3):
     return _get(
-        f"{BASE_URL}/api/v1/standings/?sport=basketball&slug={competition_slug}"
+        f"{BASE_URL}/api/v1/standings/?sport=basketball&slug={competition_slug}",
+        retries=retries,
     )
 
 
@@ -83,6 +85,9 @@ def normalize_matches(payload):
             "status": match.get("status") or "unknown",
             "status_text": match.get("status_text"),
             "start_time": match.get("time"),
+            "live_minute": match.get("live_minute"),
+            "periods": match.get("periods"),
+            "competition_slug": match.get("competition_slug"),
         })
     return records
 
@@ -101,6 +106,7 @@ def normalize_detail(payload):
         "status": match.get("status") or "unknown",
         "status_text": match.get("status_text"),
         "start_time": match.get("time"),
+        "live_minute": match.get("live_minute"),
         "venue": match.get("venue"),
         "periods": match.get("periods"),
         "box_score": match.get("box_score"),

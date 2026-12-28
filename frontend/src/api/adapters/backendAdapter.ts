@@ -22,6 +22,7 @@ import type {
   BackendAdminAudit,
   BackendAdminDashboard,
   BackendAdminFinance,
+  BackendAdminNbaGame,
   BackendAdminOverview,
   BackendAdminRisk,
   BackendAdminSettings,
@@ -38,6 +39,7 @@ import type {
   BackendLiquidityStatus,
   BackendMarketDetail,
   BackendMarketSummary,
+  BackendDetermination,
   BackendMeResponse,
   BackendNotificationRecord,
   BackendPortfolioResponse,
@@ -705,6 +707,79 @@ export class BackendAdapter implements ExchangeApiAdapter {
   async adminListMarkets() {
     try {
       return ok(await this.http.get<BackendMarketSummary[]>('/api/admin/markets'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminNbaMarkets() {
+    try {
+      return ok(await this.http.get<BackendAdminNbaGame[]>('/api/admin/nba/markets'));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminPublishNbaMarkets(input: {
+    gameIds: number[];
+    fairPrice: number;
+    spread: number;
+    size: number;
+    inventoryCap: number;
+    maxLoss: number;
+  }) {
+    try {
+      return ok(await this.http.post<{ published: Array<{ game_id: number; market_id: number }> }>(
+        '/api/admin/nba/markets/publish',
+        {
+          game_ids: input.gameIds,
+          fair_price: input.fairPrice,
+          spread: input.spread,
+          size: input.size,
+          inventory_cap: input.inventoryCap,
+          max_loss: input.maxLoss,
+        }
+      ));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminSetNbaLivePositionLimit(positionLimit: number) {
+    try {
+      return ok(await this.http.post<{ position_limit: number }>(
+        '/api/admin/nba/live-risk', { position_limit: positionLimit }
+      ));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminPendingDeterminations() {
+    try {
+      return ok(await this.http.get<BackendDetermination[]>(
+        '/api/admin/determinations/pending'
+      ));
+    } catch (err) {
+      return wrapError(err);
+    }
+  }
+
+  async adminApproveDeterminationsBulk(items: Array<{
+    marketId: number;
+    determinationId: number;
+  }>) {
+    try {
+      return ok(await this.http.post<{ approved: Array<{
+        market_id: number;
+        determination_id: number;
+        dispute_until: number;
+      }> }>('/api/admin/determinations/approve-bulk', {
+        items: items.map((item) => ({
+          market_id: item.marketId,
+          determination_id: item.determinationId,
+        })),
+      }));
     } catch (err) {
       return wrapError(err);
     }

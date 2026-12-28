@@ -30,6 +30,7 @@ import {
 } from '../sports/leaguesData';
 import type { NbaTicketSelection } from '../sports/nbaTypes';
 import type { ExchangeState, Market, OrderResult, Side } from '../types';
+import type { ExchangeApiAdapter } from '../api/contracts';
 import { BetTicket } from './BetTicket';
 import { CategoryIcon } from './CategoryIcon';
 import { FeaturedCarousel, type FeaturedSlide } from './FeaturedCarousel';
@@ -67,6 +68,9 @@ interface HomeViewProps {
   onGoToSuggestions: () => void;
   onOpenAuth: () => void;
   onNotify?: (msg: string) => void;
+  api: ExchangeApiAdapter;
+  backendEnabled: boolean;
+  onRefreshBackendUser: () => Promise<void>;
 }
 
 const SECTION_ORDER = ['Economy', 'Weather & farming', 'Finance', 'Companies', 'Sports'] as const;
@@ -100,6 +104,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onGoToSuggestions,
   onOpenAuth,
   onNotify,
+  api,
+  backendEnabled,
+  onRefreshBackendUser,
 }) => {
   const [sort, setSort] = useState<MarketSort>('trending');
   const [subFilterId, setSubFilterId] = useState<string>('all');
@@ -1136,7 +1143,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           {/* CENTER SPORTS COLUMN */}
           {sportsLeagueId === 'nba' ? (
-            <NbaHubView locale={locale} />
+            <NbaHubView
+              locale={locale}
+              api={api}
+              backendEnabled={backendEnabled}
+              isAdmin={state.user.isAdmin}
+              availableCash={availableCash}
+              onRefreshBackendUser={onRefreshBackendUser}
+              onNotify={onNotify}
+            />
           ) : sportsLeagueId !== 'rpl' ? (
             <LeagueHubView
               leagueId={sportsLeagueId}

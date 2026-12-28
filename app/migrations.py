@@ -204,6 +204,13 @@ def nba_team_names(con):
             con.execute(f"ALTER TABLE games ADD COLUMN {name} TEXT")
 
 
+@migration(8, "nba-live-clock")
+def nba_live_clock(con):
+    columns = {row["name"] for row in con.execute("PRAGMA table_info(games)").fetchall()}
+    if "live_minute" not in columns:
+        con.execute("ALTER TABLE games ADD COLUMN live_minute TEXT")
+
+
 def run(con):
     con.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations "

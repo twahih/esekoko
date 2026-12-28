@@ -1710,6 +1710,7 @@ export class MockAdapter implements ExchangeApiAdapter {
       emergency_stop: this.ops.emergencyStop,
       liquidity_enabled: this.ops.liquidityEnabled,
       logos_enabled: true,
+      nba_live_position_limit: 100,
     });
   }
 

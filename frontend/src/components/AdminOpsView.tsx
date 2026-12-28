@@ -30,6 +30,7 @@ import type {
   BackendAdminAudit,
   BackendAdminDashboard,
   BackendAdminFinance,
+  BackendAdminNbaGame,
   BackendAdminOverview,
   BackendAdminRisk,
   BackendAdminSettings,
@@ -40,6 +41,7 @@ import type {
   BackendConnectorInstance,
   BackendConnectorProposal,
   BackendConnectorRun,
+  BackendDetermination,
   BackendLiquidityStatus,
   BackendMarketSummary,
   BackendWebhookRecord,
@@ -158,6 +160,16 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   const [liqSize, setLiqSize] = useState(40);
   const [liqCap, setLiqCap] = useState(500);
   const [liqMaxLoss, setLiqMaxLoss] = useState(25000);
+  const [nbaGames, setNbaGames] = useState<BackendAdminNbaGame[]>([]);
+  const [selectedNbaGames, setSelectedNbaGames] = useState<number[]>([]);
+  const [nbaFairPrice, setNbaFairPrice] = useState('');
+  const [nbaSpread, setNbaSpread] = useState('10');
+  const [nbaQuoteSize, setNbaQuoteSize] = useState('25');
+  const [nbaInventoryCap, setNbaInventoryCap] = useState('250');
+  const [nbaMaxLoss, setNbaMaxLoss] = useState('25000');
+  const [nbaLivePositionLimit, setNbaLivePositionLimit] = useState('100');
+  const [pendingDeterminations, setPendingDeterminations] = useState<BackendDetermination[]>([]);
+  const [selectedDeterminations, setSelectedDeterminations] = useState<number[]>([]);
 
   // Integrations, Webhooks, API Keys & 2FA
   const [totpSecret, setTotpSecret] = useState<{ secret: string; uri: string } | null>(null);
@@ -235,6 +247,17 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       }
     }
     if (liqRes.ok && liqRes.data) setLiquidity(liqRes.data);
+    if (services.core.kind === 'backend') {
+      const [nbaRes, pendingRes] = await Promise.all([
+        services.backend.adminNbaMarkets(),
+        services.backend.adminPendingDeterminations(),
+      ]);
+      if (nbaRes.ok && nbaRes.data) setNbaGames(nbaRes.data);
+      if (pendingRes.ok && pendingRes.data) setPendingDeterminations(pendingRes.data);
+    }
+    if (setRes.ok && setRes.data) {
+      setNbaLivePositionLimit(String(setRes.data.nba_live_position_limit));
+    }
     setLoading(false);
   }, [services, state.user.signedIn, state.user.isAdmin, selectedMarketId]);
 
@@ -415,6 +438,17 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
   ];
 
   const selectedMarket = markets.find((m) => m.id === selectedMarketId) ?? null;
+  const eligibleNbaGames = nbaGames.filter(
+    (game) => (game.status === 'upcoming' || game.status === 'scheduled' || game.status === 'live')
+      && game.market_status === 'draft'
+  );
+  const nbaMarketInputs = [
+    { label: 'Yes fair price', value: nbaFairPrice, onChange: setNbaFairPrice, placeholder: '2–98' },
+    { label: 'Spread', value: nbaSpread, onChange: setNbaSpread, placeholder: '2–98' },
+    { label: 'Quote size', value: nbaQuoteSize, onChange: setNbaQuoteSize, placeholder: '1+' },
+    { label: 'Inventory cap', value: nbaInventoryCap, onChange: setNbaInventoryCap, placeholder: '1+' },
+    { label: 'Maximum loss (RWF)', value: nbaMaxLoss, onChange: setNbaMaxLoss, placeholder: '1+' },
+  ];
 
   if (totpEnabled === false) {
     return (
@@ -688,6 +722,107 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       {/* 2. MARKETS & LIFECYCLE */}
       {tab === 'markets' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.2fr_1fr]">
+          <section className="space-y-4 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5 lg:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-extrabold text-[var(--text)]">NBA game markets</h2>
+                <p className="mt-1 max-w-3xl text-xs leading-relaxed text-[var(--muted)]">
+                  Connected upcoming/live games receive one draft each. Publishing requires an
+                  explicit Yes fair price; Yes resolves to the home team. Quotes use the standard
+                  funded maker and will not use a generated default price.
+                </p>
+              </div>
+              <button type="button" onClick={() => void loadAll()}
+                className="h-8 rounded-[7px] border border-[var(--line)] px-3 text-xs font-bold hover:bg-[var(--field)]">
+                Refresh games
+              </button>
+            </div>
+
+            {eligibleNbaGames.length > 0 ? (
+              <div className="max-h-52 space-y-1 overflow-y-auto rounded-[8px] border border-[var(--line)] p-2">
+                {eligibleNbaGames.map((game) => (
+                  <label key={game.game_id}
+                    className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2 py-1.5 text-xs hover:bg-[var(--field)]">
+                    <input type="checkbox" checked={selectedNbaGames.includes(game.game_id)}
+                      onChange={() => setSelectedNbaGames((previous) =>
+                        previous.includes(game.game_id)
+                          ? previous.filter((id) => id !== game.game_id)
+                          : [...previous, game.game_id]
+                      )} />
+                    <span className="min-w-0 flex-1 truncate font-semibold text-[var(--text)]">
+                      {game.away_team_name} @ {game.home_team_name}
+                    </span>
+                    <span className="shrink-0 text-[var(--muted)]">
+                      {game.status_text || game.status} · Draft
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-[8px] bg-[var(--surface-subtle)] px-3 py-4 text-xs text-[var(--muted)]">
+                No connected NBA draft markets are waiting to be published.
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              {nbaMarketInputs.map((input) => (
+                <label key={input.label} className="space-y-1 text-[10px] font-bold text-[var(--muted)]">
+                  {input.label}
+                  <input type="number" min="1" value={input.value}
+                    onChange={(event) => input.onChange(event.target.value)}
+                    placeholder={input.placeholder}
+                    className="h-9 w-full rounded-[7px] border border-[var(--line)] bg-[var(--field)] px-2 text-xs text-[var(--text)]" />
+                </label>
+              ))}
+              <div className="flex items-end">
+                <button type="button"
+                  disabled={!selectedNbaGames.length || !Number.isInteger(Number(nbaFairPrice))
+                    || Number(nbaFairPrice) < 2 || Number(nbaFairPrice) > 98 || loading}
+                  onClick={() => {
+                    void runAction(
+                      () => services.backend.adminPublishNbaMarkets({
+                        gameIds: selectedNbaGames,
+                        fairPrice: Number(nbaFairPrice),
+                        spread: Number(nbaSpread),
+                        size: Number(nbaQuoteSize),
+                        inventoryCap: Number(nbaInventoryCap),
+                        maxLoss: Number(nbaMaxLoss),
+                      }),
+                      'Selected NBA game markets published with the explicitly entered fair price.'
+                    ).then((ok) => {
+                      if (ok) setSelectedNbaGames([]);
+                    });
+                  }}
+                  className="h-9 w-full rounded-[7px] bg-[var(--primary)] px-3 text-xs font-extrabold text-[var(--on-primary)] disabled:opacity-45">
+                  Publish selected ({selectedNbaGames.length})
+                </button>
+              </div>
+            </div>
+
+            <form className="flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void runAction(
+                  () => services.backend.adminSetNbaLivePositionLimit(Number(nbaLivePositionLimit)),
+                  'NBA live position limit updated.'
+                );
+              }}>
+              <label className="space-y-1 text-[10px] font-bold text-[var(--muted)]">
+                Maximum live contracts per user (current {settings?.nba_live_position_limit ?? 100})
+                <input type="number" min="1" max="100000" required value={nbaLivePositionLimit}
+                  onChange={(event) => setNbaLivePositionLimit(event.target.value)}
+                  className="h-9 w-40 rounded-[7px] border border-[var(--line)] bg-[var(--field)] px-2 text-xs text-[var(--text)]" />
+              </label>
+              <button type="submit"
+                className="h-9 rounded-[7px] border border-[var(--line)] px-3 text-xs font-bold hover:bg-[var(--field)]">
+                Save live limit
+              </button>
+              <span className="text-[10px] text-[var(--muted)]">
+                The server enforces this lower cap while a game is live.
+              </span>
+            </form>
+          </section>
+
           <section className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)]">
             <div className="border-b border-[var(--line)] px-5 py-3.5">
               <h2 className="text-sm font-extrabold text-[var(--text)]">
@@ -1009,6 +1144,67 @@ export const AdminOpsView: React.FC<AdminOpsViewProps> = ({
       {/* 3. DETERMINATIONS & DISPUTES */}
       {tab === 'governance' && (
         <div className="space-y-6">
+          {pendingDeterminations.length > 0 && (
+            <section className="space-y-3 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-extrabold text-[var(--text)]">
+                    Pending approvals ({pendingDeterminations.length})
+                  </h2>
+                  <p className="mt-1 text-[11px] text-[var(--muted)]">
+                    The server rejects self-approval, positions, and prior trades; the whole batch is atomic.
+                  </p>
+                </div>
+                <button type="button" disabled={!selectedDeterminations.length}
+                  onClick={() => {
+                    const selectedItems = pendingDeterminations.filter(
+                      (item) => selectedDeterminations.includes(item.id)
+                    );
+                    void runAction(
+                      () => services.backend.adminApproveDeterminationsBulk(
+                        selectedItems.map((item) => ({
+                          marketId: item.market_id,
+                          determinationId: item.id,
+                        }))
+                      ),
+                      'Selected determinations approved; each now has its own dispute window.',
+                      true
+                    ).then((ok) => {
+                      if (ok) setSelectedDeterminations([]);
+                    });
+                  }}
+                  className="h-9 rounded-[8px] bg-[var(--primary)] px-3 text-xs font-extrabold text-[var(--on-primary)] disabled:opacity-45">
+                  Approve selected ({selectedDeterminations.length})
+                </button>
+              </div>
+              <div className="max-h-56 space-y-1 overflow-y-auto">
+                {pendingDeterminations.map((item) => {
+                  const ownProposal = item.proposer_id === adminMe?.id;
+                  return (
+                    <label key={item.id}
+                      className="flex items-start gap-2 rounded-[7px] border border-[var(--line)] px-3 py-2 text-xs">
+                      <input type="checkbox" className="mt-0.5"
+                        disabled={ownProposal}
+                        checked={selectedDeterminations.includes(item.id)}
+                        onChange={() => setSelectedDeterminations((previous) =>
+                          previous.includes(item.id)
+                            ? previous.filter((id) => id !== item.id)
+                            : [...previous, item.id]
+                        )} />
+                      <span className="min-w-0 flex-1">
+                        <span className="font-bold text-[var(--text)]">{item.market_title}</span>
+                        <span className="ml-2 uppercase text-[var(--primary)]">{item.outcome}</span>
+                        <span className="block text-[10px] text-[var(--muted)]">
+                          Proposed by {item.proposer_name} · {item.observed_value}
+                          {ownProposal ? ' · You cannot approve your own proposal' : ''}
+                        </span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <label htmlFor="ops-gov-market" className="text-xs font-bold text-[var(--muted)]">
               Inspect market:

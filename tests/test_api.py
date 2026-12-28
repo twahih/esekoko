@@ -38,20 +38,21 @@ def make_admin(app_client, tmp_path, phone):
     assert login.status_code == 200
 
 
-def test_game_market_rejects_orders_after_scheduled_tipoff(app, tmp_path):
+def test_game_market_trading_requires_fresh_and_open_game_state(app, tmp_path):
     user = client(app, "0781234999")
     con = db.connect(str(tmp_path / "api.db"))
     market = con.execute(
         "SELECT id FROM markets WHERE status='open' ORDER BY id LIMIT 1").fetchone()
+    now = time.time()
     game_id = con.execute(
         "INSERT INTO games "
         "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-        "start_time,home_team_name,away_team_name,last_updated,freshness,updated) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "start_time,home_team_name,away_team_name,last_updated,freshness,updated,live_minute) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         ("basketball", "national-basketball-association",
-         "test-houston-oklahoma", "upcoming", "Scheduled",
-         None, None, time.time() - 60, "Houston Rockets", "Oklahoma City Thunder",
-         time.time(), "fresh", time.time())).lastrowid
+         "test-houston-oklahoma", "live", "3rd quarter",
+         "74", "76", now - 60, "Houston Rockets", "Oklahoma City Thunder",
+         now, "fresh", now, "04:52")).lastrowid
     con.execute(
         "INSERT INTO market_links "
         "(market_id,entity_type,entity_id,outcome,comparison,series_code) "
@@ -63,11 +64,151 @@ def test_game_market_rejects_orders_after_scheduled_tipoff(app, tmp_path):
     quote = user.post("/api/quote", json={
         "market_id": market["id"], "side": "yes", "amount": 100, "max_price": 60,
     })
-    assert quote.status_code == 403
+    assert quote.status_code == 200
     order = user.post("/api/orders", json={
         "market_id": market["id"], "side": "yes", "price": 60, "qty": 1,
     })
-    assert order.status_code == 403
+    assert order.status_code == 200
+
+    con = db.connect(str(tmp_path / "api.db"))
+    con.execute("UPDATE games SET last_updated=? WHERE id=?", (now - 46, game_id))
+    con.commit()
+    con.close()
+    stale = user.post("/api/quote", json={
+        "market_id": market["id"], "side": "yes", "amount": 100, "max_price": 60,
+    })
+    assert stale.status_code == 403
+    assert "stale" in stale.json()["detail"].lower()
+
+    con = db.connect(str(tmp_path / "api.db"))
+    con.execute(
+        "UPDATE games SET last_updated=?,status_text='4th quarter',live_minute='02:00' "
+        "WHERE id=?", (time.time(), game_id))
+    con.commit()
+    con.close()
+    late = user.post("/api/quote", json={
+        "market_id": market["id"], "side": "yes", "amount": 100, "max_price": 60,
+    })
+    assert late.status_code == 403
+
+    con = db.connect(str(tmp_path / "api.db"))
+    con.execute(
+        "UPDATE games SET last_updated=?,status_text='Overtime',live_minute='04:00' "
+        "WHERE id=?", (time.time(), game_id))
+    con.commit()
+    con.close()
+    overtime = user.post("/api/quote", json={
+        "market_id": market["id"], "side": "yes", "amount": 100, "max_price": 60,
+    })
+    assert overtime.status_code == 403
+
+
+def test_admin_bulk_publishes_priced_game_market_and_quotes_are_book_backed(app, tmp_path):
+    admin = client(app, "250781234988")
+    make_admin(admin, tmp_path, "250781234988")
+    con = db.connect(str(tmp_path / "api.db"))
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+        "start_time,home_team_name,away_team_name,last_updated,freshness,updated,live_minute) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association", "test-game-market",
+         "upcoming", "Scheduled", None, None,
+         time.time() + 3600, "Houston Rockets", "Oklahoma City Thunder",
+         time.time(), "fresh", time.time(), None)).lastrowid
+    con.commit()
+    con.close()
+
+    listed = admin.get("/api/admin/nba/markets")
+    assert listed.status_code == 200
+    item = next(row for row in listed.json() if row["game_id"] == game_id)
+    assert item["market_status"] == "draft"
+
+    published = admin.post("/api/admin/nba/markets/publish", json={
+        "game_ids": [game_id],
+        "fair_price": 60,
+        "spread": 10,
+        "size": 2,
+        "inventory_cap": 10,
+        "max_loss": 10000,
+    })
+    assert published.status_code == 200, published.text
+    market_id = published.json()["published"][0]["market_id"]
+    enabled = admin.post("/api/admin/liquidity/kill", json={"enabled": True})
+    assert enabled.status_code == 200
+
+    game = next(
+        row for row in admin.get("/api/nba/games").json()["games"]
+        if row["id"] == game_id
+    )
+    assert game["market"]["id"] == market_id
+    assert game["market"]["ask_yes"] == 65
+    assert game["market"]["ask_no"] == 45
+
+
+def test_live_game_uses_lower_server_enforced_position_limit(app, tmp_path):
+    user = client(app, "250781234955")
+    con = db.connect(str(tmp_path / "api.db"))
+    market_id = con.execute(
+        "SELECT id FROM markets WHERE status='open' ORDER BY id LIMIT 1").fetchone()["id"]
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+        "start_time,home_team_name,away_team_name,last_updated,freshness,updated,live_minute) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("basketball", "national-basketball-association", "test-live-cap",
+         "live", "3rd quarter", "80", "82", time.time() - 300,
+         "Houston Rockets", "Oklahoma City Thunder", time.time(), "fresh",
+         time.time(), "04:00")).lastrowid
+    con.execute(
+        "INSERT INTO market_links (market_id,entity_type,entity_id,outcome) "
+        "VALUES (?,'game',?,'home')", (market_id, game_id))
+    con.execute(
+        "UPDATE meta SET value='1' WHERE key='nba_live_position_limit'")
+    con.commit()
+    con.close()
+
+    limited = user.post("/api/orders", json={
+        "market_id": market_id, "side": "yes", "price": 60, "qty": 2,
+    })
+    assert limited.status_code == 403
+    assert "live-game position limit" in limited.json()["detail"].lower()
+
+
+def test_bulk_determination_approval_keeps_two_admin_rule(app, tmp_path):
+    first = client(app, "250781234977")
+    second = client(app, "250781234976")
+    make_admin(first, tmp_path, "250781234977")
+    make_admin(second, tmp_path, "250781234976")
+    con = db.connect(str(tmp_path / "api.db"))
+    proposer_id = con.execute(
+        "SELECT id FROM users WHERE phone=?", ("250781234977",)).fetchone()["id"]
+    market_id = con.execute(
+        "SELECT id FROM markets WHERE status='open' ORDER BY id LIMIT 1").fetchone()["id"]
+    con.execute("UPDATE markets SET status='closed' WHERE id=?", (market_id,))
+    determination_id = con.execute(
+        "INSERT INTO determinations "
+        "(market_id,outcome,observed_value,source_url,evidence_copy,proposer_id,status,proposed_at) "
+        "VALUES (?,'yes','final result','https://example.org/result','saved result',?,'proposed',?)",
+        (market_id, proposer_id, time.time())).lastrowid
+    con.commit()
+    con.close()
+
+    self_approval = first.post("/api/admin/determinations/approve-bulk", json={
+        "items": [{"market_id": market_id, "determination_id": determination_id}],
+    })
+    assert self_approval.status_code == 403
+    approval = second.post("/api/admin/determinations/approve-bulk", json={
+        "items": [{"market_id": market_id, "determination_id": determination_id}],
+    })
+    assert approval.status_code == 200, approval.text
+    con = db.connect(str(tmp_path / "api.db"))
+    determination = con.execute(
+        "SELECT approver_id,status FROM determinations WHERE id=?",
+        (determination_id,)).fetchone()
+    con.close()
+    assert determination["status"] == "approved"
+    assert determination["approver_id"] != proposer_id
 
 
 def test_api_errors_include_stable_codes(app):

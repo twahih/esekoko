@@ -969,6 +969,11 @@ export default function App() {
                   }}
                   onOpenAuth={() => setAuthModal('signin')}
                   onNotify={showToast}
+                  api={services.core}
+                  backendEnabled={services.core.kind === 'backend'}
+                  onRefreshBackendUser={async () => {
+                    await syncBackendSessionUser();
+                  }}
                 />
               </div>
             )}

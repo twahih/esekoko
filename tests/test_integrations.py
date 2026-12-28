@@ -375,7 +375,30 @@ def test_sportscore_backoff_does_not_retry_forever(monkeypatch):
     assert all(delay <= 61 for delay in sleeps)
 
 
-def test_scheduled_sportscore_job_is_created_and_history(tmp_path, monkeypatch):
+def test_sportscore_live_poll_makes_exactly_one_request(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"matches": []}
+
+    def get(*args, **kwargs):
+        calls.append((args, kwargs))
+        return Response()
+
+    monkeypatch.setattr(sportscore.httpx, "get", get)
+    assert sportscore.live() == {"matches": []}
+    assert len(calls) == 1
+    assert sportscore.LAST_REQUEST_ATTEMPTS == 1
+
+
+def test_scheduled_sportscore_job_is_created_due_immediately(tmp_path, monkeypatch):
     path = str(tmp_path / "scheduled.db")
     app = main.create_app(Settings(
         db_path=path,
@@ -397,12 +420,15 @@ def test_scheduled_sportscore_job_is_created_and_history(tmp_path, monkeypatch):
     job = con.execute(
         "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='live'",
         (source_id,)).fetchone()
+    game = con.execute(
+        "SELECT live_minute FROM games WHERE provider_ref LIKE '%houston-rockets-vs-oklahoma-city-thunder%'"
+    ).fetchone()
     con.close()
     assert job is not None
-    assert job["next_run"] > time.time()
+    assert job["next_run"] <= time.time() + 1
 
 
-def test_lifespan_scheduler_runs_once_then_waits_60_seconds(tmp_path, monkeypatch):
+def test_lifespan_scheduler_polls_live_every_20_seconds(tmp_path, monkeypatch):
     path = str(tmp_path / "lifespan.db")
     app = main.create_app(Settings(
         db_path=path,
@@ -428,13 +454,31 @@ def test_lifespan_scheduler_runs_once_then_waits_60_seconds(tmp_path, monkeypatc
                 "home": "Houston Rockets", "away": "Oklahoma City Thunder",
                 "home_score": "74", "away_score": "76", "status": "live",
                 "status_text": "3rd quarter", "time": "2026-12-27T20:30:00+00:00",
+                "live_minute": "04:52",
                 "url": "/basketball/match/houston-rockets-vs-oklahoma-city-thunder/",
                 "competition_slug": "national-basketball-association",
                 "home_slug": "houston-rockets", "away_slug": "oklahoma-city-thunder",
             }]
         }
 
+    def fixtures(day, competition_slug, retries=3):
+        return {
+            "matches": [{
+                "home": "Dallas Mavericks", "away": "Phoenix Suns",
+                "home_score": None, "away_score": None, "status": "upcoming",
+                "status_text": "Scheduled", "time": "2026-12-29T01:00:00+00:00",
+                "url": "/basketball/match/dallas-mavericks-vs-phoenix-suns/",
+                "competition_slug": "national-basketball-association",
+                "home_slug": "dallas-mavericks", "away_slug": "phoenix-suns",
+            }]
+        }
+
+    def standings(competition_slug, retries=3):
+        return {"tables": []}
+
     monkeypatch.setattr(sportscore, "live", live)
+    monkeypatch.setattr(sportscore, "fixtures", fixtures)
+    monkeypatch.setattr(sportscore, "standings", standings)
     with TestClient(app):
         time.sleep(1.5)
     con = db.connect(path)
@@ -444,16 +488,35 @@ def test_lifespan_scheduler_runs_once_then_waits_60_seconds(tmp_path, monkeypatc
     job = con.execute(
         "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='live'",
         (source_id,)).fetchone()
+    game = con.execute(
+        "SELECT live_minute FROM games WHERE provider_ref LIKE '%houston-rockets-vs-oklahoma-city-thunder%'"
+    ).fetchone()
+    full_run = con.execute(
+        "SELECT requests_used FROM sync_runs WHERE source_id=? AND job_type='scheduled-full'",
+        (source_id,)).fetchone()
+    source = con.execute(
+        "SELECT requests_used_today FROM data_sources WHERE id=?", (source_id,)).fetchone()
+    fixture_game = con.execute(
+        "SELECT g.id,ml.market_id,m.status AS market_status FROM games g "
+        "LEFT JOIN market_links ml ON ml.entity_type='game' AND ml.entity_id=g.id "
+        "LEFT JOIN markets m ON m.id=ml.market_id "
+        "WHERE g.provider_ref LIKE '%dallas-mavericks-vs-phoenix-suns%'"
+    ).fetchone()
     con.close()
     assert len(calls) == 1
     assert len(runs) == 1
     assert runs[0]["requests_used"] == 1
-    assert job["schedule_seconds"] == 60
+    assert job["schedule_seconds"] == 20
+    assert game is not None
+    assert game["live_minute"] == "04:52"
+    assert full_run["requests_used"] == 10
+    assert source["requests_used_today"] == 11
+    assert fixture_game["market_status"] == "draft"
 
 
 
 
-def test_scheduled_live_job_uses_60_seconds_for_nba_live(monkeypatch):
+def test_scheduled_live_job_uses_20_seconds_for_nba_live(monkeypatch):
     payload = {
         "matches": [{
             "home": "Houston Rockets", "away": "Oklahoma City Thunder",
@@ -466,12 +529,10 @@ def test_scheduled_live_job_uses_60_seconds_for_nba_live(monkeypatch):
     }
     records = [
         r for r in sportscore.normalize_matches(payload)
-        if any(m.get("url") == r["provider_ref"]
-               and m.get("competition_slug") == "national-basketball-association"
-               for m in payload.get("matches", []))
+        if r.get("competition_slug") == "national-basketball-association"
     ]
     assert any(r["status"] == "live" for r in records)
-    assert (60 if any(r["status"] == "live" for r in records) else 900) == 60
+    assert (20 if any(r["status"] == "live" for r in records) else 900) == 20
 
 
 def test_private_url_is_blocked_and_real_interfaces_are_marked_unverified(tmp_path):

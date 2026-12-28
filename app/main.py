@@ -267,6 +267,28 @@ class LiquiditySwitch(BaseModel):
     enabled: bool
 
 
+class BulkGamePublish(BaseModel):
+    game_ids: list[int] = Field(min_length=1, max_length=100)
+    fair_price: int = Field(ge=2, le=98)
+    spread: int = Field(ge=2, le=98)
+    size: int = Field(ge=1, le=10_000)
+    inventory_cap: int = Field(ge=1, le=100_000)
+    max_loss: int = Field(ge=1, le=100_000_000)
+
+
+class DeterminationApprovalItem(BaseModel):
+    market_id: int
+    determination_id: int
+
+
+class BulkDeterminationApproval(BaseModel):
+    items: list[DeterminationApprovalItem] = Field(min_length=1, max_length=100)
+
+
+class LivePositionCap(BaseModel):
+    position_limit: int = Field(ge=1, le=100_000)
+
+
 def normalise_phone(raw):
     digits = re.sub(r"\D", "", raw)
     if digits.startswith("0"):
@@ -536,6 +558,98 @@ def create_app(settings=None):
             "VALUES (?,?,?,?,?,?)",
             (actor_id, action, target_type, target_id, json.dumps(details), time.time()))
 
+    def game_timestamp(raw):
+        if raw is None:
+            return None
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            try:
+                parsed = dt.datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            return parsed.timestamp()
+
+    def ensure_game_market_draft(con, game_id):
+        game = con.execute(
+            "SELECT * FROM games WHERE id=? AND sport='basketball' "
+            "AND league='national-basketball-association'", (game_id,)).fetchone()
+        if not game or game["status"] not in ("upcoming", "scheduled", "live"):
+            return None
+        linked = con.execute(
+            "SELECT market_id FROM market_links WHERE entity_type='game' AND entity_id=? "
+            "ORDER BY id LIMIT 1", (game_id,)).fetchone()
+        if linked:
+            return linked["market_id"]
+        start = game_timestamp(game["start_time"])
+        if start is None:
+            return None
+        home = game["home_team_name"] or "Home team"
+        away = game["away_team_name"] or "Away team"
+        title = f"Will {home} beat {away}?"
+        rules = (
+            f"YES if {home} has a higher final score than {away}, including overtime, "
+            "in this NBA game. NO if the away team wins. Use the final result published "
+            "by SportScore for this game. Void if the game is cancelled or no official "
+            "final result is published."
+        )
+        closes_at = start + 5 * 60 * 60
+        market_id = con.execute(
+            "INSERT INTO markets (category,title,title_en,rules,rules_en,source,closes_at,"
+            "status,created,open_at,expected_publication_at,latest_determination_at,"
+            "delay_policy,revision_policy,cancellation_policy) "
+            "VALUES ('Sports',?,?,?,?,'SportScore NBA final result',?,'draft',?,?,?,?,?,?,?)",
+            (title, title, rules, rules, closes_at, time.time(), start,
+             start + 3 * 60 * 60, start + 7 * 86400,
+             "Keep the market open while the game is delayed; void if no final result is published within 7 days.",
+             "Use the latest official final result if SportScore corrects the score before settlement.",
+             "Void if the game is cancelled or abandoned without an official final result.")
+        ).lastrowid
+        con.execute(
+            "INSERT INTO market_links (market_id,entity_type,entity_id,outcome) "
+            "VALUES (?,'game',?,'home')", (market_id, game_id))
+        lifecycle.audit(con, market_id, "nba-game-market-drafted", None, "draft",
+                        details={"game_id": game_id, "provider_ref": game["provider_ref"]})
+        return market_id
+
+    def close_or_pause_game_market(con, game_id, now=None):
+        now = time.time() if now is None else now
+        pair = con.execute(
+            "SELECT m.*,g.status AS game_status,g.status_text,g.live_minute,g.last_updated "
+            "FROM market_links ml JOIN markets m ON m.id=ml.market_id "
+            "JOIN games g ON g.id=ml.entity_id "
+            "WHERE ml.entity_type='game' AND ml.entity_id=? ORDER BY ml.id LIMIT 1",
+            (game_id,)).fetchone()
+        if not pair or pair["status"] not in ("open", "paused", "scheduled"):
+            return
+        if pair["game_status"] in ("finished", "final") or pair["closes_at"] <= now:
+            con.execute(
+                "UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
+                (pair["id"],))
+            lifecycle.transition(
+                con, pair["id"], pair["status"], "closed",
+                "nba-game-final" if pair["game_status"] in ("finished", "final")
+                else "nba-market-expired",
+                details={"game_id": game_id, "closed_at": now})
+            return
+        game_allowed = engine.nba_game_quote_allowed(con, pair["id"], now)
+        desired = "open" if game_allowed else "paused"
+        if pair["status"] != desired:
+            if desired == "paused":
+                con.execute(
+                    "UPDATE orders SET status='cancelled' WHERE market_id=? AND status='open'",
+                    (pair["id"],))
+            lifecycle.transition(
+                con, pair["id"], pair["status"], desired,
+                "nba-live-trading-resumed" if desired == "open"
+                else "nba-live-trading-paused",
+                details={"game_id": game_id, "status_text": pair["status_text"],
+                         "live_minute": pair["live_minute"], "at": now})
+            if desired == "open":
+                engine.refresh_liquidity(con, pair["id"], s.fee_per_contract)
+
     def lifecycle_tick(con):
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
@@ -572,6 +686,11 @@ def create_app(settings=None):
             con = db.connect(s.db_path)
             try:
                 lifecycle_tick(con)
+                with db.tx(con):
+                    for game in con.execute(
+                            "SELECT id FROM games WHERE sport='basketball' "
+                            "AND league='national-basketball-association'").fetchall():
+                        close_or_pause_game_market(con, game["id"])
                 with db.tx(con):
                     connectors.process_due(con, s.connector_secret_key)
                     connectors.process_webhook_deliveries(
@@ -613,7 +732,7 @@ def create_app(settings=None):
                     "INSERT INTO sync_jobs "
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
                     "VALUES (?,?,?,?,NULL,NULL)",
-                    (source["id"], "full", 21600, now + 21600))
+                    (source["id"], "full", 21600, now))
                 continue
             if job["next_run"] > now:
                 continue
@@ -625,6 +744,7 @@ def create_app(settings=None):
                     "UPDATE sync_jobs SET lease_owner=?,lease_expiry=? "
                     "WHERE id=?", (owner, now + 120, job["id"]))
             started = time.time()
+            actual_requests = 0
             try:
                 today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
                 used = source["requests_used_today"] if source["request_day"] == today else 0
@@ -645,49 +765,80 @@ def create_app(settings=None):
                             (source["id"], "scheduled-live", started, time.time(),
                              "budget_exhausted", 429, 0, "Request budget exhausted"))
                     continue
+                sportscore.LAST_REQUEST_ATTEMPTS = 0
                 payload = sportscore.live()
+                actual_requests = max(
+                    1, int(getattr(sportscore, "LAST_REQUEST_ATTEMPTS", 1)))
                 records = [
                     r for r in sportscore.normalize_matches(payload)
-                    if any(m.get("url") == r["provider_ref"]
-                           and m.get("competition_slug") == "national-basketball-association"
-                           for m in payload.get("matches", []))
+                    if r.get("competition_slug") == "national-basketball-association"
                 ]
-                interval = 60 if any(r["status"] == "live" for r in records) else 900
+                interval = 20 if any(r["status"] == "live" for r in records) else 900
                 with db.tx(con):
                     con.execute(
                         "UPDATE data_sources SET health='healthy',last_success=?,last_error=NULL,"
                         "requests_used_today=?,request_day=?,updated=? WHERE id=?",
-                        (time.time(), used + 1, today, time.time(), source["id"]))
+                        (time.time(), used + actual_requests, today, time.time(), source["id"]))
+                    records_changed = 0
                     for r in records:
                         provider_ref = str(r["provider_ref"])
                         existing = con.execute(
-                            "SELECT id FROM games WHERE sport='basketball' "
+                            "SELECT * FROM games WHERE sport='basketball' "
                             "AND league='national-basketball-association' AND provider_ref=?",
                             (provider_ref,)).fetchone()
+                        updated_at = time.time()
+                        score_changed = False
+                        periods_json = (json.dumps(r["periods"], separators=(",", ":"))
+                                        if r.get("periods") is not None else None)
                         if existing:
+                            score_changed = (
+                                str(existing["home_score"]) != str(r["home_score"])
+                                or str(existing["away_score"]) != str(r["away_score"])
+                            )
+                            if any((
+                                score_changed,
+                                existing["status"] != r["status"],
+                                existing["status_text"] != r["status_text"],
+                                existing["live_minute"] != (
+                                    str(r["live_minute"]) if r.get("live_minute") is not None else None),
+                            )):
+                                records_changed += 1
                             con.execute(
                                 "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
-                                "start_time=?,home_team_name=?,away_team_name=?,"
-                                "last_updated=?,freshness='fresh',updated=? WHERE id=?",
+                                "start_time=?,home_team_name=?,away_team_name=?,live_minute=?,"
+                                "periods_json=COALESCE(?,periods_json),"
+                                "last_updated=?,freshness=?,updated=? WHERE id=?",
                                 (r["status"], r["status_text"], r["home_score"], r["away_score"],
                                  r["start_time"], r["home"], r["away"],
-                                 time.time(), time.time(), existing["id"]))
+                                 str(r["live_minute"]) if r.get("live_minute") is not None else None,
+                                 periods_json, updated_at,
+                                 "final" if r["status"] == "finished" else "fresh",
+                                 updated_at, existing["id"]))
+                            game_id = existing["id"]
                             if r["status"] == "finished":
                                 con.execute(
-                                    "UPDATE games SET freshness='final' WHERE id=?",
-                                    (existing["id"],))
+                                    "UPDATE games SET freshness='final' WHERE id=?", (game_id,))
                         else:
                             con.execute(
                                 "INSERT INTO games "
                                 "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-                                "start_time,home_team_name,away_team_name,"
+                                "start_time,home_team_name,away_team_name,live_minute,periods_json,"
                                 "last_updated,freshness,updated) "
-                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                 ("basketball", "national-basketball-association", provider_ref,
                                  r["status"], r["status_text"], r["home_score"], r["away_score"],
-                                 r["start_time"], r["home"], r["away"], time.time(),
+                                 r["start_time"], r["home"], r["away"],
+                                 str(r["live_minute"]) if r.get("live_minute") is not None else None,
+                                 periods_json, updated_at,
                                  "final" if r["status"] == "finished" else "fresh",
-                                 time.time()))
+                                 updated_at))
+                            game_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+                            records_changed += 1
+                        market_id = ensure_game_market_draft(con, game_id)
+                        if r["status"] == "finished":
+                            close_or_pause_game_market(con, game_id, updated_at)
+                        elif market_id and score_changed:
+                            engine.refresh_liquidity(con, market_id, s.fee_per_contract)
                     con.execute(
                         "UPDATE sync_jobs SET schedule_seconds=?,next_run=?,"
                         "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
@@ -698,41 +849,146 @@ def create_app(settings=None):
                         "requests_used,records_changed) "
                         "VALUES (?,?,?,?,?,?,?,?)",
                         (source["id"], "scheduled-live", started, time.time(),
-                         "success", 200, 1, len(records)))
+                         "success", 200, actual_requests, records_changed))
             except Exception as exc:
+                actual_requests = max(
+                    actual_requests,
+                    int(getattr(sportscore, "LAST_REQUEST_ATTEMPTS", 0)))
+                cached_live = con.execute(
+                    "SELECT 1 FROM games WHERE sport='basketball' "
+                    "AND league='national-basketball-association' AND status='live' LIMIT 1"
+                ).fetchone()
+                retry_interval = 20 if cached_live else 900
                 with db.tx(con):
                     con.execute(
                         "UPDATE data_sources SET health='error',last_error=?,updated=? WHERE id=?",
                         (str(exc)[:500], time.time(), source["id"]))
                     con.execute(
                         "UPDATE sync_jobs SET next_run=?,lease_owner=NULL,"
-                        "lease_expiry=NULL WHERE id=?",
-                        (time.time() + 900, job["id"]))
+                        "lease_expiry=NULL,schedule_seconds=? WHERE id=?",
+                        (time.time() + retry_interval, retry_interval, job["id"]))
                     con.execute(
                         "INSERT INTO sync_runs "
                         "(source_id,job_type,started,ended,outcome,http_status,"
                         "requests_used,error) "
                         "VALUES (?,?,?,?,?,?,?,?)",
                         (source["id"], "scheduled-live", started, time.time(),
-                         "error", None, 1, str(exc)[:500]))
+                         "error", None, actual_requests, str(exc)[:500]))
 
             full_job = con.execute(
                 "SELECT * FROM sync_jobs WHERE source_id=? AND job_type='full' "
                 "ORDER BY next_run LIMIT 1", (source["id"],)).fetchone()
             if full_job and full_job["next_run"] <= now:
                 if not (full_job["lease_owner"] and (full_job["lease_expiry"] or 0) > now):
+                    today = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+                    source_budget = con.execute(
+                        "SELECT requests_used_today,request_day,request_limit "
+                        "FROM data_sources WHERE id=?", (source["id"],)).fetchone()
+                    used = (source_budget["requests_used_today"]
+                            if source_budget["request_day"] == today else 0)
+                    if used + 10 > source_budget["request_limit"]:
+                        with db.tx(con):
+                            con.execute(
+                                "UPDATE data_sources SET health='paused',last_error=?,updated=? "
+                                "WHERE id=?",
+                                ("Request budget cannot cover the full NBA sync",
+                                 time.time(), source["id"]))
+                            con.execute(
+                                "UPDATE sync_jobs SET schedule_seconds=900,next_run=?,"
+                                "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
+                                (time.time() + 900, full_job["id"]))
+                            con.execute(
+                                "INSERT INTO sync_runs "
+                                "(source_id,job_type,started,ended,outcome,http_status,"
+                                "requests_used,error) VALUES (?,?,?,?,?,?,?,?)",
+                                (source["id"], "scheduled-full", now, time.time(),
+                                 "budget_exhausted", 429, 0,
+                                 "Request budget cannot cover the full NBA sync"))
+                        continue
                     with db.tx(con):
                         con.execute(
                             "UPDATE sync_jobs SET lease_owner=?,lease_expiry=? WHERE id=?",
                             (f"lifespan-{os.getpid()}", now + 120, full_job["id"]))
                     started = time.time()
+                    requests_used = 0
+                    records_changed = 0
                     try:
-                        sportscore.standings("national-basketball-association")
+                        fixture_records = []
                         for offset in range(-1, 8):
                             day = (dt.datetime.now(dt.timezone.utc) +
                                    dt.timedelta(days=offset)).strftime("%Y-%m-%d")
-                            sportscore.fixtures(day, "national-basketball-association")
+                            sportscore.LAST_REQUEST_ATTEMPTS = 0
+                            try:
+                                payload = sportscore.fixtures(
+                                    day, "national-basketball-association", retries=1)
+                            finally:
+                                requests_used += max(
+                                    1, sportscore.LAST_REQUEST_ATTEMPTS)
+                            fixture_records.extend(sportscore.normalize_matches(payload))
+                        sportscore.LAST_REQUEST_ATTEMPTS = 0
+                        try:
+                            standings_payload = sportscore.standings(
+                                "national-basketball-association", retries=1)
+                        finally:
+                            requests_used += max(1, sportscore.LAST_REQUEST_ATTEMPTS)
                         with db.tx(con):
+                            for record in fixture_records:
+                                provider_ref = str(record["provider_ref"])
+                                existing = con.execute(
+                                    "SELECT * FROM games WHERE sport='basketball' "
+                                    "AND league='national-basketball-association' "
+                                    "AND provider_ref=?", (provider_ref,)).fetchone()
+                                if existing and existing["status"] == "live":
+                                    game_id = existing["id"]
+                                elif existing:
+                                    changed = any((
+                                        existing["status"] != record["status"],
+                                        existing["status_text"] != record["status_text"],
+                                        str(existing["home_score"]) != str(record["home_score"]),
+                                        str(existing["away_score"]) != str(record["away_score"]),
+                                    ))
+                                    records_changed += int(changed)
+                                    con.execute(
+                                        "UPDATE games SET status=?,status_text=?,home_score=?,"
+                                        "away_score=?,start_time=?,home_team_name=?,away_team_name=?,"
+                                        "last_updated=?,freshness=?,updated=? WHERE id=?",
+                                        (record["status"], record["status_text"],
+                                         record["home_score"], record["away_score"],
+                                         record["start_time"], record["home"], record["away"],
+                                         time.time(),
+                                         "final" if record["status"] == "finished" else "fresh",
+                                         time.time(), existing["id"]))
+                                    game_id = existing["id"]
+                                else:
+                                    game_id = con.execute(
+                                        "INSERT INTO games "
+                                        "(sport,league,provider_ref,status,status_text,home_score,"
+                                        "away_score,start_time,home_team_name,away_team_name,"
+                                        "last_updated,freshness,updated) "
+                                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                        ("basketball", "national-basketball-association",
+                                         provider_ref, record["status"], record["status_text"],
+                                         record["home_score"], record["away_score"],
+                                         record["start_time"], record["home"], record["away"],
+                                         time.time(),
+                                         "final" if record["status"] == "finished" else "fresh",
+                                         time.time())).lastrowid
+                                    records_changed += 1
+                                market_id = ensure_game_market_draft(con, game_id)
+                                if record["status"] == "finished":
+                                    close_or_pause_game_market(con, game_id)
+                            con.execute(
+                                "INSERT INTO standings (sport,league,payload,updated) "
+                                "VALUES (?,?,?,?)",
+                                ("basketball", "national-basketball-association",
+                                 json.dumps(standings_payload, separators=(",", ":")),
+                                 time.time()))
+                            con.execute(
+                                "UPDATE data_sources SET health='healthy',last_success=?,"
+                                "last_error=NULL,requests_used_today=?,request_day=?,updated=? "
+                                "WHERE id=?",
+                                (time.time(), used + requests_used, today, time.time(),
+                                 source["id"]))
                             con.execute(
                                 "UPDATE sync_jobs SET next_run=?,schedule_seconds=21600,"
                                 "lease_owner=NULL,lease_expiry=NULL WHERE id=?",
@@ -740,23 +996,30 @@ def create_app(settings=None):
                             con.execute(
                                 "INSERT INTO sync_runs "
                                 "(source_id,job_type,started,ended,outcome,http_status,"
-                                "requests_used,records_changed) "
-                                "VALUES (?,?,?,?,?,?,?,?)",
+                                "requests_used,records_changed) VALUES (?,?,?,?,?,?,?,?)",
                                 (source["id"], "scheduled-full", started, time.time(),
-                                 "success", 200, 10, 0))
+                                 "success", 200, requests_used, records_changed))
                     except Exception as exc:
+                        requests_used = max(
+                            requests_used,
+                            int(getattr(sportscore, "LAST_REQUEST_ATTEMPTS", 0)))
                         with db.tx(con):
+                            con.execute(
+                                "UPDATE data_sources SET health='error',last_error=?,"
+                                "requests_used_today=?,request_day=?,updated=? WHERE id=?",
+                                (str(exc)[:500], used + requests_used, today,
+                                 time.time(), source["id"]))
                             con.execute(
                                 "UPDATE sync_jobs SET next_run=?,lease_owner=NULL,"
                                 "lease_expiry=NULL WHERE id=?",
-                                (time.time() + 21600, full_job["id"]))
+                                (time.time() + 900, full_job["id"]))
                             con.execute(
                                 "INSERT INTO sync_runs "
                                 "(source_id,job_type,started,ended,outcome,http_status,"
                                 "requests_used,error) "
                                 "VALUES (?,?,?,?,?,?,?,?)",
                                 (source["id"], "scheduled-full", started, time.time(),
-                                 "error", None, 10, str(exc)[:500]))
+                                 "error", None, requests_used, str(exc)[:500]))
 
     def may_play(user, con, market_id=None):
         """Gate for anything that puts more money at risk."""
@@ -770,21 +1033,32 @@ def create_app(settings=None):
             raise HTTPException(403, "Admin accounts settle markets, so they cannot trade")
         if market_id is not None:
             link = con.execute(
-                "SELECT g.start_time FROM market_links ml "
+                "SELECT g.id,g.status,g.status_text,g.live_minute,g.last_updated,g.start_time,"
+                "m.status AS market_status FROM market_links ml "
                 "JOIN games g ON g.id=ml.entity_id "
+                "JOIN markets m ON m.id=ml.market_id "
                 "WHERE ml.market_id=? AND ml.entity_type='game'",
                 (market_id,)).fetchone()
-            if link and link["start_time"]:
-                raw = str(link["start_time"]).strip()
-                try:
-                    tipoff = float(raw)
-                except ValueError:
-                    parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                    if parsed.tzinfo is None:
-                        parsed = parsed.replace(tzinfo=dt.timezone.utc)
-                    tipoff = parsed.timestamp()
-                if tipoff <= time.time():
-                    raise HTTPException(403, "Trading is closed at the scheduled tip-off")
+            if link:
+                if link["market_status"] != "open":
+                    raise HTTPException(403, "This game market is not open for trading")
+                if link["status"] == "live":
+                    if not engine.nba_game_quote_allowed(con, market_id):
+                        if not link["last_updated"] or time.time() - link["last_updated"] > 45:
+                            raise HTTPException(403, "Live data is stale; trading is paused")
+                        if re.search(r"\b(?:overtime|ot)\b",
+                                     (link["status_text"] or "") + " " +
+                                     (link["live_minute"] or ""), re.IGNORECASE):
+                            raise HTTPException(403, "Trading is closed during overtime")
+                        raise HTTPException(
+                            403, "Trading is paused in the final two minutes or while the fourth-quarter clock is unavailable")
+                elif link["status"] in ("upcoming", "scheduled"):
+                    tipoff = game_timestamp(link["start_time"])
+                    if tipoff is None or tipoff <= time.time():
+                        raise HTTPException(
+                            403, "Trading is paused until the source confirms the game is live")
+                else:
+                    raise HTTPException(403, "Trading is closed for this game")
         if s.mode == "real" and user["kyc_status"] != "verified":
             raise HTTPException(403, "Verify your national ID first")
 
@@ -792,14 +1066,34 @@ def create_app(settings=None):
         limit = con.execute(
             "SELECT position_limit FROM risk_limits "
             "WHERE user_id=? AND market_id=?", (user_id, market_id)).fetchone()
-        if not limit:
+        game = con.execute(
+            "SELECT g.status FROM market_links ml JOIN games g ON g.id=ml.entity_id "
+            "WHERE ml.market_id=? AND ml.entity_type='game'",
+            (market_id,)).fetchone()
+        max_position = limit["position_limit"] if limit else None
+        live_game = bool(game and game["status"] == "live")
+        if live_game:
+            configured = con.execute(
+                "SELECT value FROM meta WHERE key='nba_live_position_limit'").fetchone()
+            live_limit = int(configured["value"]) if configured else 100
+            max_position = min(max_position, live_limit) if max_position is not None else live_limit
+        if max_position is None:
             return
         position = con.execute(
             "SELECT yes+no AS total FROM positions "
             "WHERE user_id=? AND market_id=?", (user_id, market_id)).fetchone()
         current = position["total"] if position else 0
-        if current + qty > limit["position_limit"]:
-            raise HTTPException(403, "This trade exceeds your per-market position limit")
+        resting = 0
+        if live_game:
+            resting = con.execute(
+                "SELECT COALESCE(SUM(remaining),0) FROM orders "
+                "WHERE user_id=? AND market_id=? AND status='open'",
+                (user_id, market_id)).fetchone()[0]
+        if current + resting + qty > max_position:
+            message = ("This trade exceeds the live-game position limit"
+                       if live_game
+                       else "This trade exceeds your per-market position limit")
+            raise HTTPException(403, message)
 
     def start_session(con, response, user_id, admin_2fa=False):
         token = secrets.token_urlsafe(32)
@@ -853,16 +1147,24 @@ def create_app(settings=None):
                 age = now - (row["last_updated"] or 0)
                 freshness = row["freshness"] if row["freshness"] == "final" else (
                     "unavailable" if not row["last_updated"] else (
-                    "stale" if age > 900 else "fresh")
+                    "stale" if age > (45 if row["status"] == "live" else 900) else "fresh")
                 )
+                linked = con.execute(
+                    "SELECT m.* FROM market_links ml JOIN markets m ON m.id=ml.market_id "
+                    "WHERE ml.entity_type='game' AND ml.entity_id=? "
+                    "ORDER BY ml.id LIMIT 1", (row["id"],)).fetchone()
                 games.append({
                     "id": row["id"], "provider_id": row["provider_id"],
                     "provider_ref": row["provider_ref"], "status": row["status"],
                     "status_text": row["status_text"], "start_time": start,
                     "home_score": row["home_score"], "away_score": row["away_score"],
+                    "live_minute": row["live_minute"],
+                    "periods": json.loads(row["periods_json"]) if row["periods_json"] else None,
                     "home_team_name": row["home_team_name"], "away_team_name": row["away_team_name"],
                     "venue": row["venue"], "last_updated": row["last_updated"],
                     "freshness": freshness,
+                    "market": market_view(con, linked) if linked and linked["status"] != "draft" else None,
+                    "market_draft": bool(linked and linked["status"] == "draft"),
                 })
             return {"games": games,
                     "last_updated": max([row["last_updated"] or 0 for row in rows] or [0]),
@@ -881,17 +1183,24 @@ def create_app(settings=None):
             age = time.time() - (row["last_updated"] or 0)
             freshness = row["freshness"] if row["freshness"] == "final" else (
                 "unavailable" if not row["last_updated"] else (
-                    "stale" if age > 900 else "fresh"))
+                    "stale" if age > (45 if row["status"] == "live" else 900) else "fresh"))
+            linked = con.execute(
+                "SELECT m.* FROM market_links ml JOIN markets m ON m.id=ml.market_id "
+                "WHERE ml.entity_type='game' AND ml.entity_id=? "
+                "ORDER BY ml.id LIMIT 1", (row["id"],)).fetchone()
             return {
                 "id": row["id"], "provider_id": row["provider_id"],
                 "provider_ref": row["provider_ref"], "status": row["status"],
                 "status_text": row["status_text"], "start_time": row["start_time"],
                 "home_score": row["home_score"], "away_score": row["away_score"],
+                "live_minute": row["live_minute"],
                 "home_team_name": row["home_team_name"], "away_team_name": row["away_team_name"],
                 "venue": row["venue"],
                 "periods": json.loads(row["periods_json"]) if row["periods_json"] else None,
                 "box_score": json.loads(row["box_score_json"]) if row["box_score_json"] else None,
                 "last_updated": row["last_updated"], "freshness": freshness,
+                "market": market_view(con, linked) if linked and linked["status"] != "draft" else None,
+                "market_draft": bool(linked and linked["status"] == "draft"),
                 "attribution": sportscore.ATTRIBUTION,
             }
         finally:
@@ -1494,8 +1803,10 @@ def create_app(settings=None):
     @app.post("/api/quote")
     def quote(body: Quote, user=Depends(current), con=Depends(conn)):
         may_play(user, con, body.market_id)
-        return engine.quote_buy(con, body.market_id, body.side, body.amount,
-                                body.max_price, s.fee_per_contract, user["id"])
+        result = engine.quote_buy(con, body.market_id, body.side, body.amount,
+                                  body.max_price, s.fee_per_contract, user["id"])
+        enforce_position_limit(con, user["id"], body.market_id, result["contracts"])
+        return result
 
     @app.post("/api/quote/cashout")
     def cashout_quote(body: Cashout, user=Depends(current), con=Depends(conn)):
@@ -1758,12 +2069,12 @@ def create_app(settings=None):
                     "INSERT INTO sync_jobs "
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
                     "VALUES (?,?,?,?,NULL,NULL)",
-                    (source_id, "live", 900, now + 900))
+                    (source_id, "live", 900, now))
                 con.execute(
                     "INSERT INTO sync_jobs "
                     "(source_id,job_type,schedule_seconds,next_run,lease_owner,lease_expiry) "
                     "VALUES (?,?,?,?,NULL,NULL)",
-                    (source_id, "full", 21600, now + 21600))
+                    (source_id, "full", 21600, now))
         return {"id": source_id}
 
     @app.post("/api/admin/data-sources/{source_id}/test")
@@ -2354,6 +2665,8 @@ def create_app(settings=None):
             "SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
         logos = con.execute(
             "SELECT value FROM meta WHERE key='logos_enabled'").fetchone()
+        live_position_limit = con.execute(
+            "SELECT value FROM meta WHERE key='nba_live_position_limit'").fetchone()
         return {
             "mode": s.mode,
             "fee": s.fee_per_contract,
@@ -2362,6 +2675,8 @@ def create_app(settings=None):
             "emergency_stop": emergency["value"] == "1" if emergency else False,
             "liquidity_enabled": liquidity["value"] == "1" if liquidity else False,
             "logos_enabled": logos["value"] == "1" if logos else True,
+            "nba_live_position_limit": int(live_position_limit["value"])
+            if live_position_limit else 100,
         }
 
     @app.post("/api/admin/settings/logos")
@@ -2601,6 +2916,17 @@ def create_app(settings=None):
         return [market_view(con, row) for row in con.execute(
             "SELECT * FROM markets ORDER BY status, closes_at").fetchall()]
 
+    @app.get("/api/admin/determinations/pending")
+    def admin_pending_determinations(user=Depends(admin_roles("resolver", "read_only")),
+                                     con=Depends(conn)):
+        rows = con.execute(
+            "SELECT d.*,m.title AS market_title,m.status AS market_status,"
+            "u.name AS proposer_name FROM determinations d "
+            "JOIN markets m ON m.id=d.market_id "
+            "JOIN users u ON u.id=d.proposer_id "
+            "WHERE d.status='proposed' ORDER BY d.proposed_at,d.id").fetchall()
+        return [dict(row) for row in rows]
+
     @app.post("/api/admin/markets/{market_id}/schedule")
     def schedule_market(market_id: int, body: ScheduleMarket,
                         user=Depends(admin_roles("market_creator")), con=Depends(conn)):
@@ -2833,6 +3159,59 @@ def create_app(settings=None):
                                               "dispute_until": dispute_until})
         return {"status": "determined", "dispute_until": dispute_until}
 
+    @app.post("/api/admin/determinations/approve-bulk")
+    def approve_determinations_bulk(body: BulkDeterminationApproval,
+                                    user=Depends(admin_roles("resolver")), con=Depends(conn)):
+        lifecycle_tick(con)
+        seen = set()
+        approved = []
+        with db.tx(con):
+            for item in body.items:
+                market_id = item.market_id
+                determination_id = item.determination_id
+                if market_id in seen:
+                    raise HTTPException(422, "A market can appear only once in a bulk approval")
+                seen.add(market_id)
+                market, event, market_ids = market_scope(con, market_id)
+                determination = con.execute(
+                    "SELECT * FROM determinations WHERE id=? AND market_id=?",
+                    (determination_id, market_id)).fetchone()
+                if not determination or determination["status"] != "proposed":
+                    raise HTTPException(409, "Every item must have a proposed determination")
+                if determination["proposer_id"] == user["id"]:
+                    raise HTTPException(403, "A different admin must approve each determination")
+                if market["status"] != "closed":
+                    raise HTTPException(409, "Every market must be closed before approval")
+                if market["void_due"] and determination["outcome"] != "void":
+                    raise HTTPException(409, "Past-deadline markets can only be approved as Void")
+                if (has_position(con, user["id"], market_ids)
+                        or has_traded(con, user["id"], market_ids)
+                        or has_position(con, determination["proposer_id"], market_ids)
+                        or has_traded(con, determination["proposer_id"], market_ids)):
+                    raise HTTPException(
+                        403, "Neither admin may hold or have traded any market in the batch")
+                if event and event["mutually_exclusive"] and determination["outcome"] == "yes":
+                    winner = con.execute(
+                        "SELECT 1 FROM markets WHERE event_id=? AND id<>? "
+                        "AND status IN ('settled','voided') AND outcome='yes' LIMIT 1",
+                        (event["id"], market_id)).fetchone()
+                    if winner:
+                        raise HTTPException(409, "A sibling event outcome is already Yes")
+                now = time.time()
+                dispute_until = now + s.dispute_window_seconds
+                con.execute(
+                    "UPDATE determinations SET approver_id=?,approved_at=?,"
+                    "dispute_until=?,status='approved' WHERE id=?",
+                    (user["id"], now, dispute_until, determination_id))
+                lifecycle.transition(
+                    con, market_id, "closed", "determined", "determination-approved",
+                    user["id"], {"determination_id": determination_id,
+                                 "dispute_until": dispute_until, "bulk": True})
+                approved.append({"market_id": market_id,
+                                 "determination_id": determination_id,
+                                 "dispute_until": dispute_until})
+        return {"approved": approved}
+
     @app.post("/api/markets/{market_id}/disputes")
     def file_dispute(market_id: int, body: Dispute,
                      user=Depends(current), con=Depends(conn)):
@@ -2985,6 +3364,110 @@ def create_app(settings=None):
             (phone, f"{branding.BRAND['name']} Liquidity Bot",
              hash_password(secrets.token_urlsafe(32)), 0, time.time())
         ).lastrowid
+
+    @app.get("/api/admin/nba/markets")
+    def admin_nba_markets(user=Depends(admin_roles(
+            "owner", "market_creator", "resolver", "read_only")), con=Depends(conn)):
+        with db.tx(con):
+            games = con.execute(
+                "SELECT id FROM games WHERE sport='basketball' "
+                "AND league='national-basketball-association' "
+                "AND status IN ('upcoming','scheduled','live')").fetchall()
+            for game in games:
+                ensure_game_market_draft(con, game["id"])
+        rows = con.execute(
+            "SELECT g.*,m.id AS market_id,m.status AS market_status,m.title AS market_title "
+            "FROM games g LEFT JOIN market_links ml ON ml.entity_type='game' "
+            "AND ml.entity_id=g.id LEFT JOIN markets m ON m.id=ml.market_id "
+            "WHERE g.sport='basketball' AND g.league='national-basketball-association' "
+            "ORDER BY g.start_time,g.id").fetchall()
+        return [{
+            "game_id": row["id"], "provider_ref": row["provider_ref"],
+            "home_team_name": row["home_team_name"],
+            "away_team_name": row["away_team_name"],
+            "home_score": row["home_score"], "away_score": row["away_score"],
+            "status": row["status"], "status_text": row["status_text"],
+            "live_minute": row["live_minute"], "start_time": row["start_time"],
+            "last_updated": row["last_updated"],
+            "market_id": row["market_id"], "market_status": row["market_status"],
+            "market_title": row["market_title"],
+        } for row in rows]
+
+    @app.post("/api/admin/nba/markets/publish")
+    def publish_nba_markets(body: BulkGamePublish,
+                            user=Depends(admin_roles("owner", "market_creator")),
+                            con=Depends(conn)):
+        if s.mode == "real":
+            raise HTTPException(403, "The NBA liquidity maker is disabled in real-money mode")
+        yes_bid = body.fair_price - body.spread // 2
+        no_bid = 100 - body.fair_price - (body.spread - body.spread // 2)
+        if yes_bid < 1 or no_bid < 1 or yes_bid + no_bid >= 100:
+            raise HTTPException(400, "Prices must leave a positive spread")
+        if len(set(body.game_ids)) != len(body.game_ids):
+            raise HTTPException(422, "A game can appear only once in a publish batch")
+        published = []
+        with db.tx(con):
+            maker_id = ensure_maker_user(con)
+            for game_id in body.game_ids:
+                game = con.execute(
+                    "SELECT * FROM games WHERE id=? AND sport='basketball' "
+                    "AND league='national-basketball-association'", (game_id,)).fetchone()
+                if not game or game["status"] not in ("upcoming", "scheduled", "live"):
+                    raise HTTPException(409, "Every selected game must be upcoming or live")
+                market_id = ensure_game_market_draft(con, game_id)
+                market = con.execute(
+                    "SELECT * FROM markets WHERE id=?", (market_id,)).fetchone() \
+                    if market_id else None
+                if not market or market["status"] != "draft":
+                    raise HTTPException(
+                        409, "Every selected game must have an unpublished draft market")
+                if game["status"] == "live" and not engine.nba_game_quote_allowed(con, market_id):
+                    raise HTTPException(409, "Live data is stale or trading is closed for this game")
+                con.execute(
+                    "UPDATE markets SET status='open' WHERE id=? AND status='draft'",
+                    (market_id,))
+                lifecycle.audit(con, market_id, "nba-game-market-published",
+                                "draft", "open", user["id"],
+                                {"game_id": game_id, "fair_price": body.fair_price,
+                                 "spread": body.spread})
+                con.execute(
+                    "INSERT INTO market_makers "
+                    "(market_id,user_id,fair_price,spread,size,inventory_cap,max_loss) "
+                    "VALUES (?,?,?,?,?,?,?) ON CONFLICT(market_id) DO UPDATE SET "
+                    "user_id=excluded.user_id,fair_price=excluded.fair_price,"
+                    "spread=excluded.spread,size=excluded.size,"
+                    "inventory_cap=excluded.inventory_cap,max_loss=excluded.max_loss",
+                    (market_id, maker_id, body.fair_price, body.spread, body.size,
+                     body.inventory_cap, body.max_loss))
+                published.append({"game_id": game_id, "market_id": market_id})
+            required = con.execute(
+                "SELECT COALESCE(SUM(max_loss + inventory_cap * 100),0) "
+                "FROM market_makers").fetchone()[0]
+            balance = con.execute(
+                "SELECT balance FROM users WHERE id=?", (maker_id,)).fetchone()[0]
+            if balance < required:
+                db.post(con, required - balance, "liquidity-funding",
+                        user_id=maker_id, ref="play-mode-maker-bankroll")
+                db.post(con, -(required - balance), "liquidity-funding",
+                        account="external", ref="play-mode-maker-bankroll")
+            enabled = con.execute(
+                "SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
+            if enabled and enabled["value"] == "1":
+                for item in published:
+                    engine.refresh_liquidity(con, item["market_id"], s.fee_per_contract)
+        return {"published": published}
+
+    @app.post("/api/admin/nba/live-risk")
+    def set_nba_live_position_limit(body: LivePositionCap,
+                                    user=Depends(admin_roles("owner")), con=Depends(conn)):
+        with db.tx(con):
+            con.execute(
+                "INSERT INTO meta (key,value) VALUES ('nba_live_position_limit',?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(body.position_limit),))
+            audit_admin(con, user["id"], "nba-live-position-limit-set", "settings", None,
+                        {"position_limit": body.position_limit})
+        return {"position_limit": body.position_limit}
 
     @app.get("/api/admin/liquidity")
     def liquidity_status(user=Depends(admin_roles("owner")), con=Depends(conn)):

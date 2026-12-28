@@ -40,7 +40,7 @@ def test_csrf_headers_health_and_request_id(tmp_path):
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "healthy"
-    assert health.json()["database"]["schema_version"] == 7
+    assert health.json()["database"]["schema_version"] == 8
 
 
 def test_phone_verification_and_password_reset(tmp_path):
@@ -104,7 +104,7 @@ def test_versioned_migration_preserves_existing_user(tmp_path):
     con.close()
     assert user["balance"] == 50000
     assert user["phone_verified"] == 0
-    assert version == 7
+    assert version == 8
 
 
 def test_demo_codes_are_disabled_by_default_and_admins_cannot_reset(tmp_path):

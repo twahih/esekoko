@@ -78,6 +78,23 @@ export interface BackendMarketSummary {
   ask_no: number | null;
 }
 
+export interface BackendAdminNbaGame {
+  game_id: number;
+  provider_ref: string;
+  home_team_name: string | null;
+  away_team_name: string | null;
+  home_score: string | null;
+  away_score: string | null;
+  status: string;
+  status_text: string | null;
+  live_minute: string | null;
+  start_time: string | null;
+  last_updated: number | null;
+  market_id: number | null;
+  market_status: ExtendedMarketStatus | null;
+  market_title: string | null;
+}
+
 export type ExtendedMarketStatus =
   | MarketStatus
   | 'draft'
@@ -87,6 +104,8 @@ export type ExtendedMarketStatus =
 export interface BackendDetermination {
   id: number;
   market_id: number;
+  market_title?: string;
+  market_status?: ExtendedMarketStatus;
   outcome: 'yes' | 'no' | 'void';
   observed_value: string;
   source_url: string;
@@ -397,6 +416,7 @@ export interface BackendAdminSettings {
   emergency_stop: boolean;
   liquidity_enabled: boolean;
   logos_enabled: boolean;
+  nba_live_position_limit: number;
 }
 
 export interface BackendConnectorField {

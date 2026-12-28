@@ -10,7 +10,9 @@ cost (`reserved`), so fills can never push a balance below zero.
 
 Every function here must be called inside `db.tx`.
 """
+import re
 import time
+import datetime as dt
 
 from .db import post
 
@@ -21,6 +23,47 @@ MAX_OPEN_ORDERS = 100
 
 class TradeError(Exception):
     pass
+
+
+def nba_game_quote_allowed(con, market_id, now=None):
+    """Keep maker quotes inside the same source freshness and game-time window as users."""
+    now = time.time() if now is None else now
+    game = con.execute(
+        "SELECT g.status,g.status_text,g.live_minute,g.last_updated,g.start_time "
+        "FROM market_links ml JOIN games g ON g.id=ml.entity_id "
+        "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+        (market_id,)).fetchone()
+    if not game:
+        return True
+    if game["status"] in ("upcoming", "scheduled"):
+        raw_start = game["start_time"]
+        if raw_start is None:
+            return False
+        try:
+            start = float(raw_start)
+        except (TypeError, ValueError):
+            try:
+                parsed = dt.datetime.fromisoformat(str(raw_start).replace("Z", "+00:00"))
+            except ValueError:
+                return False
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            start = parsed.timestamp()
+        return start > now
+    if game["status"] != "live" or not game["last_updated"] \
+            or now - game["last_updated"] > 45:
+        return False
+
+    text = " ".join((game["status_text"] or "", game["live_minute"] or "")).lower()
+    if re.search(r"\b(?:overtime|ot)\b", text):
+        return False
+    fourth = bool(re.search(r"\b(?:4(?:th)?\s*(?:quarter|qtr|q)|q4)\b", text))
+    if not fourth:
+        return True
+    clock = re.search(r"\b(\d{1,2}):([0-5]\d)\b", text)
+    if not clock:
+        return False
+    return int(clock.group(1)) * 60 + int(clock.group(2)) > 120
 
 
 def other(side):
@@ -319,7 +362,8 @@ def refresh_liquidity(con, market_id, fee):
     if enabled != "1" or not config:
         return
     market = con.execute("SELECT status, closes_at FROM markets WHERE id=?", (market_id,)).fetchone()
-    if not market or market["status"] != "open" or market["closes_at"] <= time.time():
+    if not market or market["status"] != "open" or market["closes_at"] <= time.time() \
+            or not nba_game_quote_allowed(con, market_id):
         con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND status='open'",
                     (config["user_id"], market_id))
         return
