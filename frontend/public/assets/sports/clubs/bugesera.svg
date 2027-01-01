@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <path d="M32 5L54 13.5V31C54 44.5 44.3 54.4 32 59C19.7 54.4 10 44.5 10 31V13.5L32 5Z" fill="#7F1D1D" stroke="#FCA5A5" stroke-width="2.5"/>
+  <rect x="20" y="18" width="24" height="22" rx="4" fill="#18181B" stroke="#EF4444" stroke-width="1.8"/>
+  <text x="32" y="33" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="10.5" font-weight="900">BUG</text>
+</svg>

@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-28",
+  "source": "bnr.rw",
+  "rates": [
+    {
+      "currency": "USD",
+      "buying": 1441.20,
+      "average": 1455.62,
+      "selling": 1470.04
+    },
+    {
+      "currency": "EUR",
+      "buying": 1520.10,
+      "average": 1535.40,
+      "selling": 1550.70
+    }
+  ]
+}

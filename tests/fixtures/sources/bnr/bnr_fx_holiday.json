@@ -1,0 +1,13 @@
+{
+  "date": "2027-01-01",
+  "prior_business_day": "2026-12-31",
+  "holiday": "New Year's Day",
+  "rates": [
+    {
+      "currency": "USD",
+      "buying": 1441.20,
+      "average": 1455.62,
+      "selling": 1470.04
+    }
+  ]
+}

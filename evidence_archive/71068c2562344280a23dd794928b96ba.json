@@ -1,0 +1,14 @@
+{
+  "data_kind": "test_snapshot",
+  "disclaimer": "TEST DATA \u2014 simulated Culture reading generated in-app because no live commercial entertainment API credentials are configured.",
+  "is_test_data": true,
+  "period": "2026-12",
+  "retrieved_at": "2026-12-31T15:11:04.087065+02:00",
+  "series_code": "GLOBAL.CULTURE.MUSIC_VIEWS",
+  "source": "culture_feed",
+  "subject": "Burna Boy Peak Daily YouTube Views (Test Snapshot)",
+  "subtopic": "music-charts",
+  "topic": "music",
+  "unit": "M views",
+  "value": 14.8
+}

@@ -1,0 +1,59 @@
+# 00 — Executive Summary: eSokoko / Isoko Product, Engineering & Data Infrastructure Audit
+
+> **Audit Scope & Integrity Notice:** This audit evaluates the codebase on disk in this workspace as of the inspection date, across the FastAPI backend (`app/`), React/Vite frontend (`frontend/`), test suites (`tests/`, `frontend/src/__tests__/`), and deployment configs (`Dockerfile`, `docker-compose.yml`, `Caddyfile`). Zero application source files were altered. Every claim cites verified code paths, database tables, API endpoints, or observed command output; items that could not execute in this container (notably Python `pytest`) are explicitly marked **Not Verified**. Regulatory licensing is out of scope and logged solely as a prerequisite business workstream.
+
+---
+
+## 1. Verdict: How Close Is eSokoko to Production Readiness?
+
+eSokoko (**Isoko**) is **NOT yet production-ready**, even for a public play-money beta with live NBA/regional markets, and is **significantly further** from real-money (`ISOKO_MODE=real`) launch. However, its **core binary exchange kernel and two-admin market governance** are surprisingly well-engineered for a prototype:
+
+- **Genuine Production-Grade Foundations (Backend Kernel):** Integer-only contract math (`PAYOUT = 100` RWF, prices `1..99`), YES/NO pair netting + single collateral pool inside SQLite `BEGIN IMMEDIATE` transactions (`app/engine.py`), append-only SQLite triggers on `market_audit` and `admin_audit` (`app/db.py`), two-admin separation of duties for market determinations and post-settlement ledger adjustments (`app/main.py`, `app/lifecycle.py`), strict CSRF + `HttpOnly` `SameSite=Strict` cookies, admin TOTP 2FA, and HMAC-signed partner webhooks/API keys (`app/connectors.py`).
+- **Critical Reality Gaps (Mock UI Discrepancy & Incomplete Runtime Verification):**
+  1. **Large UI Surfaces Are Simulated Mockups:** Despite a clean `BackendAdapter` binding 98 of 102 FastAPI routes (`frontend/src/api/adapters/backendAdapter.ts`), high-visibility Kalshi-style surfaces—**Weather Hub**, **Finance Hub**, **Companies Hub**, **Regional Sports Leagues (`BK Pro`, `BAL`, `FRVB`, `EPL`)**, **NBA Spreads/Totals/Ranges/Player Props/Combos/Away Moneylines**, **Suggestions (`SuggestionsView`)**, **Price Alerts**, and **Airtel/Bank/Card payment rails**—do **not** execute trades or persist data on FastAPI. Selecting an NBA away team or prop in `NbaGameDetailView.tsx` sets `backendMarketId = undefined`, causing `NbaTradeTicket.tsx` to display a fake `"Order submitted"` toast without touching balances or the order book.
+  2. **Broken Outbound Webhooks (`connectors.py:355`):** `process_webhook_deliveries` calls `fetch_safe(row["url"], headers=...)` (an HTTP `GET` without passing `row["payload"]`) instead of an HTTP `POST` with the signed JSON body.
+  3. **Financial & Accounting Blind Spots:**
+     - `db.health()` (`app/db.py`) filters `WHERE is_bot=0` when validating ledger invariants, hiding any Liquidity Bot balance-vs-ledger drift from `/api/health` and `/api/admin/dashboard`.
+     - The SQLite `positions` table lacks a stored cost basis (`yes_cost_total`, `no_cost_total`), forcing `syncBackendState.ts` to set `cost = currentPrice` (zeroing unrealized P&L on page reload) and `/api/portfolio` to exclude settled markets with `yes=0, no=0` and `settlement-adjustment` ledger rows.
+     - No resting GTC **Sell-to-Close** endpoint exists on the backend (`POST /api/positions/cashout` only submits an IOC contra-order capped at `99`), and `enforce_position_limit` (`app/main.py`) rejects risk-reducing cashouts/exits when `yes + no + qty > limit`.
+  4. **Concurrency & Worker Lock Contention (`app/main.py:852-876`):** `lifecycle_worker` executes synchronous blocking `httpx` HTTP calls (SportScore sync, payment polling, connector fetches) *while holding the global SQLite `with db.tx(con):` write lock*, stalling all concurrent orders and logins across the entire exchange.
+  5. **Security & Session Lifecycle Holes:** Password reset (`POST /api/password-reset/confirm`) and admin user suspension (`POST /api/admin/users/{id}/suspend`) do **not** revoke active session tokens (`sessions` table), nor does admin suspension cancel open orders. In-memory IP rate limiting resets on restart and does not parse trusted proxy headers behind Caddy.
+  6. **Unverified Backend Test Suite in Workspace Container:** Node/Bun frontend tests pass (`bun test`: 18/18 passed, `npm run lint`: 0 TypeScript errors), and Python syntax compiles (`python3 -m compileall`: exit 0), **but `fastapi`, `httpx`, `cryptography`, `pydantic`, and `pytest` are not installed in this container**, leaving all 10 backend Python test files (`tests/test_*.py`) **Not Verified** at runtime in this audit.
+
+---
+
+## 2. Scorecard Across Core Workstreams
+
+| Domain | Status | Summary Assessment | Key Blocking Evidence |
+|---|---|---|---|
+| **Trading Engine & Ledger Math** | **Partial** (Strong Core, Accounting Gaps) | Integer math, pair completion, self-trade prevention, and `BEGIN IMMEDIATE` transactions work well. Missing cost-basis storage, resting sell-from-position, trade tape endpoint, and bot invariant check in `db.health()`. | `app/engine.py`, `app/db.py`, `app/main.py` (`/api/portfolio`, `/api/markets/{id}`) |
+| **Market Lifecycle & Two-Admin Governance** | **Complete** (Core) / **Partial** (Workers) | Full 9-state lifecycle (`draft` -> `scheduled` -> `open` -> `paused` -> `closed` -> `determined` -> `disputed` -> `settled`/`voided`), dual-admin approval, self-interest block, and immutable audit triggers. Broken by worker holding DB lock over network I/O and pause-cancelling all orders. | `app/lifecycle.py`, `app/main.py:809-876` |
+| **Auth, Sessions & Security** | **Partial** (Hardened Transport, Session Gaps) | Strong PBKDF2-SHA256, `HttpOnly` `SameSite=Strict`, CSRF double-submit, admin TOTP, SSRF validator. Missing session revocation on reset/suspend, SMS OTP provider, and proxy-aware rate limiting. | `app/main.py`, `app/sms.py`, `app/connectors.py` |
+| **Frontend UX & Kalshi UI Parity** | **Partial** (Core) / **Mocked** (Hubs & Props) | Core markets (`HomeView`, `MarketDetailView`, `BetTicket`), Portfolio, Wallet, Account, and 7-tab `AdminOpsView` are truly wired. Sports props/away lines, Weather/Finance/Companies hubs, Regional leagues, Suggestions, and Price Alerts are non-persisted mocks. | `NbaTradeTicket.tsx`, `NbaGameDetailView.tsx`, `WeatherHubView.tsx`, `FinanceHubView.tsx`, `CompaniesHubView.tsx`, `LeagueHubView.tsx` |
+| **External Data Infrastructure** | **Partial** (SportScore Only) | Only SportScore (`app/sources/sportscore.py`) and generic HTTP/JSON connectors (`app/connectors.py`) exist. Outbound webhooks send `GET` without payload (`connectors.py:355`). No NISR, BNR, RSE, Meteo Rwanda, FERWAFA, or Open-Meteo connectors exist. | `app/sources/sportscore.py`, `app/connectors.py` |
+| **Payments & Real-Money Readiness** | **Partial** (Play) / **Broken/Unsafe** (Real) | Play-money deposits/withdrawals work cleanly. MTN MoMo integration uses synchronous `httpx` with no callback webhook route (`/api/webhooks/momo/*` missing); Airtel/Bank/Card are UI placeholders (`501`). | `app/payments.py`, `BackendAdapter.ts`, `DepositModal.tsx` |
+| **Testing & Infrastructure** | **Partial** (Frontend Verified, Backend Unverified) | `bun test` (18 pass) and `tsc` pass. Python `pytest` (10 files) could not execute here. Single-instance SQLite + `asyncio` worker cannot horizontally scale without moving locks/workers out of SQLite. | `tests/test_*.py`, `Dockerfile`, `docker-compose.yml` |
+
+---
+
+## 3. Top 10 Highest-Priority Findings
+
+1. **[P0 / Critical] Mocked Trading Paths Silently Masquerade as Live Execution (`NbaTradeTicket.tsx`, Hubs)** — Users clicking away-team moneylines, spreads, totals, player props, combos, or Rwanda Weather/Finance/Companies cards get fake `"Order submitted"` confirmations with zero ledger effect.
+2. **[P0 / Critical] Outbound Webhook Dispatcher Sends `GET` Without Payload (`app/connectors.py:355`)** — Partner webhook deliveries omit the signed JSON body and send `GET` instead of `POST`.
+3. **[P0 / Critical] Background Worker Holds SQLite Write Lock During External HTTP Calls (`app/main.py:852-876`)** — `lifecycle_worker` wraps SportScore sync, payment refreshes, and connector fetches inside `with db.tx(con):`, blocking all API writes on external latency.
+4. **[P0 / Critical] Missing Cost Basis & Incomplete Portfolio P&L (`positions` table, `syncBackendState.ts`, `/api/portfolio`)** — Unrealized P&L resets to `0` on reload because average entry cost is not stored; settled markets with zero remaining shares vanish from `/api/portfolio` P&L.
+5. **[P0 / Security] Password Reset & Admin Suspension Do Not Revoke Active Sessions (`app/main.py:1692, 2830`)** — Compromised sessions remain valid after password reset or account suspension; suspended users keep open resting orders.
+6. **[P1 / Integrity] `db.health()` Hides Liquidity Bot Ledger Mismatches (`app/db.py`)** — Filtering `is_bot=0` in ledger-vs-balance audit conceals bot accounting drift from exchange operators.
+7. **[P1 / Trading] `GET /api/markets/{id}` Omits Trade Tape (`app/main.py:1590`) & `NbaTradeTicket` Ignores FOK / `post_only`** — Recent trades never update from the backend, and UI `post_only` / `fok` controls are silently discarded (`NbaTradeTicket.tsx:308, 317`).
+8. **[P1 / Trading] Risk-Reducing Cashouts Blocked by Position Limit (`app/main.py`) & Game Pause Cancels All Orders (`main.py:809`)** — Traders at cap cannot cash out; temporary halftime/timeout SportScore pauses wipe the entire resting order book.
+9. **[P1 / Operations] No Asynchronous MoMo Callback Endpoint & Missing Real SMS Provider (`app/payments.py`, `app/sms.py`)** — Real MTN MoMo relies on manual polling (`refreshPayment`) rather than server-to-server callbacks; SMS OTP has no live Rwanda gateway (e.g., Africa's Talking / Pindo).
+10. **[P1 / UX & Product] Play-Only Demo Switcher & Static Strings Exposed in Production/Backend UI (`AuthView.tsx`, `AccountView.tsx`, `NbaTradeTicket.tsx:1163`)** — Demo quick-switch accounts, `"Reset demo data"`, and hardcoded `"Dec 30, 2026"` payout dates appear even when running in backend mode.
+
+---
+
+## 4. Prioritized Action Summary (4 Phases)
+
+- **Phase 1 — Core Exchange Hardening:** Fix `connectors.py` HTTP `POST` webhooks, decouple HTTP I/O from `db.tx(con)`, include `is_bot` in `db.health()`, add cost-basis columns & trade-tape API, revoke sessions on reset/suspend, exempt exits from position caps, disable mock-only trade buttons unless backed by real market IDs, and execute the full Python `pytest` suite in CI.
+- **Phase 2 — Real Product Completeness:** Implement resting GTC Sell-to-Close + `post_only` + FOK, persist Suggestions and Price Alerts on backend, replace `AuthView`/`AccountView` demo switches in backend mode, integrate real Rwanda SMS OTP (`Pindo` / `Africa's Talking`), and build async MTN MoMo collection/disbursement callback endpoints + idempotency. *(Parallel business track: Rwanda Capital Market Authority / MINICT / RDB regulatory & gaming/exchange licensing review.)*
+- **Phase 3 — Rwanda-Aware Market & Data Infrastructure:** Replace mocked Weather, Finance, Companies, and Regional League hubs with real backend-persisted markets fed by automated ingestion pipelines (BNR FX/CBR/T-bills, NISR CPI, RSE equities, Open-Meteo commercial tier + Meteo Rwanda, API-Football/SportScore for RPL/BAL/FERWABA) with cryptographic evidence archival (`SHA-256` + immutable snapshots) feeding two-admin resolution.
+- **Phase 4 — Scale & Expand:** Migrate SQLite to PostgreSQL (`SELECT FOR UPDATE` / serializable settlement), split API & worker processes via Redis/queue, replace polling/snapshot SSE with delta WebSockets (`/ws/exchange`), and expand EAC regional markets (Kenya, Uganda, Tanzania).

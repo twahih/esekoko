@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <path d="M32 5L54 13.5V31C54 44.5 44.3 54.4 32 59C19.7 54.4 10 44.5 10 31V13.5L32 5Z" fill="#14532D" stroke="#86EFAC" stroke-width="2.5"/>
+  <path d="M16 42L26 24L32 33L39 20L48 42H16Z" fill="#22C55E"/>
+  <path d="M23 30L26 24L29 28.5M36 26L39 20L42 26" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="32" y="51" text-anchor="middle" fill="#DCFCE7" font-family="system-ui, sans-serif" font-size="8" font-weight="800">MUS</text>
+</svg>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <path d="M32 5L54 13.5V31C54 44.5 44.3 54.4 32 59C19.7 54.4 10 44.5 10 31V13.5L32 5Z" fill="#0F2A5C" stroke="#38BDF8" stroke-width="2.5"/>
+  <path d="M32 15L35.8 23.2L44.8 24.3L38.1 30.5L39.9 39.4L32 35L24.1 39.4L25.9 30.5L19.2 24.3L28.2 23.2L32 15Z" fill="#FACC15"/>
+  <text x="32" y="50" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="8.5" font-weight="800" letter-spacing="0.8">POLICE</text>
+</svg>

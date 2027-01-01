@@ -1,0 +1,488 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Official Esekoko design tokens from esekoko-brand/tokens.css */
+:root {
+  color-scheme: light;
+  --ink: #08140F;
+  --green: #00875F;
+  --mint: #2EE6A6;
+  --bg: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-subtle: #F7F9F8;
+  --text: #08140F;
+  --muted: #5F6D66;
+  --line: #E6EAE8;
+  --field: #F2F4F3;
+  --primary: #00875F;
+  --primary-hover: #007250;
+  --on-primary: #FFFFFF;
+  --yes: #1763D6;
+  --yes-hover: #1252B3;
+  --yes-bg: #E8F0FC;
+  --yes-bg-hover: #D9E6FA;
+  --yes-tint: rgba(23, 99, 214, 0.12);
+  --no: #D92D20;
+  --no-hover: #B42318;
+  --no-bg: #FEECEC;
+  --no-bg-hover: #FCDADA;
+  --no-text: #B42318;
+  --no-tint: rgba(217, 45, 32, 0.12);
+  --no-solid: #D92D20;
+  --no-solid-hover: #B42318;
+  --series-1: #00875F;
+  --series-2: #1763D6;
+  --series-3: #C97A10;
+  --series-4: #6D7A73;
+  --scrollbar-thumb: #D1D9D5;
+  --scrollbar-thumb-hover: #9AA8A1;
+  --scrollbar-track: transparent;
+  --font: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-sheet: 20px;
+
+  /* Subtle crystalline glass craftsmanship (preserves light white/emerald identity) */
+  --glass-bg-bar: rgba(255, 255, 255, 0.84);
+  --glass-bg-subbar: rgba(249, 251, 250, 0.78);
+  --glass-bg-dock: rgba(255, 255, 255, 0.88);
+  --glass-bg-popover: rgba(255, 255, 255, 0.93);
+  --glass-bg-drawer: rgba(255, 255, 255, 0.95);
+  --glass-bg-modal: rgba(255, 255, 255, 0.96);
+  --glass-bg-toast: rgba(255, 255, 255, 0.94);
+  --glass-bg-control: rgba(247, 249, 248, 0.78);
+  --glass-bg-control-hover: rgba(238, 244, 241, 0.92);
+  --glass-backdrop: rgba(8, 20, 15, 0.34);
+  --glass-border: rgba(8, 20, 15, 0.085);
+  --glass-border-strong: rgba(8, 20, 15, 0.14);
+  --glass-specular: rgba(255, 255, 255, 0.88);
+  --glass-edge-glow: rgba(0, 135, 95, 0.14);
+  --glass-shadow-card: 0 1px 2px rgba(8, 20, 15, 0.04), 0 6px 18px -10px rgba(8, 20, 15, 0.10);
+  --glass-shadow-card-hover: 0 2px 6px rgba(8, 20, 15, 0.05), 0 12px 26px -12px rgba(0, 135, 95, 0.16);
+  --glass-shadow-elevated: 0 14px 40px -12px rgba(8, 20, 15, 0.18), 0 2px 8px rgba(8, 20, 15, 0.06);
+  --glass-shadow-bar: 0 1px 0 rgba(8, 20, 15, 0.05), 0 8px 24px -18px rgba(8, 20, 15, 0.16);
+  --crystal-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0) 42%);
+  --body-ambient:
+    radial-gradient(1100px 420px at 14% -8%, rgba(0, 135, 95, 0.045), transparent 62%),
+    radial-gradient(880px 380px at 88% -6%, rgba(46, 230, 166, 0.04), transparent 58%);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --bg: #08140F;
+  --surface: #111F19;
+  --surface-subtle: #0D1914;
+  --text: #F1F7F4;
+  --muted: #93A69D;
+  --line: #23342C;
+  --field: #16271F;
+  --primary: #2EE6A6;
+  --primary-hover: #25CC92;
+  --on-primary: #08140F;
+  --yes: #6FA8FF;
+  --yes-hover: #89B8FF;
+  --yes-bg: #12253F;
+  --yes-bg-hover: #193255;
+  --yes-tint: rgba(111, 168, 255, 0.16);
+  --no: #F87171;
+  --no-hover: #FCA5A5;
+  --no-bg: #3A1517;
+  --no-bg-hover: #4C1C1F;
+  --no-text: #F87171;
+  --no-tint: rgba(248, 113, 113, 0.16);
+  --no-solid: #DC2626;
+  --no-solid-hover: #B91C1C;
+  --series-1: #2EE6A6;
+  --series-2: #6FA8FF;
+  --series-3: #F0A342;
+  --series-4: #8FA398;
+  --scrollbar-thumb: #2A3F35;
+  --scrollbar-thumb-hover: #415F51;
+  --scrollbar-track: #08140F;
+
+  /* Subtle crystalline glass craftsmanship (preserves #08140F forest / mint identity) */
+  --glass-bg-bar: rgba(8, 20, 15, 0.80);
+  --glass-bg-subbar: rgba(11, 24, 19, 0.72);
+  --glass-bg-dock: rgba(11, 24, 19, 0.86);
+  --glass-bg-popover: rgba(15, 29, 23, 0.90);
+  --glass-bg-drawer: rgba(13, 26, 20, 0.92);
+  --glass-bg-modal: rgba(16, 30, 24, 0.93);
+  --glass-bg-toast: rgba(16, 30, 24, 0.92);
+  --glass-bg-control: rgba(22, 39, 31, 0.62);
+  --glass-bg-control-hover: rgba(30, 52, 42, 0.78);
+  --glass-backdrop: rgba(2, 8, 5, 0.62);
+  --glass-border: rgba(202, 238, 222, 0.105);
+  --glass-border-strong: rgba(202, 238, 222, 0.19);
+  --glass-specular: rgba(226, 250, 239, 0.11);
+  --glass-edge-glow: rgba(46, 230, 166, 0.18);
+  --glass-shadow-card: 0 1px 0 rgba(226, 250, 239, 0.04) inset, 0 8px 22px -12px rgba(0, 0, 0, 0.55);
+  --glass-shadow-card-hover: 0 1px 0 rgba(226, 250, 239, 0.075) inset, 0 14px 28px -12px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(46, 230, 166, 0.14);
+  --glass-shadow-elevated: 0 20px 48px -14px rgba(0, 0, 0, 0.68), 0 2px 10px rgba(0, 0, 0, 0.35);
+  --glass-shadow-bar: 0 1px 0 rgba(226, 250, 239, 0.045) inset, 0 10px 26px -18px rgba(0, 0, 0, 0.72);
+  --crystal-sheen: linear-gradient(180deg, rgba(226, 250, 239, 0.045) 0%, rgba(226, 250, 239, 0) 40%);
+  --body-ambient:
+    radial-gradient(1100px 440px at 14% -10%, rgba(46, 230, 166, 0.06), transparent 62%),
+    radial-gradient(880px 380px at 88% -8%, rgba(0, 135, 95, 0.065), transparent 58%);
+}
+
+@layer base {
+  html {
+    font-family: var(--font);
+    background-color: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--bg);
+    background-image: var(--body-ambient);
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: clip;
+  }
+
+  @media (max-width: 767px) {
+    body {
+      background-attachment: scroll;
+    }
+  }
+
+  button, a, input, select, textarea {
+    font-family: inherit;
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing form fields on narrow mobile viewports */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  /* Theme-aware thin scrollbars across root & scrollable containers */
+  html,
+  *:not(.no-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+.heading-tight {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.heading-tight.tabular-nums,
+.heading-tight .tabular-nums {
+  letter-spacing: 0;
+}
+
+/* Hide scrollbars cleanly on horizontal mobile tab strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Safe area padding for mobile bottom bar and sheet */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Range input clean styling */
+input[type="range"].esekoko-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+}
+input[type="range"].esekoko-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--primary);
+  border: 2px solid var(--bg);
+  cursor: pointer;
+}
+input[type="range"].esekoko-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--primary);
+  border: 2px solid var(--bg);
+  cursor: pointer;
+}
+
+/* ============================================================================
+   Reusable Subtle Glass & Crystalline Surface Utilities
+   Chrome & overlays use restrained translucency; trading data stays crisp & solid.
+   ============================================================================ */
+
+.glass-bar {
+  background-color: var(--glass-bg-bar);
+  background-image: var(--crystal-sheen);
+  border-bottom: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow-bar);
+  -webkit-backdrop-filter: blur(14px) saturate(1.24);
+  backdrop-filter: blur(14px) saturate(1.24);
+}
+
+.glass-subbar {
+  background-color: var(--glass-bg-subbar);
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.glass-dock {
+  background-color: var(--glass-bg-dock);
+  background-image: var(--crystal-sheen);
+  border-top: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 -8px 24px -16px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+}
+
+.glass-popover {
+  background-color: var(--glass-bg-popover);
+  background-image: var(--crystal-sheen);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    var(--glass-shadow-elevated);
+  -webkit-backdrop-filter: blur(16px) saturate(1.28);
+  backdrop-filter: blur(16px) saturate(1.28);
+}
+
+.glass-drawer {
+  background-color: var(--glass-bg-drawer);
+  background-image: var(--crystal-sheen);
+  border-color: var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    var(--glass-shadow-elevated);
+  -webkit-backdrop-filter: blur(16px) saturate(1.24);
+  backdrop-filter: blur(16px) saturate(1.24);
+}
+
+.glass-modal {
+  background-color: var(--glass-bg-modal);
+  background-image: var(--crystal-sheen);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    var(--glass-shadow-elevated);
+  -webkit-backdrop-filter: blur(18px) saturate(1.26);
+  backdrop-filter: blur(18px) saturate(1.26);
+}
+
+.glass-toast {
+  background-color: var(--glass-bg-toast);
+  background-image: var(--crystal-sheen);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    0 12px 30px -12px rgba(0, 0, 0, 0.42);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+}
+
+.glass-control {
+  background-color: var(--glass-bg-control);
+  background-image: var(--crystal-sheen);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 120ms ease;
+}
+
+.glass-control:hover:not(:disabled) {
+  background-color: var(--glass-bg-control-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.glass-control:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.glass-backdrop {
+  background-color: var(--glass-backdrop);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+/* Solid, high-contrast cards with a delicate crystalline top sheen & soft depth */
+.surface-crystal {
+  background-color: var(--surface);
+  background-image: var(--crystal-sheen);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-shadow-card);
+  transition:
+    border-color 160ms ease,
+    box-shadow 180ms ease,
+    transform 140ms ease;
+}
+
+.surface-crystal:hover {
+  border-color: var(--glass-border-strong);
+  box-shadow: var(--glass-shadow-card-hover);
+}
+
+.surface-crystal-static {
+  background-color: var(--surface);
+  background-image: var(--crystal-sheen);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-shadow-card);
+}
+
+/* Tactile crystalline sheen for primary emerald/mint action buttons */
+.btn-crystal-primary {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 54%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 10px -3px rgba(0, 135, 95, 0.34);
+  transition:
+    background-color 150ms ease,
+    box-shadow 160ms ease,
+    filter 150ms ease,
+    transform 120ms ease;
+}
+
+.btn-crystal-primary:hover:not(:disabled) {
+  filter: brightness(1.03);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 6px 16px -4px rgba(0, 135, 95, 0.42);
+}
+
+.btn-crystal-primary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Subtle tactile feedback utility for secondary/YES/NO controls */
+.crystal-press {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 110ms ease;
+}
+.crystal-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+/* Reduce blur cost on mobile viewports for smooth 60fps scrolling */
+@media (max-width: 767px) {
+  .glass-bar,
+  .glass-dock,
+  .glass-drawer,
+  .glass-popover,
+  .glass-modal,
+  .glass-toast {
+    -webkit-backdrop-filter: blur(8px) saturate(1.12);
+    backdrop-filter: blur(8px) saturate(1.12);
+  }
+  .glass-backdrop {
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+  .surface-crystal:hover {
+    transform: none;
+  }
+}
+
+/* Accessibility: solid high-contrast fallbacks when user prefers reduced transparency */
+@media (prefers-reduced-transparency: reduce) {
+  .glass-bar,
+  .glass-subbar,
+  .glass-dock,
+  .glass-popover,
+  .glass-drawer,
+  .glass-modal,
+  .glass-toast,
+  .glass-control,
+  .glass-backdrop {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background-image: none !important;
+  }
+  .glass-bar,
+  .glass-subbar {
+    background-color: var(--bg) !important;
+  }
+  .glass-dock,
+  .glass-popover,
+  .glass-drawer,
+  .glass-modal,
+  .glass-toast {
+    background-color: var(--surface) !important;
+  }
+  .glass-control {
+    background-color: var(--field) !important;
+  }
+  .glass-backdrop {
+    background-color: rgba(8, 20, 15, 0.72) !important;
+  }
+  .surface-crystal,
+  .surface-crystal-static {
+    background-image: none !important;
+  }
+}
+
+/* Accessibility: respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .surface-crystal,
+  .glass-control,
+  .btn-crystal-primary,
+  .crystal-press {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+

@@ -1,0 +1,77 @@
+services:
+  # Default pilot deployment: single-process SQLite + Caddy automatic HTTPS.
+  # Optional PostgreSQL / Redis services are kept under the "scale" profile:
+  #   docker compose --profile scale up -d
+  app:
+    build: .
+    env_file:
+      - .env
+    environment:
+      DB_BACKEND: ${DB_BACKEND:-sqlite}
+      ISOKO_DB: ${ISOKO_DB:-/data/isoko.db}
+      BACKUP_DIRECTORY: ${BACKUP_DIRECTORY:-/backups}
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}
+      BACKUP_OFFSITE_PROVIDER: ${BACKUP_OFFSITE_PROVIDER:-none}
+    volumes:
+      - isoko-data:/data
+      - isoko-backups:/backups
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["scale"]
+    environment:
+      POSTGRES_DB: ${PG_DB:-isoko}
+      POSTGRES_USER: ${PG_USER:-isoko}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-change-me-in-env}
+    volumes:
+      - isoko-pg:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-isoko} -d ${PG_DB:-isoko}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["scale"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - isoko-redis:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  isoko-data:
+  isoko-backups:
+  isoko-pg:
+  isoko-redis:
+  caddy-data:
+  caddy-config:

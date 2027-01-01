@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <circle cx="32" cy="32" r="29" fill="#0284C7" stroke="#E0F2FE" stroke-width="2.5"/>
+  <circle cx="32" cy="32" r="22" fill="#0C4A6E"/>
+  <path d="M20 40L26 23L32 31L38 21L44 40H20Z" fill="#38BDF8"/>
+  <text x="32" y="48.5" text-anchor="middle" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="8.5" font-weight="900" letter-spacing="0.7">ASK</text>
+</svg>

@@ -1,0 +1,512 @@
+{
+    "collected_utc":  "2027-01-01T11:52:49.8810199Z",
+    "environment":  {
+                        "os_caption":  "Microsoft Windows 11 Home",
+                        "os_version":  "10.0.26300",
+                        "cpu_count":  8,
+                        "ram_total_gb":  19.8,
+                        "ram_free_gb":  4.8,
+                        "disk_free_gb":  185.7,
+                        "disk_total_gb":  475.8,
+                        "cloud_sync_path_hint":  false,
+                        "defender_exclusion_status":  "not_readable_without_admin",
+                        "python_exe_found":  true
+                    },
+    "processes":  [
+                      {
+                          "pid":  22228,
+                          "name":  "node.exe",
+                          "role":  "other",
+                          "working_set_mb":  30.3,
+                          "thread_count":  13,
+                          "created_utc":  "2027-01-01T10:57:40.7157370Z"
+                      },
+                      {
+                          "pid":  31236,
+                          "name":  "uvicorn.exe",
+                          "role":  "api_server",
+                          "working_set_mb":  4.5,
+                          "thread_count":  1,
+                          "created_utc":  "2027-01-01T11:38:05.8437440Z"
+                      },
+                      {
+                          "pid":  14668,
+                          "name":  "python.exe",
+                          "role":  "api_server",
+                          "working_set_mb":  4.2,
+                          "thread_count":  1,
+                          "created_utc":  "2027-01-01T11:38:05.8602970Z"
+                      },
+                      {
+                          "pid":  17020,
+                          "name":  "python.exe",
+                          "role":  "api_server",
+                          "working_set_mb":  114.5,
+                          "thread_count":  9,
+                          "created_utc":  "2027-01-01T11:38:05.8747520Z"
+                      },
+                      {
+                          "pid":  21520,
+                          "name":  "node.exe",
+                          "role":  "frontend_dev",
+                          "working_set_mb":  48.6,
+                          "thread_count":  13,
+                          "created_utc":  "2027-01-01T11:38:16.0101240Z"
+                      },
+                      {
+                          "pid":  18396,
+                          "name":  "node.exe",
+                          "role":  "frontend_dev",
+                          "working_set_mb":  43.1,
+                          "thread_count":  9,
+                          "created_utc":  "2027-01-01T11:38:17.3403710Z"
+                      },
+                      {
+                          "pid":  2716,
+                          "name":  "node.exe",
+                          "role":  "frontend_dev",
+                          "working_set_mb":  45.4,
+                          "thread_count":  13,
+                          "created_utc":  "2027-01-01T11:38:17.9457670Z"
+                      },
+                      {
+                          "pid":  24704,
+                          "name":  "node.exe",
+                          "role":  "frontend_dev",
+                          "working_set_mb":  167.5,
+                          "thread_count":  39,
+                          "created_utc":  "2027-01-01T11:38:18.1513570Z"
+                      }
+                  ],
+    "files":  {
+                  "db":  {
+                             "exists":  true,
+                             "size_mb":  3.879,
+                             "last_write_utc":  "2027-01-01T11:52:10.6628371Z",
+                             "attributes":  "Archive"
+                         },
+                  "wal":  {
+                              "exists":  true,
+                              "size_mb":  3.961,
+                              "last_write_utc":  "2027-01-01T11:52:49.1768894Z",
+                              "attributes":  "Archive"
+                          },
+                  "shm":  {
+                              "exists":  true,
+                              "size_mb":  0.031,
+                              "last_write_utc":  "2027-01-01T11:40:30.4447596Z",
+                              "attributes":  "Archive"
+                          },
+                  "backups_dir_count":  0,
+                  "backups_total_mb":  0
+              },
+    "env_flags":  {
+                      "env_file_exists":  false
+                  },
+    "sqlite":  {
+                   "python_version":  "3.14.5",
+                   "sqlite_version":  "3.50.4",
+                   "connect_ok":  true,
+                   "connect_ms":  0.4,
+                   "pragmas":  {
+                                   "journal_mode":  "wal",
+                                   "synchronous":  2,
+                                   "wal_autocheckpoint":  1000,
+                                   "foreign_keys":  0,
+                                   "page_size":  4096,
+                                   "page_count":  993,
+                                   "freelist_count":  0,
+                                   "busy_timeout":  5000,
+                                   "cache_size":  -2000
+                               },
+                   "table_count":  94,
+                   "row_counts":  {
+                                      "admin_audit":  251,
+                                      "agent_jobs":  10,
+                                      "ai_usage_ledger":  13,
+                                      "api_key_usage":  0,
+                                      "api_keys":  0,
+                                      "combo_legs":  0,
+                                      "combos":  0,
+                                      "connector_proposals":  0,
+                                      "connector_runs":  0,
+                                      "connectors":  0,
+                                      "content_items":  191,
+                                      "content_links":  28,
+                                      "content_revisions":  396,
+                                      "data_sources":  14,
+                                      "determinations":  0,
+                                      "disputes":  0,
+                                      "entities":  16,
+                                      "entity_aliases":  60,
+                                      "events":  19,
+                                      "external_ids":  40,
+                                      "games":  95,
+                                      "ledger":  452,
+                                      "liquidity_profiles":  6,
+                                      "market_audit":  127,
+                                      "market_clarifications":  0,
+                                      "market_links":  32,
+                                      "market_makers":  22,
+                                      "market_templates":  10,
+                                      "markets":  32,
+                                      "meta":  6,
+                                      "notification_reads":  59,
+                                      "observations":  5,
+                                      "orders":  1055,
+                                      "payments":  9,
+                                      "positions":  32,
+                                      "price_alerts":  1,
+                                      "push_deliveries":  0,
+                                      "push_outbox":  0,
+                                      "push_subscriptions":  0,
+                                      "raw_payloads":  19,
+                                      "risk_limits":  0,
+                                      "schema_migrations":  38,
+                                      "sessions":  39,
+                                      "settlement_adjustments":  0,
+                                      "social_blocks":  0,
+                                      "social_chat_members":  0,
+                                      "social_chat_messages":  0,
+                                      "social_chat_rooms":  0,
+                                      "social_follows":  0,
+                                      "social_likes":  0,
+                                      "social_posts":  5,
+                                      "social_profile_settings":  0,
+                                      "social_reports":  1,
+                                      "social_saves":  0,
+                                      "social_story_likes":  2,
+                                      "social_story_saves":  1,
+                                      "source_automation_gates":  9,
+                                      "standings":  18,
+                                      "story_clusters":  189,
+                                      "suggestion_history":  2,
+                                      "suggestion_interests":  0,
+                                      "suggestion_notes":  0,
+                                      "suggestions":  3,
+                                      "support_messages":  0,
+                                      "sync_jobs":  3,
+                                      "sync_runs":  2404,
+                                      "system_accounts":  2,
+                                      "teams":  20,
+                                      "trades":  43,
+                                      "translation_reviews":  306,
+                                      "user_follows":  6,
+                                      "user_watch_progress":  0,
+                                      "users":  9,
+                                      "watch_queue_items":  0,
+                                      "watchlist":  0,
+                                      "webhook_deliveries":  0,
+                                      "webhooks":  0,
+                                      "worker_leases":  4,
+                                      "world_events":  0
+                                  },
+                   "hot_table_indexes":  {
+                                             "sync_jobs":  [
+
+                                                           ],
+                                             "sessions":  [
+                                                              "sqlite_autoindex_sessions_1"
+                                                          ],
+                                             "positions":  [
+                                                               "sqlite_autoindex_positions_1"
+                                                           ],
+                                             "orders":  [
+                                                            "ix_orders_status_id",
+                                                            "ix_orders_created_id",
+                                                            "ix_user_orders",
+                                                            "ix_book"
+                                                        ],
+                                             "trades":  [
+                                                            "ix_trades_market",
+                                                            "ix_trades_created_id",
+                                                            "ix_trades_market_id"
+                                                        ],
+                                             "ledger":  [
+                                                            "ix_ledger_ref",
+                                                            "ix_ledger_kind_id",
+                                                            "ix_ledger_created_id",
+                                                            "ix_ledger_account_id",
+                                                            "ix_ledger_user_id"
+                                                        ],
+                                             "content_items":  [
+                                                                   "ix_content_items_type_status",
+                                                                   "ix_content_items_hash",
+                                                                   "ix_content_items_cluster",
+                                                                   "sqlite_autoindex_content_items_1"
+                                                               ],
+                                             "story_clusters":  [
+                                                                    "ix_story_clusters_cat",
+                                                                    "ix_story_clusters_status_upd"
+                                                                ],
+                                             "agent_jobs":  [
+                                                                "ix_agent_jobs_status"
+                                                            ],
+                                             "sync_runs":  [
+                                                               "ix_sync_runs_source_id"
+                                                           ]
+                                         },
+                   "meta_allowlisted":  {
+                                            "liquidity_bot_enabled":  "1",
+                                            "mode":  "play"
+                                        },
+                   "worker_leases":  [
+                                         {
+                                             "job_name":  "connectors",
+                                             "has_owner":  true,
+                                             "lease_active":  false,
+                                             "expires_in_s":  null
+                                         },
+                                         {
+                                             "job_name":  "ai_pipeline",
+                                             "has_owner":  true,
+                                             "lease_active":  true,
+                                             "expires_in_s":  115.8
+                                         },
+                                         {
+                                             "job_name":  "lifecycle",
+                                             "has_owner":  true,
+                                             "lease_active":  false,
+                                             "expires_in_s":  null
+                                         },
+                                         {
+                                             "job_name":  "worker_heartbeat",
+                                             "has_owner":  true,
+                                             "lease_active":  true,
+                                             "expires_in_s":  14.9
+                                         }
+                                     ],
+                   "data_sources":  [
+                                        {
+                                            "id":  1,
+                                            "source_key":  "sportscore",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  503,
+                                            "request_limit":  3000,
+                                            "last_success_age_s":  627.8,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  2,
+                                            "source_key":  "rpl_official",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  60,
+                                            "last_success_age_s":  153259.5,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  3,
+                                            "source_key":  "open_meteo",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  123951.0,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  4,
+                                            "source_key":  "nisr_cpi",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  20,
+                                            "last_success_age_s":  116042.4,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  5,
+                                            "source_key":  "culture_feed",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  60,
+                                            "last_success_age_s":  81705.7,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  6,
+                                            "source_key":  "rss_atom_the_new_times",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  68642.3,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  7,
+                                            "source_key":  "rss_atom_the_update",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  68362.9,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  8,
+                                            "source_key":  "rss_atom_government_of_rwanda_youtube",
+                                            "enabled":  true,
+                                            "health":  "unknown",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  null,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  9,
+                                            "source_key":  "rss_atom_the_newtimes",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  68075.5,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  10,
+                                            "source_key":  "rss_atom_realrwanda",
+                                            "enabled":  true,
+                                            "health":  "unknown",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  null,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  11,
+                                            "source_key":  "rss_atom_newtimes",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  67715.7,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  12,
+                                            "source_key":  "rss_atom_isangotv",
+                                            "enabled":  true,
+                                            "health":  "unknown",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  null,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  13,
+                                            "source_key":  "rss_atom_isangotv_1798737249",
+                                            "enabled":  true,
+                                            "health":  "unknown",
+                                            "requests_used_today":  0,
+                                            "request_limit":  120,
+                                            "last_success_age_s":  null,
+                                            "last_error_class":  "none"
+                                        },
+                                        {
+                                            "id":  14,
+                                            "source_key":  "youtube_data_api_isangostarttv",
+                                            "enabled":  true,
+                                            "health":  "healthy",
+                                            "requests_used_today":  3,
+                                            "request_limit":  500,
+                                            "last_success_age_s":  39074.8,
+                                            "last_error_class":  "none"
+                                        }
+                                    ],
+                   "sync_jobs":  [
+                                     {
+                                         "id":  1,
+                                         "source_id":  1,
+                                         "job_type":  "live",
+                                         "schedule_seconds":  900,
+                                         "overdue_s":  0.0,
+                                         "lease_active":  false,
+                                         "backoff_active":  false
+                                     },
+                                     {
+                                         "id":  2,
+                                         "source_id":  1,
+                                         "job_type":  "full",
+                                         "schedule_seconds":  21600,
+                                         "overdue_s":  0.0,
+                                         "lease_active":  false,
+                                         "backoff_active":  false
+                                     },
+                                     {
+                                         "id":  3,
+                                         "source_id":  14,
+                                         "job_type":  "discovery_poll",
+                                         "schedule_seconds":  1800,
+                                         "overdue_s":  37274.8,
+                                         "lease_active":  false,
+                                         "backoff_active":  false
+                                     }
+                                 ],
+                   "sync_runs_24h":  {
+                                         "count":  1424,
+                                         "by_outcome":  {
+                                                            "success":  1390,
+                                                            "error":  34
+                                                        },
+                                         "error_classes":  {
+                                                               "network_error":  30,
+                                                               "auth_error":  4
+                                                           },
+                                         "duration_p50_ms":  758.6,
+                                         "duration_p95_ms":  3202.6,
+                                         "duration_max_ms":  26929.3
+                                     },
+                   "agent_jobs":  {
+                                      "total":  10,
+                                      "by_type_status":  {
+                                                             "process:completed":  9,
+                                                             "process:running":  1
+                                                         },
+                                      "error_classes":  {
+
+                                                        },
+                                      "elapsed_p50_ms":  24091.9,
+                                      "elapsed_p95_ms":  40621.5,
+                                      "elapsed_max_ms":  40621.5
+                                  },
+                   "connectors":  [
+
+                                  ],
+                   "markets":  {
+                                   "by_status":  {
+                                                     "closed":  18,
+                                                     "draft":  4,
+                                                     "open":  10
+                                                 },
+                                   "overdue_open_count":  0,
+                                   "overdue_settlement_count":  0,
+                                   "active_makers":  22,
+                                   "live_games":  0
+                               },
+                   "ledger_health":  {
+                                         "ledger_sum":  0,
+                                         "user_mismatches":  0,
+                                         "system_mismatches":  0,
+                                         "schema_version":  38,
+                                         "check_ms":  0.2
+                                     },
+                   "read_probe_ms":  [
+                                         0.01,
+                                         0.0,
+                                         0.0,
+                                         0.0,
+                                         0.0
+                                     ],
+                   "query_errors":  [
+                                        {
+                                            "query":  "SELECT id, connector_type, enabled, last_run, last_error FROM connectors ORDER B",
+                                            "error":  "no such column: connector_type"
+                                        }
+                                    ]
+               }
+}

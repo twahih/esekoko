@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="gor-bg" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0A6E4E"/>
+      <stop offset="1" stop-color="#042F22"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 4L55 13V31C55 45.2 44.8 55.3 32 60C19.2 55.3 9 45.2 9 31V13L32 4Z" fill="url(#gor-bg)" stroke="#FBBF24" stroke-width="2.5"/>
+  <path d="M32 15C25.5 15 21 19.5 21 25.5C21 28.4 22.2 31.1 24 33C22.4 35.1 21.5 37.8 21.5 40.5C21.5 45.2 26.2 48.5 32 48.5C37.8 48.5 42.5 45.2 42.5 40.5C42.5 37.8 41.6 35.1 40 33C41.8 31.1 43 28.4 43 25.5C43 19.5 38.5 15 32 15Z" fill="#111827" stroke="#A7F3D0" stroke-width="1.4"/>
+  <path d="M26 27.5C27.2 26.5 29.2 26.5 30.2 27.5M33.8 27.5C34.8 26.5 36.8 26.5 38 27.5" stroke="#FBBF24" stroke-width="2" stroke-linecap="round"/>
+  <path d="M27 36.5C28.8 35.2 35.2 35.2 37 36.5C36.4 39.2 34.4 41 32 41C29.6 41 27.6 39.2 27 36.5Z" fill="#374151"/>
+  <circle cx="29.8" cy="34.2" r="1.1" fill="#D1D5DB"/>
+  <circle cx="34.2" cy="34.2" r="1.1" fill="#D1D5DB"/>
+</svg>
