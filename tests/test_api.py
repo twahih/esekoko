@@ -864,8 +864,16 @@ def test_market_stream_sends_a_live_snapshot(app):
         sent = []
         first_body = asyncio.Event()
 
+        disconnected = asyncio.Event()
+        sent_req = False
+
         async def receive():
-            return {"type": "http.request", "body": b"", "more_body": False}
+            nonlocal sent_req
+            if not sent_req:
+                sent_req = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
 
         async def send(message):
             sent.append(message)

@@ -335,7 +335,11 @@ def test_upgrade_v38_to_v39_and_double_run_idempotent(tmp_path: Path, monkeypatc
         [m for m in all_migrations if m[0] < 39],
     )
     db.init(str(db_file), mode="play")
-    monkeypatch.setattr(migrations, "MIGRATIONS", all_migrations)
+    monkeypatch.setattr(
+        migrations,
+        "MIGRATIONS",
+        [m for m in all_migrations if m[0] <= 39],
+    )
 
     con = db.connect(str(db_file))
     try:

@@ -16,6 +16,8 @@ export interface DiscoveryEntity {
 export interface DiscoveryContentItem {
   id: number;
   item_type: ContentItemType;
+  data_source_id?: number | null;
+  source_logo_url?: string | null;
   canonical_url: string;
   external_id?: string | null;
   youtube_video_id?: string | null;
@@ -28,6 +30,7 @@ export interface DiscoveryContentItem {
   channel_id?: string | null;
   duration_seconds?: number | null;
   thumbnail_url?: string | null;
+  thumbnail_proxy_url?: string | null;
   published_at: number;
   fetched_at: number;
   cluster_id?: number | null;
@@ -111,6 +114,7 @@ export interface DiscoveryStoryCluster {
   status: string;
   source_count: number;
   publishers: string[];
+  publisher_logo_url?: string | null;
   first_seen_at: number;
   last_updated_at: number;
   published_at: number;

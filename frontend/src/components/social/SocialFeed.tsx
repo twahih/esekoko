@@ -379,13 +379,16 @@ export const SocialFeed: React.FC<SocialFeedProps> = ({
     if (chatOpen) void loadChat();
   }, [chatOpen, loadChat]);
 
-  // Live updates: BroadcastChannel in mock mode; SSE + fallback poll in backend mode.
+  // Live updates: BroadcastChannel in mock mode; SSE + fallback poll in backend mode (when signed in).
   useEffect(() => {
     if (!isBackend) {
       return subscribeSocialUpdates(() => {
         void loadPosts();
         if (chatOpen) void loadChat();
       });
+    }
+    if (!isSignedIn) {
+      return;
     }
     let es: EventSource | null = null;
     let fallbackPollInterval: number | null = null;
@@ -418,7 +421,7 @@ export const SocialFeed: React.FC<SocialFeedProps> = ({
       es?.close();
       stopFallbackPolling();
     };
-  }, [chatOpen, isBackend, loadChat, loadPosts, targetId, targetType]);
+  }, [chatOpen, isBackend, isSignedIn, loadChat, loadPosts, targetId, targetType]);
 
   const searchGifs = useCallback(
     async (query: string): Promise<SocialGifItem[]> => {

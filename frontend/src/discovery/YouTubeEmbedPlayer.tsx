@@ -206,7 +206,10 @@ export const YouTubeEmbedPlayer: React.FC<YouTubeEmbedPlayerProps> = ({
   };
 
   const hasValidThumb = Boolean(
-    thumbnailUrl && /^https:\/\//i.test(thumbnailUrl) && !thumbFailed && !dataSaver
+    thumbnailUrl &&
+      (/^(https:\/\/|\/api\/discovery\/|data:image\/)/i.test(thumbnailUrl)) &&
+      !thumbFailed &&
+      !dataSaver
   );
   const gradientClass = pickFallbackGradient(safeId || title);
 

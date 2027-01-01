@@ -15,6 +15,34 @@ BASE_URL = "https://sportscore.com"
 ATTRIBUTION = {"text": "Powered by SportScore", "link": "https://sportscore.com/", "required": True}
 LAST_REQUEST_ATTEMPTS = 0
 _ATTEMPTS_TLS = threading.local()
+_ORIG_HTTPX_GET = httpx.get
+_CLIENT_LOCK = threading.Lock()
+_CLIENT: httpx.Client | None = None
+_DEFAULT_HEADERS = {"User-Agent": "EsekokoMarkets/1.0 (+https://esekoko.rw)"}
+
+
+def _get_client() -> httpx.Client:
+    """Return a shared pooled httpx.Client for SportScore requests."""
+    global _CLIENT
+    with _CLIENT_LOCK:
+        if _CLIENT is None or _CLIENT.is_closed:
+            _CLIENT = httpx.Client(
+                headers=_DEFAULT_HEADERS,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                follow_redirects=True,
+            )
+        return _CLIENT
+
+
+def close_client() -> None:
+    """Close and reset the shared SportScore httpx.Client."""
+    global _CLIENT
+    with _CLIENT_LOCK:
+        if _CLIENT is not None:
+            try:
+                _CLIENT.close()
+            finally:
+                _CLIENT = None
 
 
 @dataclass
@@ -52,11 +80,14 @@ def _get(
     for attempt in range(retries):
         _record_attempt(telemetry, attempt + 1, url=url)
         try:
-            response = httpx.get(
-                url,
-                timeout=timeout,
-                headers={"User-Agent": "EsekokoMarkets/1.0 (+https://esekoko.rw)"},
-            )
+            if httpx.get is not _ORIG_HTTPX_GET:
+                response = httpx.get(
+                    url,
+                    timeout=timeout,
+                    headers=_DEFAULT_HEADERS,
+                )
+            else:
+                response = _get_client().get(url, timeout=timeout)
             _record_attempt(telemetry, attempt + 1, status=response.status_code, url=url)
             if response.status_code == 429:
                 retry_after = float(response.headers.get("Retry-After", 1))

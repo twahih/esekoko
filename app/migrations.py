@@ -1618,6 +1618,29 @@ def m039_source_lifecycle_and_withdrawal(con):
             )
 
 
+@migration(40, "stage2-secondary-indexes")
+def m040_stage2_secondary_indexes(con):
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS ix_sync_jobs_schedule "
+        "ON sync_jobs (source_id, job_type, next_run)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS ix_sessions_user_exp "
+        "ON sessions (user_id, expires)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS ix_positions_market "
+        "ON positions (market_id)"
+    )
+
+
+@migration(41, "discovery-source-logos")
+def m041_discovery_source_logos(con):
+    _add_missing_columns(con, "data_sources", {
+        "logo_url": "TEXT",
+    })
+
+
 def ensure_schema(db_path: str):
     from . import db
 
@@ -1638,6 +1661,7 @@ def run(con):
         row["version"] for row in con.execute(
             "SELECT version FROM schema_migrations").fetchall()
     }
+    ran_any = False
     for version, name, function in sorted(MIGRATIONS):
         if version in applied:
             continue
@@ -1652,3 +1676,10 @@ def run(con):
             raise
         else:
             con.execute("COMMIT")
+            ran_any = True
+    if ran_any:
+        per_con = getattr(con, "_table_cols_cache", None)
+        if isinstance(per_con, dict):
+            per_con.clear()
+        from . import engine
+        engine.clear_table_columns_cache(getattr(con, "_db_path", None))

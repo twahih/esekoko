@@ -106,6 +106,11 @@ row=con.execute(
  "SELECT m.id FROM markets m WHERE m.status='open' AND m.closes_at>? "
  "AND NOT EXISTS (SELECT 1 FROM trades t WHERE t.market_id=m.id) "
  "AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.market_id=m.id AND o.status='open') "
+ "AND NOT EXISTS (SELECT 1 FROM market_links ml WHERE ml.market_id=m.id AND (ml.series_code LIKE 'RWA.CPI.%' OR ml.entity_type='game')) "
+ "AND LOWER(m.title || ' ' || m.source || ' ' || m.rules) NOT LIKE '%cpi%' "
+ "AND LOWER(m.title || ' ' || m.source || ' ' || m.rules) NOT LIKE '%inflation%' "
+ "AND LOWER(m.title || ' ' || m.source || ' ' || m.rules) NOT LIKE '%nisr%' "
+ "AND LOWER(m.rules) NOT LIKE '%central bank rate%' "
  "ORDER BY m.id LIMIT 1", (time.time(),)).fetchone()
 con.close()
 print(row[0] if row else "")

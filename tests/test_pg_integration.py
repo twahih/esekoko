@@ -150,7 +150,7 @@ def test_adapter_returning_id_and_advisory_lock_and_allowlist():
     raw = _FakeRawCon()
     con = db_adapter.PostgresConnectionAdapter(raw)
 
-    # BEGIN IMMEDIATE acquires transaction-scoped advisory lock.
+    # BEGIN IMMEDIATE translates to BEGIN (row-level FOR UPDATE locking, zero global advisory lock).
     with db_adapter.write_tx(con):
         res = con.execute(
             "INSERT INTO admin_audit (actor_id, action, target_type, details, created) VALUES (?,?,?,?,?)",
@@ -161,7 +161,8 @@ def test_adapter_returning_id_and_advisory_lock_and_allowlist():
         assert "id" in cols
         db_adapter.lock_rows_for_update(con, "users", "id = ?", (1,))
 
-    assert any("pg_advisory_xact_lock" in q[0] for q in raw.queries)
+    assert any(q[0] == "BEGIN" for q in raw.queries)
+    assert not any("pg_advisory_xact_lock" in q[0] for q in raw.queries)
     assert any("RETURNING id" in q[0] for q in raw.queries)
     assert any("FOR UPDATE" in q[0] for q in raw.queries)
     assert raw.commits == 1

@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   admin_2fa_verified INTEGER NOT NULL DEFAULT 0,
   admin_2fa_verified_at DOUBLE PRECISION,
   created DOUBLE PRECISION, user_agent TEXT, ip TEXT);
+CREATE INDEX IF NOT EXISTS ix_sessions_user_exp ON sessions (user_id, expires);
 CREATE TABLE IF NOT EXISTS events (
   id BIGSERIAL PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS positions (
   yes_fee_total BIGINT,
   no_fee_total BIGINT,
   PRIMARY KEY (user_id, market_id));
+CREATE INDEX IF NOT EXISTS ix_positions_market ON positions (market_id);
 CREATE TABLE IF NOT EXISTS trades (
   id BIGSERIAL PRIMARY KEY, market_id BIGINT NOT NULL REFERENCES markets(id),
   yes_price INTEGER NOT NULL, qty INTEGER NOT NULL,
@@ -366,6 +368,7 @@ CREATE TABLE IF NOT EXISTS data_sources (
   health TEXT NOT NULL DEFAULT 'unknown', last_success DOUBLE PRECISION,
   last_error TEXT, requests_used_today INTEGER NOT NULL DEFAULT 0,
   request_day TEXT, request_limit INTEGER NOT NULL DEFAULT 3000,
+  logo_url TEXT,
   created DOUBLE PRECISION NOT NULL, updated DOUBLE PRECISION NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_data_sources_archived ON data_sources (archived, enabled);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_data_sources_source_key ON data_sources (source_key);
@@ -374,6 +377,7 @@ CREATE TABLE IF NOT EXISTS sync_jobs (
   job_type TEXT NOT NULL, schedule_seconds INTEGER NOT NULL,
   next_run DOUBLE PRECISION NOT NULL, lease_owner TEXT,
   lease_expiry DOUBLE PRECISION, backoff_until DOUBLE PRECISION);
+CREATE INDEX IF NOT EXISTS ix_sync_jobs_schedule ON sync_jobs (source_id, job_type, next_run);
 CREATE TABLE IF NOT EXISTS sync_runs (
   id BIGSERIAL PRIMARY KEY, source_id BIGINT NOT NULL REFERENCES data_sources(id),
   job_type TEXT NOT NULL, started DOUBLE PRECISION NOT NULL,

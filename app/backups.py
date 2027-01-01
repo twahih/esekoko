@@ -28,7 +28,7 @@ def verify_sqlite_integrity(path):
     db_path = Path(path)
     if not db_path.is_file():
         raise FileNotFoundError(f"SQLite file not found: {db_path}")
-    con = sqlite3.connect(str(db_path))
+    con = sqlite3.connect(str(db_path), timeout=15)
     try:
         checks = [row[0] for row in con.execute("PRAGMA integrity_check").fetchall()]
         if checks != ["ok"]:
@@ -186,8 +186,8 @@ def backup(db_path, backup_directory, keep=14, offsite=False):
     directory.mkdir(parents=True, exist_ok=True)
     timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     target = directory / f"isoko-{timestamp}-{time.time_ns()}.sqlite"
-    source = sqlite3.connect(str(source_path))
-    destination = sqlite3.connect(str(target))
+    source = sqlite3.connect(str(source_path), timeout=15)
+    destination = sqlite3.connect(str(target), timeout=15)
     try:
         source.backup(destination)
     finally:
@@ -210,8 +210,8 @@ def restore(backup_path, db_path, verify=True):
         verify_checksum_sidecar(source_path)
         verify_sqlite_integrity(source_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    source = sqlite3.connect(str(source_path))
-    destination = sqlite3.connect(str(target_path))
+    source = sqlite3.connect(str(source_path), timeout=15)
+    destination = sqlite3.connect(str(target_path), timeout=15)
     try:
         source.backup(destination)
     finally:

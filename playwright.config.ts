@@ -37,9 +37,8 @@ export default defineConfig({
       ...(executablePath ? { executablePath } : {}),
       chromiumSandbox: false,
       args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
+        '--disable-gpu',
+        '--disable-dev-shm-usage',
       ],
     },
   },

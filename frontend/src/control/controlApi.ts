@@ -2921,6 +2921,49 @@ export class ControlApi {
     return this.http.delete(`/api/admin/v2/discovery/sources/${sourceId}?reason=${encodeURIComponent(reason)}`);
   }
 
+  uploadDiscoverySourceLogo(
+    sourceId: number,
+    dataBase64: string,
+    filename?: string,
+    reason = 'Upload Discovery source logo'
+  ): Promise<{
+    ok: boolean;
+    source_id: number;
+    logo_url: string;
+    logo_proxy_url: string;
+  }> {
+    return this.http.post(`/api/admin/v2/discovery/sources/${sourceId}/logo`, {
+      data_base64: dataBase64,
+      filename: filename || undefined,
+      reason,
+    });
+  }
+
+  deleteDiscoverySourceLogo(
+    sourceId: number,
+    reason = 'Remove Discovery source logo'
+  ): Promise<{ ok: boolean; source_id: number; logo_url: null }> {
+    return this.http.delete(
+      `/api/admin/v2/discovery/sources/${sourceId}/logo?reason=${encodeURIComponent(reason)}`
+    );
+  }
+
+  backfillDiscoveryMedia(
+    limitItems = 20,
+    limitSources = 10
+  ): Promise<{
+    ok: boolean;
+    items_checked: number;
+    items_updated: number;
+    sources_checked: number;
+    sources_updated: number;
+  }> {
+    return this.http.post('/api/admin/v2/discovery/media/backfill', {
+      limit_items: limitItems,
+      limit_sources: limitSources,
+    });
+  }
+
   withdrawDiscoveryItems(
     itemIds: number[],
     reason = 'Withdraw item from Today feed and Search'
@@ -3109,10 +3152,15 @@ export class ControlApi {
     );
   }
 
-  getDiscoveryClusterAiJobs(clusterId: number, limit = 10): Promise<DiscoveryAiJobsResponse> {
-    return this.http.get<DiscoveryAiJobsResponse>(
-      `/api/admin/v2/discovery/clusters/${clusterId}/ai-jobs?limit=${limit}`
-    );
+  getDiscoveryClusterAiJobs(
+    clusterId: number,
+    limit = 10,
+    signal?: AbortSignal
+  ): Promise<DiscoveryAiJobsResponse> {
+    return this.http.get<DiscoveryAiJobsResponse>(`/api/admin/v2/discovery/clusters/${clusterId}/ai-jobs`, {
+      query: { limit },
+      signal,
+    });
   }
 
   runDiscoveryAiBenchmarkRw(limit = 50): Promise<DiscoveryAiBenchmarkResponse> {
@@ -3672,6 +3720,8 @@ export interface DiscoverySourceRow {
   schedule_seconds?: number | null;
   latest_run?: SourceRunRow | null;
   duplicate_of_ids?: number[];
+  logo_url?: string | null;
+  logo_proxy_url?: string | null;
   config: Record<string, unknown>;
 }
 

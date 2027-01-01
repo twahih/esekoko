@@ -4,11 +4,13 @@ import {
   ArrowRight,
   Bookmark,
   CheckCircle2,
+  MessageCircle,
   RotateCcw,
   SkipForward,
 } from 'lucide-react';
 import type { ExchangeServices } from '../api/services';
 import type { Locale } from '../i18n';
+import { CommentsBottomSheet } from './CommentsBottomSheet';
 import {
   fetchDiscoveryWatch,
   postWatchProgress,
@@ -16,7 +18,12 @@ import {
   toggleStorySave,
 } from './discoveryApi';
 import { cleanPublisherLabel, formatRelativeCat, getDiscoveryCopy } from './predictionMath';
-import type { DiscoveryWatchItem, DiscoveryWatchResponse } from './types';
+import { SourceLogo } from './SourceLogo';
+import type {
+  DiscoveryStoryCluster,
+  DiscoveryWatchItem,
+  DiscoveryWatchResponse,
+} from './types';
 import { YouTubeEmbedPlayer } from './YouTubeEmbedPlayer';
 
 export interface WatchViewProps {
@@ -53,6 +60,36 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [data, setData] = useState<DiscoveryWatchResponse | null>(initialData ?? null);
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
+  const [activeCommentsCluster, setActiveCommentsCluster] =
+    useState<DiscoveryStoryCluster | null>(null);
+
+  const openWatchComments = (item: DiscoveryWatchItem, storyId: number) => {
+    setActiveCommentsCluster({
+      id: storyId,
+      category: 'Economy',
+      title_en: item.linked_story_title_en || item.title,
+      title_fr: item.linked_story_title_fr || item.title,
+      title_rw: item.linked_story_title_rw || item.title,
+      summary_en: item.excerpt || '',
+      summary_fr: item.excerpt || '',
+      summary_rw: item.excerpt || '',
+      summary_origin: 'editorial',
+      status: 'published',
+      source_count: 1,
+      publishers: [item.publisher_name],
+      publisher_logo_url: item.source_logo_url ?? null,
+      first_seen_at: item.published_at,
+      last_updated_at: item.published_at,
+      published_at: item.published_at,
+      items: [item],
+      entities: [],
+      prediction_cards: [],
+      has_open_market_link: false,
+      followed_match: false,
+      community_posts: [],
+      comments_count: 0,
+    });
+  };
 
   useEffect(() => {
     if (initialData) return;
@@ -266,13 +303,23 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 }`}
               >
                 <div className="mb-2.5 flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                  <span className="font-bold tabular-nums">
-                    {isQueueItem ? `${queueIdx + 1} of ${data.total_count}` : copy.watchInFull}
-                  </span>
-                  <span className="truncate">
-                    {cleanPublisherLabel(item.publisher_name, item.item_type)} ·{' '}
-                    {formatRelativeCat(item.published_at, locale)}
-                  </span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <SourceLogo
+                      name={cleanPublisherLabel(item.publisher_name, item.item_type)}
+                      logoUrl={item.source_logo_url}
+                      sourceId={item.data_source_id}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <span className="block truncate font-bold text-[var(--text)]">
+                        {cleanPublisherLabel(item.publisher_name, item.item_type)}
+                      </span>
+                      <span className="block truncate text-[11px] tabular-nums">
+                        {isQueueItem ? `${queueIdx + 1} of ${data.total_count}` : copy.watchInFull} ·{' '}
+                        {formatRelativeCat(item.published_at, locale)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
                 <YouTubeEmbedPlayer
@@ -281,7 +328,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   channelName={cleanPublisherLabel(item.publisher_name, item.item_type)}
                   canonicalUrl={item.canonical_url}
                   durationSeconds={item.duration_seconds}
-                  thumbnailUrl={item.thumbnail_url}
+                  thumbnailUrl={item.thumbnail_proxy_url || item.thumbnail_url}
                   locale={locale}
                   embeddable={item.embeddable !== false}
                   startSeconds={isFocus ? startSeconds : 0}
@@ -319,6 +366,17 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     >
                       <SkipForward className="h-3.5 w-3.5" />
                       <span>{copy.skip}</span>
+                    </button>
+                  )}
+
+                  {storyId && (
+                    <button
+                      type="button"
+                      onClick={() => openWatchComments(item, storyId)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-[var(--line)] px-3 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--field)] hover:text-[var(--text)]"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>{copy.comment}</span>
                     </button>
                   )}
 
@@ -385,6 +443,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
           </section>
         </div>
       )}
+
+      <CommentsBottomSheet
+        open={Boolean(activeCommentsCluster)}
+        cluster={activeCommentsCluster}
+        services={services}
+        locale={locale}
+        onClose={() => setActiveCommentsCluster(null)}
+        onOpenStory={(id) => onOpenStory(id)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

@@ -190,6 +190,28 @@ export function togglePostLike(
   return http.post(`/api/social/posts/${postId}/like`, {});
 }
 
+export function fetchStoryComments(
+  http: HttpClient,
+  clusterId: number | string,
+  sort: 'top' | 'newest' = 'top',
+  limit = 50
+): Promise<{ items: DiscoveryCommunityPost[]; total_count?: number }> {
+  const qs = new URLSearchParams({
+    target_type: 'cluster',
+    target_id: String(clusterId),
+    sort,
+    limit: String(limit),
+  });
+  return http.get(`/api/social/posts?${qs.toString()}`);
+}
+
+export function deleteSocialPost(
+  http: HttpClient,
+  postId: number
+): Promise<{ ok: boolean; post_id: number; status: string }> {
+  return http.delete(`/api/social/posts/${postId}`);
+}
+
 export function reportSocialPost(
   http: HttpClient,
   postId: number,

@@ -10,6 +10,7 @@ Strict invariants:
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import re
@@ -20,7 +21,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import ai_pipeline, connectors, db, discovery_clustering, discovery_search
+from . import ai_pipeline, connectors, db, discovery_clustering, discovery_media, discovery_search
 from .sources import REGISTRY as SOURCE_REGISTRY, normalize_config as normalize_source_config
 from .sources import rss_atom, x_api, youtube_api
 
@@ -180,6 +181,17 @@ class ItemClusterLockBody(BaseModel):
 
 class ClusteringRunBody(BaseModel):
     reason: str = Field(default="Manual trigger of deterministic clustering pass", min_length=3, max_length=400)
+
+
+class SourceLogoUploadBody(BaseModel):
+    data_base64: str = Field(min_length=8, max_length=4_000_000)
+    filename: str | None = Field(default=None, max_length=160)
+    reason: str = Field(default="Upload publisher logo", min_length=3, max_length=400)
+
+
+class MediaBackfillBody(BaseModel):
+    limit_items: int = Field(default=20, ge=1, le=50)
+    limit_sources: int = Field(default=10, ge=1, le=30)
 
 
 def _slugify(text: str) -> str:
@@ -1516,7 +1528,7 @@ def register_discovery_ops_routes(
         archive_clause = "" if include_archived else "AND COALESCE(archived, 0)=0 "
         rows = con.execute(
             "SELECT id, source_key, name, enabled, COALESCE(archived, 0) AS archived, archived_at, "
-            "config_encrypted, health, last_success, last_error, "
+            "config_encrypted, health, last_success, last_error, logo_url, "
             "requests_used_today, request_limit, created, updated "
             "FROM data_sources WHERE (source_key LIKE 'rss_atom%' OR source_key LIKE 'youtube_data_api%' OR source_key LIKE 'x_api%') "
             f"{archive_clause}ORDER BY COALESCE(archived, 0) ASC, id DESC"
@@ -1537,10 +1549,13 @@ def register_discovery_ops_routes(
                 "FROM sync_runs WHERE source_id=? ORDER BY id DESC LIMIT 1",
                 (row["id"],),
             ).fetchone()
+            raw_logo = row["logo_url"] if "logo_url" in row.keys() else None
             items.append({
                 "id": row["id"],
                 "source_key": row["source_key"],
                 "name": row["name"],
+                "logo_url": raw_logo,
+                "logo_proxy_url": discovery_media.source_logo_proxy_url(int(row["id"]), raw_logo),
                 "enabled": bool(row["enabled"]),
                 "archived": bool(row["archived"]),
                 "archived_at": row["archived_at"],
@@ -1599,7 +1614,7 @@ def register_discovery_ops_routes(
     ):
         row = con.execute(
             "SELECT id, source_key, name, enabled, COALESCE(archived, 0) AS archived, archived_at, "
-            "config_encrypted, health, last_success, last_error, "
+            "config_encrypted, health, last_success, last_error, logo_url, "
             "requests_used_today, request_limit, created, updated "
             "FROM data_sources WHERE id=? AND (source_key LIKE 'rss_atom%' OR source_key LIKE 'youtube_data_api%' OR source_key LIKE 'x_api%')",
             (source_id,),
@@ -1621,10 +1636,13 @@ def register_discovery_ops_routes(
             (source_id,),
         ).fetchall()
         impact = _compute_source_item_impact(con, source_id)
+        raw_logo = row["logo_url"] if "logo_url" in row.keys() else None
         return {
             "id": row["id"],
             "source_key": row["source_key"],
             "name": row["name"],
+            "logo_url": raw_logo,
+            "logo_proxy_url": discovery_media.source_logo_proxy_url(int(row["id"]), raw_logo),
             "enabled": bool(row["enabled"]),
             "archived": bool(row["archived"]),
             "archived_at": row["archived_at"],
@@ -2672,6 +2690,125 @@ def register_discovery_ops_routes(
             raise HTTPException(502, f"Feed fetch failed: {exc}")
 
         discovery_search.invalidate_discovery_cache("source_ingested")
+        return result
+
+    @app.post("/api/admin/v2/discovery/sources/{source_id}/logo")
+    def discovery_upload_source_logo(
+        source_id: int,
+        body: SourceLogoUploadBody,
+        user=Depends(admin_roles("cap:discovery_allowlist_write")),
+        con=Depends(conn),
+    ):
+        row = con.execute(
+            "SELECT id, logo_url FROM data_sources WHERE id=? "
+            "AND (source_key LIKE 'rss_atom%' OR source_key LIKE 'youtube_data_api%' OR source_key LIKE 'x_api%')",
+            (source_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Discovery feed source not found")
+
+        encoded = (body.data_base64 or "").strip()
+        if encoded.startswith("data:") and "," in encoded:
+            encoded = encoded.split(",", 1)[1].strip()
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except Exception:
+            raise HTTPException(400, "Invalid base64 image payload")
+
+        db_path = getattr(settings, "db_path", None)
+        try:
+            filename, public_url = discovery_media.save_source_logo(db_path, source_id, raw)
+        except discovery_media.MediaValidationError as exc:
+            raise HTTPException(400, str(exc))
+
+        old_logo = row["logo_url"] if "logo_url" in row.keys() else None
+        now = time.time()
+        with db.tx(con):
+            con.execute(
+                "UPDATE data_sources SET logo_url=?, updated=? WHERE id=?",
+                (public_url, now, source_id),
+            )
+            write_audit(
+                con,
+                user["id"],
+                "discovery-source-logo-uploaded",
+                "data_source",
+                source_id,
+                {"filename": filename, "size_bytes": len(raw)},
+                reason=body.reason,
+            )
+        if old_logo and old_logo != public_url:
+            discovery_media.delete_local_logo_if_managed(db_path, old_logo)
+        discovery_search.invalidate_discovery_cache("source_logo_updated")
+        return {
+            "ok": True,
+            "id": source_id,
+            "logo_url": public_url,
+            "logo_proxy_url": public_url,
+        }
+
+    @app.delete("/api/admin/v2/discovery/sources/{source_id}/logo")
+    def discovery_delete_source_logo(
+        source_id: int,
+        user=Depends(admin_roles("cap:discovery_allowlist_write")),
+        con=Depends(conn),
+    ):
+        row = con.execute(
+            "SELECT id, logo_url FROM data_sources WHERE id=? "
+            "AND (source_key LIKE 'rss_atom%' OR source_key LIKE 'youtube_data_api%' OR source_key LIKE 'x_api%')",
+            (source_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Discovery feed source not found")
+
+        db_path = getattr(settings, "db_path", None)
+        old_logo = row["logo_url"] if "logo_url" in row.keys() else None
+        now = time.time()
+        with db.tx(con):
+            con.execute(
+                "UPDATE data_sources SET logo_url=NULL, updated=? WHERE id=?",
+                (now, source_id),
+            )
+            write_audit(
+                con,
+                user["id"],
+                "discovery-source-logo-deleted",
+                "data_source",
+                source_id,
+                {"previous_logo": str(old_logo or "")[:200]},
+                reason="Removed publisher logo",
+            )
+        discovery_media.delete_local_logo_if_managed(db_path, old_logo)
+        discovery_search.invalidate_discovery_cache("source_logo_deleted")
+        return {"ok": True, "id": source_id, "logo_url": None, "logo_proxy_url": None}
+
+    @app.post("/api/admin/v2/discovery/media/backfill")
+    def discovery_backfill_media(
+        body: MediaBackfillBody,
+        user=Depends(admin_roles("cap:discovery_review", "cap:discovery_allowlist_write")),
+        con=Depends(conn),
+    ):
+        result = discovery_media.backfill_missing_media(
+            con,
+            limit_items=body.limit_items,
+            limit_sources=body.limit_sources,
+        )
+        with db.tx(con):
+            write_audit(
+                con,
+                user["id"],
+                "discovery-media-backfill",
+                "discovery",
+                None,
+                {
+                    "items_checked": result["items_checked"],
+                    "items_updated": result["items_updated"],
+                    "sources_updated": result["sources_updated"],
+                },
+                reason="Backfilled missing article images and publisher logos",
+            )
+        if result["items_updated"] > 0 or result["sources_updated"] > 0:
+            discovery_search.invalidate_discovery_cache("media_backfilled")
         return result
 
     @app.post("/api/admin/v2/discovery/ingest-preview")

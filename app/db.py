@@ -282,10 +282,27 @@ def _localized_seed_content():
     return titles, rules
 
 
+class _TrackedConnection(sqlite3.Connection):
+    """SQLite Connection carrying `_db_path` and per-connection metadata cache."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._db_path: str | None = None
+        self._table_cols_cache: dict[str, frozenset[str]] = {}
+
+
 def connect(path):
-    con = sqlite3.connect(path, timeout=15, isolation_level=None, check_same_thread=False)
+    con = sqlite3.connect(
+        path,
+        timeout=15,
+        isolation_level=None,
+        check_same_thread=False,
+        factory=_TrackedConnection,
+    )
+    con._db_path = str(path)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA busy_timeout=15000")
+    con.execute("PRAGMA synchronous=NORMAL")
     return con
 
 
@@ -379,7 +396,11 @@ def tx_retry(con, fn, *, max_attempts: int = 4, base_delay: float = 0.05):
 
 
 def init(path, mode):
+    from . import engine
+
+    engine.clear_table_columns_cache(str(path))
     con = connect(path)
+    con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
     from . import migrations
     migrations.run(con)
@@ -575,6 +596,7 @@ def init(path, mode):
             "  )"
         )
     stored = con.execute("SELECT value FROM meta WHERE key='mode'").fetchone()[0]
+    engine.clear_table_columns_cache(str(path))
     con.close()
     if stored != mode:
         # Play balances must never turn into real money.

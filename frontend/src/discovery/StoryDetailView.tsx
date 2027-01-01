@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -6,26 +6,31 @@ import {
   ExternalLink,
   Flag,
   Heart,
+  Landmark,
   MessageCircle,
   MessageSquare,
-  Send,
+  Newspaper,
   Share2,
 } from 'lucide-react';
 import type { ExchangeServices } from '../api/services';
 import { getCategoryLabel } from '../categoryConfig';
 import { useScrollChrome } from '../components/mobile/MobileScrollChrome';
 import type { Locale } from '../i18n';
+import { CommentsBottomSheet } from './CommentsBottomSheet';
 import {
   addDiscoveryFollow,
   fetchDiscoveryStory,
-  postStoryComment,
   removeDiscoveryFollow,
-  reportSocialPost,
   reportStory,
-  togglePostLike,
   toggleStoryLike,
   toggleStorySave,
 } from './discoveryApi';
+import {
+  formatCleanAttribution,
+  resolveClusterImageSrc,
+  resolveClusterLogoSrc,
+  resolveSourceLogoSrc,
+} from './mediaUrl';
 import { PredictionCard } from './PredictionCard';
 import {
   cleanPublisherLabel,
@@ -37,45 +42,28 @@ import {
   isPredictionCardVisible,
   pickLocalizedText,
 } from './predictionMath';
+import { SourceLogo } from './SourceLogo';
 import type {
-  DiscoveryCommunityPost,
   DiscoveryPredictionCard,
   DiscoveryPredictionOption,
   DiscoveryStoryCluster,
 } from './types';
 import { YouTubeEmbedPlayer } from './YouTubeEmbedPlayer';
 
-export function formatSourceAttribution(publisherName: string, attributionText?: string | null): string {
-  const parts: string[] = [];
-  const seen = new Set<string>();
-  const pushPart = (raw: string) => {
-    const clean = cleanPublisherLabel(raw);
-    if (!clean) return;
-    const key = clean.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      parts.push(clean);
-    }
-  };
-  pushPart(publisherName);
-  if (attributionText) {
-    for (const seg of attributionText.split('·')) {
-      const s = seg.trim();
-      if (!s) continue;
-      const key = s.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        parts.push(s);
-      }
-    }
-  }
-  return parts.join(' · ');
+export function formatSourceAttribution(
+  publisherName: string,
+  attributionText?: string | null,
+  itemType?: string
+): string {
+  return formatCleanAttribution(publisherName, attributionText, itemType);
 }
 
 export interface StoryDetailViewProps {
   services: ExchangeServices;
   storyId: string | number;
   locale: Locale;
+  currentUserId?: number | null;
+  currentUserName?: string | null;
   requirePhoneVerification?: boolean;
   onVerifyPhone?: () => void;
   onBack: () => void;
@@ -96,6 +84,8 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
   services,
   storyId,
   locale,
+  currentUserId = null,
+  currentUserName = null,
   requirePhoneVerification = false,
   onVerifyPhone,
   onBack,
@@ -116,20 +106,26 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
   const [reportDone, setReportDone] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
 
-  const [commentBody, setCommentBody] = useState('');
-  const [commentBusy, setCommentBusy] = useState(false);
-  const [commentError, setCommentError] = useState<string | null>(null);
-  const [replyingToId, setReplyingToId] = useState<number | null>(null);
-  const [replyBody, setReplyBody] = useState('');
-  const [reportingPostId, setReportingPostId] = useState<number | null>(null);
-  const [postReportReason, setPostReportReason] = useState('');
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
   useEffect(() => pushFocusedDetail(), [pushFocusedDetail]);
+
+  const reloadStory = useCallback(async () => {
+    try {
+      const data = await fetchDiscoveryStory(services.http, storyId);
+      setStory(data);
+    } catch {
+      // keep existing story view on silent refresh
+    }
+  }, [services, storyId]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
+    setHeroImgFailed(false);
+    setCommentsOpen(false);
     fetchDiscoveryStory(services.http, storyId)
       .then((data) => {
         if (active) setStory(data);
@@ -247,102 +243,18 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
     }
   };
 
-  const handlePostComment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!story || !commentBody.trim()) return;
-    setCommentBusy(true);
-    setCommentError(null);
-    try {
-      const created = await postStoryComment(services.http, story.id, commentBody.trim());
-      const normalized: DiscoveryCommunityPost = {
-        ...created,
-        author_name: created.author_name || created.author_handle || 'You',
-        replies: created.replies ?? [],
-      };
-      setStory((prev) =>
-        prev
-          ? {
-              ...prev,
-              comments_count: (prev.comments_count ?? prev.community_posts.length) + 1,
-              community_posts: [normalized, ...prev.community_posts],
-            }
-          : prev
-      );
-      setCommentBody('');
-    } catch (err) {
-      setCommentError(err instanceof Error ? err.message : 'Could not post comment');
-    } finally {
-      setCommentBusy(false);
-    }
-  };
+  const handleCommentCountChange = useCallback((cid: number, nextCount: number) => {
+    setStory((prev) =>
+      prev && prev.id === cid ? { ...prev, comments_count: nextCount } : prev
+    );
+  }, []);
 
-  const handlePostReply = async (parentId: number) => {
-    if (!story || !replyBody.trim()) return;
-    setCommentBusy(true);
-    setCommentError(null);
-    try {
-      const created = await postStoryComment(
-        services.http,
-        story.id,
-        replyBody.trim(),
-        parentId
-      );
-      const normalized: DiscoveryCommunityPost = {
-        ...created,
-        author_name: created.author_name || created.author_handle || 'You',
-      };
-      setStory((prev) =>
-        prev
-          ? {
-              ...prev,
-              comments_count: (prev.comments_count ?? prev.community_posts.length) + 1,
-              community_posts: prev.community_posts.map((p) =>
-                p.id === parentId
-                  ? { ...p, replies: [...(p.replies ?? []), normalized] }
-                  : p
-              ),
-            }
-          : prev
-      );
-      setReplyBody('');
-      setReplyingToId(null);
-    } catch (err) {
-      setCommentError(err instanceof Error ? err.message : 'Could not post reply');
-    } finally {
-      setCommentBusy(false);
+  const handleCloseComments = useCallback(() => {
+    setCommentsOpen(false);
+    if (services.core.kind === 'backend') {
+      void reloadStory();
     }
-  };
-
-  const handleLikePost = async (postId: number) => {
-    try {
-      const res = await togglePostLike(services.http, postId);
-      setStory((prev) => {
-        if (!prev) return prev;
-        const patchPost = (p: DiscoveryCommunityPost): DiscoveryCommunityPost => ({
-          ...p,
-          ...(p.id === postId
-            ? { liked_by_me: res.liked_by_me, likes_count: res.likes_count }
-            : {}),
-          replies: p.replies ? p.replies.map(patchPost) : p.replies,
-        });
-        return { ...prev, community_posts: prev.community_posts.map(patchPost) };
-      });
-    } catch {
-      // ignore transient error
-    }
-  };
-
-  const handleReportPost = async (postId: number) => {
-    if (postReportReason.trim().length < 3) return;
-    try {
-      await reportSocialPost(services.http, postId, postReportReason.trim());
-      setReportingPostId(null);
-      setPostReportReason('');
-      onNotify?.(copy.reportSubmitted);
-    } catch {
-      // ignore
-    }
-  };
+  }, [services.core.kind, reloadStory]);
 
   if (loading) {
     return (
@@ -375,7 +287,8 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
     primaryItem?.publisher_name || story.publishers?.[0] || copy.publisherFallback,
     primaryItem?.item_type
   );
-  const publisherInitials = getPublisherInitials(publisherName);
+  const publisherLogoUrl = resolveClusterLogoSrc(story);
+  const heroImageUrl = resolveClusterImageSrc(story);
   const relativeFull = formatFullRelativeTime(story.published_at, locale);
   const langLabel = formatLanguageLabel(primaryItem?.language || locale, locale);
   const isVideo = story.items.some((i) => i.item_type === 'youtube_video');
@@ -421,14 +334,14 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
         )}
       </div>
 
-      {/* Publisher avatar header matching prototype */}
+      {/* Publisher logo header */}
       <header className="flex items-center gap-3">
-        <div
-          aria-hidden="true"
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#3ee09c] text-sm font-extrabold text-[#052418]"
-        >
-          {publisherInitials}
-        </div>
+        <SourceLogo
+          name={publisherName}
+          logoUrl={publisherLogoUrl}
+          sourceId={primaryItem?.data_source_id}
+          size="lg"
+        />
         <div className="min-w-0">
           <p className="truncate text-[15px] font-extrabold text-[var(--text)]">{publisherName}</p>
           <p className="truncate text-xs text-[var(--muted)]">
@@ -437,7 +350,7 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
               getCategoryLabel(story.category, locale),
               ...(relativeFull ? [relativeFull] : []),
               langLabel,
-            ].join(', ')}
+            ].join(' · ')}
           </p>
         </div>
       </header>
@@ -456,6 +369,56 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
         </p>
       )}
 
+      {youtubeItems.length === 0 && (
+        heroImageUrl && !heroImgFailed ? (
+          <div className="mt-5 overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--field)]">
+            <img
+              src={heroImageUrl}
+              alt={title}
+              loading="eager"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroImgFailed(true)}
+              className="aspect-video w-full object-cover"
+            />
+          </div>
+        ) : (
+          <div
+            data-testid="detail-editorial-placeholder"
+            className="relative mt-5 flex aspect-[16/7] w-full flex-col items-center justify-center gap-2.5 overflow-hidden rounded-[14px] border border-[var(--line)] bg-gradient-to-br from-[#0d3b2d] to-[#071f18] px-6 text-center"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 opacity-[0.07]"
+              style={{
+                backgroundImage:
+                  'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
+                backgroundSize: '28px 28px',
+              }}
+            />
+            <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10">
+              {publisherLogoUrl ? (
+                <SourceLogo
+                  name={publisherName}
+                  logoUrl={publisherLogoUrl}
+                  sourceId={primaryItem?.data_source_id}
+                  size="md"
+                />
+              ) : primaryItem?.item_type === 'official_data' ? (
+                <Landmark className="h-6 w-6 text-[#2EE6A6]" />
+              ) : (
+                <Newspaper className="h-6 w-6 text-[#2EE6A6]" />
+              )}
+            </div>
+            <div className="relative z-10 space-y-0.5">
+              <p className="text-[13px] font-extrabold text-white">{publisherName}</p>
+              <p className="text-[11px] font-medium text-white/65">
+                {getCategoryLabel(story.category, locale)}
+              </p>
+            </div>
+          </div>
+        )
+      )}
+
       {/* Action Bar: Like, Comment, Save, Share, Report */}
       <div className="mt-4 flex flex-wrap items-center gap-1 border-y border-[var(--line)] py-1">
         <button
@@ -472,16 +435,19 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
           {likesCount > 0 && <span className="tabular-nums text-[var(--muted)]">{likesCount}</span>}
         </button>
 
-        <a
-          href="#story-comments"
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3 text-xs font-bold text-[var(--text)] hover:bg-[var(--field)]"
+        <button
+          type="button"
+          onClick={() => setCommentsOpen(true)}
+          data-testid="detail-comments-btn"
+          aria-expanded={commentsOpen}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] px-3 text-xs font-bold text-[var(--text)] hover:bg-[var(--field)] active:scale-[0.98]"
         >
           <MessageCircle className="h-4 w-4" />
           <span>{copy.comments}</span>
           {commentsCount > 0 && (
             <span className="tabular-nums text-[var(--muted)]">{commentsCount}</span>
           )}
-        </a>
+        </button>
 
         <button
           type="button"
@@ -636,7 +602,7 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
                 channelName={cleanPublisherLabel(yt.publisher_name, yt.item_type)}
                 canonicalUrl={yt.canonical_url}
                 durationSeconds={yt.duration_seconds}
-                thumbnailUrl={yt.thumbnail_url}
+                thumbnailUrl={yt.thumbnail_proxy_url || yt.thumbnail_url}
                 locale={locale}
                 embeddable={yt.embeddable !== false}
                 autoEmbed
@@ -728,9 +694,21 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
                 className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                  <span className="font-bold text-[var(--text)]">
-                    {formatSourceAttribution(item.publisher_name, item.attribution_text)}
-                  </span>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <SourceLogo
+                      name={cleanPublisherLabel(item.publisher_name, item.item_type)}
+                      logoUrl={resolveSourceLogoSrc(item.source_logo_url, item.data_source_id)}
+                      sourceId={item.data_source_id}
+                      size="xs"
+                    />
+                    <span className="truncate font-bold text-[var(--text)]">
+                      {formatSourceAttribution(
+                        item.publisher_name,
+                        item.attribution_text,
+                        item.item_type
+                      )}
+                    </span>
+                  </div>
                   <span>{formatRelativeCat(item.published_at, locale)}</span>
                 </div>
                 <h3 className="mt-1 text-sm font-bold text-[var(--text)]">{item.title}</h3>
@@ -771,166 +749,100 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
         </section>
       )}
 
-      {/* Interactive Community Discussion */}
-      <section id="story-comments" className="mt-8 border-t border-[var(--line)] pt-6">
-        <h2 className="mb-3 flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.05em] text-[var(--muted)]">
-          <MessageSquare className="h-3.5 w-3.5" />
-          <span>
-            {copy.discussionTitle}
-            {commentsCount > 0 ? ` (${commentsCount})` : ''}
-          </span>
-        </h2>
-
-        <form onSubmit={(e) => void handlePostComment(e)} className="mb-5 space-y-2">
-          <label className="sr-only" htmlFor="story-comment-input">
-            {copy.writeComment}
-          </label>
-          <textarea
-            id="story-comment-input"
-            data-testid="story-comment-input"
-            value={commentBody}
-            onChange={(e) => setCommentBody(e.target.value)}
-            rows={2}
-            maxLength={800}
-            placeholder={copy.writeComment}
-            className="w-full rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--primary)] focus:outline-none"
-          />
-          <div className="flex items-center justify-between gap-2">
-            {commentError ? (
-              <p className="text-xs font-semibold text-[var(--no)]">{commentError}</p>
-            ) : (
-              <span />
-            )}
-            <button
-              type="submit"
-              disabled={commentBusy || !commentBody.trim()}
-              data-testid="story-comment-submit"
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-[10px] bg-[var(--primary)] px-4 text-xs font-bold text-[var(--on-primary)] disabled:opacity-50"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>{copy.postComment}</span>
-            </button>
+      {/* Community Discussion Summary Card — opens integrated fly-in comments panel */}
+      <section
+        id="story-comments"
+        className="mt-8 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-[0.05em] text-[var(--muted)]">
+              <MessageSquare className="h-3.5 w-3.5 text-[var(--primary)]" />
+              <span>
+                {copy.discussionTitle}
+                {commentsCount > 0 ? ` (${commentsCount})` : ''}
+              </span>
+            </h2>
+            <p className="mt-1 text-[13px] text-[var(--muted)]">
+              {commentsCount === 0
+                ? copy.noCommentsYet
+                : locale === 'fr'
+                  ? 'Rejoignez la conversation dans le panneau des commentaires.'
+                  : locale === 'rw'
+                    ? 'Injira mu kiganiro mu idirishya ry’ibitekerezo.'
+                    : 'Open the comments panel to read replies and join the conversation.'}
+            </p>
           </div>
-        </form>
+          <button
+            type="button"
+            onClick={() => setCommentsOpen(true)}
+            data-testid="detail-open-comments-cta"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-[10px] bg-[var(--primary)] px-4 text-xs font-bold text-[var(--on-primary)] transition-transform active:scale-[0.98]"
+          >
+            <MessageCircle className="h-4 w-4" />
+            <span>
+              {commentsCount > 0
+                ? locale === 'fr'
+                  ? `Voir ${commentsCount} commentaire${commentsCount === 1 ? '' : 's'}`
+                  : locale === 'rw'
+                    ? `Reba ibitekerezo ${commentsCount}`
+                    : `View ${commentsCount} comment${commentsCount === 1 ? '' : 's'}`
+                : locale === 'fr'
+                  ? 'Ajouter un commentaire'
+                  : locale === 'rw'
+                    ? 'Tanga igitekerezo'
+                    : 'Add comment'}
+            </span>
+          </button>
+        </div>
 
-        {story.community_posts.length === 0 ? (
-          <p className="text-sm text-[var(--muted)]">{copy.noCommentsYet}</p>
-        ) : (
-          <div className="space-y-3">
-            {story.community_posts.map((post) => (
-              <div
-                key={post.id}
-                data-testid={`story-comment-item-${post.id}`}
-                className="rounded-[12px] border border-[var(--line)] bg-[var(--field)]/45 p-4"
-              >
-                <div className="flex items-center justify-between text-xs text-[var(--muted)]">
-                  <span className="font-bold text-[var(--text)]">
-                    {post.author_name || post.author_handle}
+        {story.community_posts.length > 0 && (
+          <div className="mt-4 divide-y divide-[var(--line)]/60 border-t border-[var(--line)]/60 pt-2">
+            {story.community_posts.slice(0, 2).map((post) => {
+              const author = post.author_name || post.author_handle || 'Reader';
+              return (
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => setCommentsOpen(true)}
+                  className="flex w-full items-start gap-3 py-3 text-left transition-colors hover:bg-[var(--field)]/40 rounded-[8px] px-1 -mx-1"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/15 text-[11px] font-extrabold text-[var(--primary)]"
+                  >
+                    {getPublisherInitials(author)}
                   </span>
-                  <span>{formatRelativeCat(post.created, locale)}</span>
-                </div>
-                <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-[var(--text)]">
-                  {post.body}
-                </p>
-
-                <div className="mt-2 flex flex-wrap items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => void handleLikePost(post.id)}
-                    aria-pressed={Boolean(post.liked_by_me)}
-                    className={`inline-flex min-h-[38px] items-center gap-1 rounded-[8px] px-2.5 text-xs font-semibold hover:bg-[var(--surface)] ${
-                      post.liked_by_me ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-                    }`}
-                  >
-                    <Heart className={`h-3.5 w-3.5 ${post.liked_by_me ? 'fill-current' : ''}`} />
-                    <span className="tabular-nums">{post.likes_count ?? 0}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReplyingToId(replyingToId === post.id ? null : post.id);
-                      setReplyBody('');
-                    }}
-                    className="inline-flex min-h-[38px] items-center gap-1 rounded-[8px] px-2.5 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>{copy.reply}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReportingPostId(reportingPostId === post.id ? null : post.id);
-                      setPostReportReason('');
-                    }}
-                    className="ml-auto inline-flex min-h-[38px] items-center gap-1 rounded-[8px] px-2.5 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                  >
-                    <Flag className="h-3 w-3" />
-                    <span>{copy.report}</span>
-                  </button>
-                </div>
-
-                {reportingPostId === post.id && (
-                  <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] p-2.5 sm:flex-row">
-                    <input
-                      type="text"
-                      value={postReportReason}
-                      onChange={(e) => setPostReportReason(e.target.value)}
-                      placeholder={copy.reportReasonPlaceholder}
-                      className="min-h-[40px] flex-1 rounded-[8px] border border-[var(--line)] bg-[var(--field)] px-3 text-xs text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={postReportReason.trim().length < 3}
-                      onClick={() => void handleReportPost(post.id)}
-                      className="min-h-[40px] rounded-[8px] bg-[var(--primary)] px-3 text-xs font-bold text-[var(--on-primary)] disabled:opacity-50"
-                    >
-                      {copy.submitReport}
-                    </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-bold text-[var(--text)]">{author}</span>
+                      <span className="shrink-0 text-[var(--muted)]">
+                        {formatRelativeCat(post.created, locale)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-[13.5px] leading-relaxed text-[var(--text)]/90">
+                      {post.body}
+                    </p>
                   </div>
-                )}
-
-                {replyingToId === post.id && (
-                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
-                    <input
-                      type="text"
-                      value={replyBody}
-                      onChange={(e) => setReplyBody(e.target.value)}
-                      placeholder={copy.writeComment}
-                      className="min-h-[42px] flex-1 rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] focus:border-[var(--primary)] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      disabled={commentBusy || !replyBody.trim()}
-                      onClick={() => void handlePostReply(post.id)}
-                      className="min-h-[42px] rounded-[8px] bg-[var(--primary)] px-3.5 text-xs font-bold text-[var(--on-primary)] disabled:opacity-50"
-                    >
-                      {copy.reply}
-                    </button>
-                  </div>
-                )}
-
-                {(post.replies ?? []).length > 0 && (
-                  <div className="mt-3 space-y-2 border-t border-[var(--line)]/60 pl-3 pt-2.5">
-                    {post.replies!.map((rep) => (
-                      <div key={rep.id} className="text-sm">
-                        <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
-                          <span className="font-bold text-[var(--text)]">
-                            {rep.author_name || rep.author_handle}
-                          </span>
-                          <span>{formatRelativeCat(rep.created, locale)}</span>
-                        </div>
-                        <p className="mt-0.5 text-sm text-[var(--text)]">{rep.body}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
+
+      <CommentsBottomSheet
+        open={commentsOpen}
+        cluster={story}
+        services={services}
+        locale={locale}
+        variant="drawer"
+        currentUserId={currentUserId}
+        currentUserName={currentUserName}
+        onClose={handleCloseComments}
+        onCommentCountChange={handleCommentCountChange}
+        onNotify={onNotify}
+      />
     </article>
   );
 };

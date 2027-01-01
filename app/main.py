@@ -618,6 +618,117 @@ def _game_timestamp(raw):
         return parsed.timestamp()
 
 
+def _upsert_sportscore_game(
+    con,
+    *,
+    competition_slug: str,
+    record: dict,
+    now: float,
+    keep_live_minute_if_missing: bool = False,
+    protect_live_from_upcoming: bool = False,
+) -> tuple[int, bool, bool]:
+    """Insert or diff-update a SportScore game row. Returns `(game_id, row_changed, score_changed)`."""
+    provider_ref = str(record["provider_ref"])
+    existing = con.execute(
+        "SELECT * FROM games WHERE sport='basketball' AND league=? AND provider_ref=?",
+        (competition_slug, provider_ref),
+    ).fetchone()
+    periods_json = (
+        json.dumps(record["periods"], separators=(",", ":"))
+        if record.get("periods") is not None else None
+    )
+    live_min = (
+        str(record["live_minute"])
+        if record.get("live_minute") is not None else None
+    )
+    desired_freshness = "final" if record["status"] in ("finished", "final", "ft") else "fresh"
+
+    if existing:
+        if (
+            protect_live_from_upcoming
+            and existing["status"] == "live"
+            and record["status"] in ("upcoming", "scheduled")
+        ):
+            return int(existing["id"]), False, False
+
+        next_start = record["start_time"] if record.get("start_time") is not None else existing["start_time"]
+        next_live_min = (
+            live_min if (not keep_live_minute_if_missing or live_min is not None) else existing["live_minute"]
+        )
+        next_periods = periods_json if periods_json is not None else existing["periods_json"]
+        score_changed = (
+            str(existing["home_score"]) != str(record["home_score"])
+            or str(existing["away_score"]) != str(record["away_score"])
+        )
+        row_changed = any((
+            score_changed,
+            existing["status"] != record["status"],
+            existing["status_text"] != record["status_text"],
+            existing["start_time"] != next_start,
+            existing["home_team_name"] != record["home"],
+            existing["away_team_name"] != record["away"],
+            existing["live_minute"] != next_live_min,
+            existing["periods_json"] != next_periods,
+            existing["source_key"] != "sportscore",
+            existing["freshness"] != desired_freshness,
+        ))
+        if row_changed:
+            con.execute(
+                "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
+                "start_time=?,home_team_name=?,away_team_name=?,live_minute=?,"
+                "periods_json=?,source_key='sportscore',last_updated=?,freshness=?,updated=? WHERE id=?",
+                (
+                    record["status"],
+                    record["status_text"],
+                    record["home_score"],
+                    record["away_score"],
+                    next_start,
+                    record["home"],
+                    record["away"],
+                    next_live_min,
+                    next_periods,
+                    now,
+                    desired_freshness,
+                    now,
+                    existing["id"],
+                ),
+            )
+        elif record["status"] == "live" and (now - float(existing["last_updated"] or 0.0)) >= 20.0:
+            # Keep active live games fresh across long timeouts so quoting doesn't stall after 45s.
+            con.execute(
+                "UPDATE games SET last_updated=?,updated=? WHERE id=?",
+                (now, now, existing["id"]),
+            )
+        return int(existing["id"]), row_changed, score_changed
+
+    game_id = con.execute(
+        "INSERT INTO games "
+        "(sport,league,provider_ref,status,status_text,home_score,away_score,"
+        "start_time,home_team_name,away_team_name,live_minute,periods_json,"
+        "source_key,last_updated,freshness,updated) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "basketball",
+            competition_slug,
+            provider_ref,
+            record["status"],
+            record["status_text"],
+            record["home_score"],
+            record["away_score"],
+            record["start_time"],
+            record["home"],
+            record["away"],
+            live_min,
+            periods_json,
+            "sportscore",
+            now,
+            desired_freshness,
+            now,
+        ),
+    ).lastrowid
+    return int(game_id), True, True
+
+
 def _build_worker_helpers(s: Settings) -> dict:
     """Build lifecycle/NBA/data-source worker callbacks shared by embedded and standalone workers."""
 
@@ -930,58 +1041,14 @@ def _build_worker_helpers(s: Settings) -> dict:
                                     (time.time(), used + actual_requests, today, time.time(), source["id"]))
                                 records_changed = 0
                                 for r in records:
-                                    provider_ref = str(r["provider_ref"])
-                                    existing = con.execute(
-                                        "SELECT * FROM games WHERE sport='basketball' "
-                                        "AND league='national-basketball-association' AND provider_ref=?",
-                                        (provider_ref,)).fetchone()
                                     updated_at = time.time()
-                                    score_changed = False
-                                    periods_json = (json.dumps(r["periods"], separators=(",", ":"))
-                                                    if r.get("periods") is not None else None)
-                                    if existing:
-                                        score_changed = (
-                                            str(existing["home_score"]) != str(r["home_score"])
-                                            or str(existing["away_score"]) != str(r["away_score"])
-                                        )
-                                        if any((
-                                            score_changed,
-                                            existing["status"] != r["status"],
-                                            existing["status_text"] != r["status_text"],
-                                            existing["live_minute"] != (
-                                                str(r["live_minute"]) if r.get("live_minute") is not None else None),
-                                        )):
-                                            records_changed += 1
-                                        con.execute(
-                                            "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
-                                            "start_time=COALESCE(?,start_time),home_team_name=?,away_team_name=?,live_minute=?,"
-                                            "periods_json=COALESCE(?,periods_json),"
-                                            "source_key='sportscore',last_updated=?,freshness=?,updated=? WHERE id=?",
-                                            (r["status"], r["status_text"], r["home_score"], r["away_score"],
-                                             r["start_time"], r["home"], r["away"],
-                                             str(r["live_minute"]) if r.get("live_minute") is not None else None,
-                                             periods_json, updated_at,
-                                             "final" if r["status"] == "finished" else "fresh",
-                                             updated_at, existing["id"]))
-                                        game_id = existing["id"]
-                                        if r["status"] == "finished":
-                                            con.execute(
-                                                "UPDATE games SET freshness='final' WHERE id=?", (game_id,))
-                                    else:
-                                        con.execute(
-                                            "INSERT INTO games "
-                                            "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-                                            "start_time,home_team_name,away_team_name,live_minute,periods_json,"
-                                            "source_key,last_updated,freshness,updated) "
-                                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                            ("basketball", "national-basketball-association", provider_ref,
-                                             r["status"], r["status_text"], r["home_score"], r["away_score"],
-                                             r["start_time"], r["home"], r["away"],
-                                             str(r["live_minute"]) if r.get("live_minute") is not None else None,
-                                             periods_json, "sportscore", updated_at,
-                                             "final" if r["status"] == "finished" else "fresh",
-                                             updated_at))
-                                        game_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+                                    game_id, row_changed, score_changed = _upsert_sportscore_game(
+                                        con,
+                                        competition_slug="national-basketball-association",
+                                        record=r,
+                                        now=updated_at,
+                                    )
+                                    if row_changed:
                                         records_changed += 1
                                     linked_m = con.execute(
                                         "SELECT market_id FROM market_links WHERE entity_type='game' AND entity_id=? ORDER BY id LIMIT 1",
@@ -1013,8 +1080,9 @@ def _build_worker_helpers(s: Settings) -> dict:
                         try:
                             prior_live_errs = con.execute(
                                 "SELECT COUNT(*) FROM sync_runs WHERE source_id=? AND job_type='scheduled-live' "
-                                "AND outcome='error' AND ended>=?",
-                                (source["id"], err_ts - 3600),
+                                "AND outcome='error' AND id>COALESCE((SELECT MAX(id) FROM sync_runs "
+                                "WHERE source_id=? AND job_type='scheduled-live' AND outcome='success'), 0)",
+                                (source["id"], source["id"]),
                             ).fetchone()[0]
                         except Exception:
                             prior_live_errs = 0
@@ -1107,57 +1175,15 @@ def _build_worker_helpers(s: Settings) -> dict:
                             requests_used += max(1, sportscore.LAST_REQUEST_ATTEMPTS)
                         with db.tx(con):
                             for record in fixture_records:
-                                provider_ref = str(record["provider_ref"])
-                                existing = con.execute(
-                                    "SELECT * FROM games WHERE sport='basketball' "
-                                    "AND league='national-basketball-association' "
-                                    "AND provider_ref=?", (provider_ref,)).fetchone()
-                                periods_json = (
-                                    json.dumps(record["periods"], separators=(",", ":"))
-                                    if record.get("periods") is not None else None
+                                game_id, row_changed, _ = _upsert_sportscore_game(
+                                    con,
+                                    competition_slug="national-basketball-association",
+                                    record=record,
+                                    now=time.time(),
+                                    keep_live_minute_if_missing=True,
+                                    protect_live_from_upcoming=True,
                                 )
-                                live_min = (
-                                    str(record["live_minute"])
-                                    if record.get("live_minute") is not None else None
-                                )
-                                if existing and existing["status"] == "live" and record["status"] in ("upcoming", "scheduled"):
-                                    game_id = existing["id"]
-                                elif existing:
-                                    changed = any((
-                                        existing["status"] != record["status"],
-                                        existing["status_text"] != record["status_text"],
-                                        str(existing["home_score"]) != str(record["home_score"]),
-                                        str(existing["away_score"]) != str(record["away_score"]),
-                                    ))
-                                    records_changed += int(changed)
-                                    con.execute(
-                                        "UPDATE games SET status=?,status_text=?,home_score=?,"
-                                        "away_score=?,start_time=COALESCE(?,start_time),home_team_name=?,away_team_name=?,"
-                                        "live_minute=COALESCE(?,live_minute),"
-                                        "periods_json=COALESCE(?,periods_json),"
-                                        "source_key='sportscore',last_updated=?,freshness=?,updated=? WHERE id=?",
-                                        (record["status"], record["status_text"],
-                                         record["home_score"], record["away_score"],
-                                         record["start_time"], record["home"], record["away"],
-                                         live_min, periods_json,
-                                         time.time(),
-                                         "final" if record["status"] == "finished" else "fresh",
-                                         time.time(), existing["id"]))
-                                    game_id = existing["id"]
-                                else:
-                                    game_id = con.execute(
-                                        "INSERT INTO games "
-                                        "(sport,league,provider_ref,status,status_text,home_score,"
-                                        "away_score,start_time,home_team_name,away_team_name,"
-                                        "live_minute,periods_json,source_key,last_updated,freshness,updated) "
-                                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                        ("basketball", "national-basketball-association",
-                                         provider_ref, record["status"], record["status_text"],
-                                         record["home_score"], record["away_score"],
-                                         record["start_time"], record["home"], record["away"],
-                                         live_min, periods_json, "sportscore", time.time(),
-                                         "final" if record["status"] == "finished" else "fresh",
-                                         time.time())).lastrowid
+                                if row_changed:
                                     records_changed += 1
                                 if record["status"] in ("finished", "final", "ft"):
                                     close_or_pause_game_market(con, game_id)
@@ -1198,8 +1224,9 @@ def _build_worker_helpers(s: Settings) -> dict:
                         try:
                             prior_full_errs = con.execute(
                                 "SELECT COUNT(*) FROM sync_runs WHERE source_id=? AND job_type='scheduled-full' "
-                                "AND outcome='error' AND ended>=?",
-                                (source["id"], err_ts - 3600),
+                                "AND outcome='error' AND id>COALESCE((SELECT MAX(id) FROM sync_runs "
+                                "WHERE source_id=? AND job_type='scheduled-full' AND outcome='success'), 0)",
+                                (source["id"], source["id"]),
                             ).fetchone()[0]
                         except Exception:
                             prior_full_errs = 0
@@ -2846,15 +2873,18 @@ def create_app(settings=None):
     async def market_stream(request: Request):
         _require_stream_user(request)
 
+        def _load_market_snapshot() -> str:
+            connection = db.open_connection(s)
+            try:
+                rows = connection.execute(
+                    "SELECT * FROM markets WHERE status<>'draft' ORDER BY id").fetchall()
+                return json.dumps([market_view(connection, row) for row in rows])
+            finally:
+                connection.close()
+
         async def snapshots():
             while True:
-                connection = db.open_connection(s)
-                try:
-                    rows = connection.execute(
-                        "SELECT * FROM markets WHERE status<>'draft' ORDER BY id").fetchall()
-                    payload = json.dumps([market_view(connection, row) for row in rows])
-                finally:
-                    connection.close()
+                payload = await asyncio.to_thread(_load_market_snapshot)
                 yield f"event: markets\ndata: {payload}\n\n"
                 await asyncio.sleep(5)
 
@@ -5123,45 +5153,17 @@ def create_app(settings=None):
                 standings_payload = sportscore.standings(competition_slug)
                 requests_used += 1
                 with db.tx(con):
-                    for provider_ref, record in merged_by_ref.items():
-                        existing = con.execute(
-                            "SELECT id FROM games WHERE sport='basketball' AND league=? AND provider_ref=?",
-                            (competition_slug, provider_ref)).fetchone()
-                        periods_json = (
-                            json.dumps(record["periods"], separators=(",", ":"))
-                            if record.get("periods") is not None else None
+                    for record in merged_by_ref.values():
+                        game_id, row_changed, _ = _upsert_sportscore_game(
+                            con,
+                            competition_slug=competition_slug,
+                            record=record,
+                            now=now,
                         )
-                        live_min = (
-                            str(record["live_minute"])
-                            if record.get("live_minute") is not None else None
-                        )
-                        if existing:
-                            con.execute(
-                                "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
-                                "start_time=COALESCE(?,start_time),home_team_name=?,away_team_name=?,live_minute=?,"
-                                "periods_json=COALESCE(?,periods_json),"
-                                "source_key='sportscore',last_updated=?,freshness=?,updated=? WHERE id=?",
-                                (record["status"], record["status_text"], record["home_score"],
-                                 record["away_score"], record["start_time"], record["home"], record["away"],
-                                 live_min, periods_json,
-                                 now, "final" if record["status"] == "finished" else "fresh",
-                                 now, existing["id"]))
-                            game_id = existing["id"]
-                        else:
-                            game_id = con.execute(
-                                "INSERT INTO games "
-                                "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-                                "start_time,home_team_name,away_team_name,live_minute,periods_json,"
-                                "source_key,last_updated,freshness,updated) "
-                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                ("basketball", competition_slug, provider_ref, record["status"],
-                                 record["status_text"], record["home_score"], record["away_score"],
-                                 record["start_time"], record["home"], record["away"],
-                                 live_min, periods_json, "sportscore", now,
-                                 "final" if record["status"] == "finished" else "fresh", now)).lastrowid
-                        records_changed += 1
+                        if row_changed:
+                            records_changed += 1
                         if competition_slug == "national-basketball-association":
-                            if record["status"] in ("finished", "final"):
+                            if record["status"] in ("finished", "final", "ft"):
                                 close_or_pause_game_market(con, game_id, now)
                     con.execute(
                         "INSERT INTO standings (sport,league,payload,updated) VALUES (?,?,?,?)",
@@ -5274,56 +5276,23 @@ def create_app(settings=None):
                 record for record in sportscore.normalize_matches(payload)
                 if record.get("competition_slug") == "national-basketball-association"
             ]
+            records_changed = 0
             with db.tx(con):
                 for record in records:
-                    provider_ref = str(record["provider_ref"])
-                    existing = con.execute(
-                        "SELECT id,home_score,away_score FROM games WHERE sport='basketball' "
-                        "AND league='national-basketball-association' AND provider_ref=?",
-                        (provider_ref,),).fetchone()
-                    periods_json = (
-                        json.dumps(record["periods"], separators=(",", ":"))
-                        if record.get("periods") is not None else None
+                    game_id, row_changed, score_changed = _upsert_sportscore_game(
+                        con,
+                        competition_slug="national-basketball-association",
+                        record=record,
+                        now=now,
                     )
-                    live_min = (
-                        str(record["live_minute"])
-                        if record.get("live_minute") is not None else None
-                    )
-                    score_changed = False
-                    if existing:
-                        score_changed = (
-                            str(existing["home_score"]) != str(record["home_score"])
-                            or str(existing["away_score"]) != str(record["away_score"])
-                        )
-                        con.execute(
-                            "UPDATE games SET status=?,status_text=?,home_score=?,away_score=?,"
-                            "start_time=COALESCE(?,start_time),home_team_name=?,away_team_name=?,live_minute=?,"
-                            "periods_json=COALESCE(?,periods_json),"
-                            "source_key='sportscore',last_updated=?,freshness=?,updated=? WHERE id=?",
-                            (record["status"], record["status_text"], record["home_score"],
-                             record["away_score"], record["start_time"], record["home"], record["away"],
-                             live_min, periods_json, now,
-                             "final" if record["status"] == "finished" else "fresh",
-                             now, existing["id"]))
-                        game_id = existing["id"]
-                    else:
-                        game_id = con.execute(
-                            "INSERT INTO games "
-                            "(sport,league,provider_ref,status,status_text,home_score,away_score,"
-                            "start_time,home_team_name,away_team_name,live_minute,periods_json,"
-                            "source_key,last_updated,freshness,updated) "
-                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            ("basketball", "national-basketball-association", provider_ref,
-                             record["status"], record["status_text"], record["home_score"],
-                             record["away_score"], record["start_time"], record["home"], record["away"],
-                             live_min, periods_json, "sportscore", now,
-                             "final" if record["status"] == "finished" else "fresh", now)).lastrowid
+                    if row_changed:
+                        records_changed += 1
                     linked_m = con.execute(
                         "SELECT market_id FROM market_links WHERE entity_type='game' AND entity_id=? ORDER BY id LIMIT 1",
                         (game_id,),
                     ).fetchone()
                     market_id = linked_m["market_id"] if linked_m else None
-                    if record["status"] in ("finished", "final"):
+                    if record["status"] in ("finished", "final", "ft"):
                         close_or_pause_game_market(con, game_id, now)
                     elif market_id and score_changed:
                         engine.refresh_liquidity(con, market_id, s.fee_per_contract)
@@ -5348,8 +5317,8 @@ def create_app(settings=None):
                 "(source_id,job_type,started,ended,outcome,http_status,requests_used,records_changed) "
                 "VALUES (?,?,?,?,?,?,?,?)",
                 (source_id, "live", started, time.time(), "success", 200,
-                 actual_requests, len(records)))
-        return {"ok": True, "requests_used": actual_requests, "records_changed": len(records)}
+                 actual_requests, records_changed))
+        return {"ok": True, "requests_used": actual_requests, "records_changed": records_changed}
 
     @app.get("/api/admin/data-sources/{source_id}/runs")
     def data_source_runs(source_id: int,

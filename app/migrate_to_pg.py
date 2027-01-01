@@ -101,7 +101,7 @@ def _sqlite_tables(con: sqlite3.Connection) -> set[str]:
 
 
 def migrate(sqlite_path: str, dsn: str | None = None) -> dict[str, int]:
-    src = sqlite3.connect(sqlite_path)
+    src = sqlite3.connect(sqlite_path, timeout=15)
     src.row_factory = sqlite3.Row
     dst = pg.connect(dsn)
     counts: dict[str, int] = {}

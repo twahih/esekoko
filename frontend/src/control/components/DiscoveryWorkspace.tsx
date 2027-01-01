@@ -1,28 +1,41 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Activity,
   AlertTriangle,
   Archive,
+  ArrowLeft,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  Clock,
   ExternalLink,
   Eye,
   Film,
+  Gauge,
   GitMerge,
+  Globe,
+  ImagePlus,
   KeyRound,
+  Landmark,
   Link2,
   Lock,
+  Newspaper,
+  PauseCircle,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Scissors,
+  Search,
   ShieldAlert,
   Sparkles,
   Trash2,
   Undo2,
   Unlock,
   Upload,
+  X,
 } from 'lucide-react';
+import { SourceLogo } from '../../discovery/SourceLogo';
 import {
   ControlApi,
   formatApiError,
@@ -97,6 +110,129 @@ function itemTypeLabel(itemType: string | undefined): string {
       return 'Article';
   }
 }
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: string }).name === 'AbortError'
+  );
+}
+
+type DerivedSourceState =
+  | 'healthy'
+  | 'paused'
+  | 'failing'
+  | 'unverified'
+  | 'quota_limited'
+  | 'archived';
+
+function deriveSourceState(src: DiscoverySourceRow): DerivedSourceState {
+  if (src.archived) return 'archived';
+  if (!src.enabled) return 'paused';
+  if (
+    typeof src.request_limit === 'number' &&
+    src.request_limit > 0 &&
+    Number(src.requests_used_today ?? 0) >= src.request_limit
+  ) {
+    return 'quota_limited';
+  }
+  const h = String(src.health || '').toLowerCase();
+  if (
+    ['error', 'down', 'failing', 'degraded', 'failed', 'critical'].includes(h) ||
+    Boolean(src.last_error) ||
+    Boolean(src.backoff_until && src.backoff_until > Date.now() / 1000)
+  ) {
+    return 'failing';
+  }
+  if (src.last_success && ['healthy', 'ok', 'good', 'online'].includes(h)) {
+    return 'healthy';
+  }
+  if (src.last_success) return 'healthy';
+  return 'unverified';
+}
+
+function sourceStateMeta(state: DerivedSourceState): {
+  label: string;
+  tone: string;
+  Icon: typeof CheckCircle2;
+} {
+  switch (state) {
+    case 'healthy':
+      return { label: 'Healthy', tone: 'text-[var(--cc-ok)]', Icon: CheckCircle2 };
+    case 'paused':
+      return { label: 'Paused', tone: 'text-[var(--cc-muted)]', Icon: PauseCircle };
+    case 'failing':
+      return { label: 'Failing', tone: 'text-[var(--cc-critical)]', Icon: AlertTriangle };
+    case 'quota_limited':
+      return { label: 'Quota limited', tone: 'text-[var(--cc-warning)]', Icon: Gauge };
+    case 'archived':
+      return { label: 'Archived', tone: 'text-[var(--cc-subtle)]', Icon: Archive };
+    default:
+      return { label: 'Unverified', tone: 'text-[var(--cc-muted)]', Icon: Clock };
+  }
+}
+
+function sourceTypeLabel(src: DiscoverySourceRow): string {
+  const fk = String(src.config?.feed_kind || '').toLowerCase();
+  const sk = String(src.source_key || '').toLowerCase();
+  if (fk === 'x_api' || sk.startsWith('x_api')) return 'X API';
+  if (fk === 'youtube_api' || fk === 'youtube_atom' || sk.startsWith('youtube_data_api')) {
+    return 'YouTube';
+  }
+  if (fk === 'official_rss') return 'Official RSS';
+  return 'News RSS';
+}
+
+function sourceTypeKey(src: DiscoverySourceRow): 'news_rss' | 'official_rss' | 'youtube' | 'x_api' {
+  const fk = String(src.config?.feed_kind || '').toLowerCase();
+  const sk = String(src.source_key || '').toLowerCase();
+  if (fk === 'x_api' || sk.startsWith('x_api')) return 'x_api';
+  if (fk === 'youtube_api' || fk === 'youtube_atom' || sk.startsWith('youtube_data_api')) {
+    return 'youtube';
+  }
+  if (fk === 'official_rss') return 'official_rss';
+  return 'news_rss';
+}
+
+const SOURCE_TYPE_CARDS: Array<{
+  kind: 'news_rss' | 'official_rss' | 'youtube_api' | 'x_api';
+  title: string;
+  subtitle: string;
+  rule: string;
+  Icon: typeof Newspaper;
+}> = [
+  {
+    kind: 'news_rss',
+    title: 'News RSS / Atom',
+    subtitle: 'Verified newsroom feeds',
+    rule: 'Respects robots.txt · V1 limit: 3 active',
+    Icon: Newspaper,
+  },
+  {
+    kind: 'official_rss',
+    title: 'Official Institution',
+    subtitle: 'NISR, BNR & public bodies',
+    rule: 'CC BY 4.0 attribution · robots.txt checked',
+    Icon: Landmark,
+  },
+  {
+    kind: 'youtube_api',
+    title: 'YouTube Channel',
+    subtitle: 'URL, @handle, or UC… ID',
+    rule: 'Official YouTube Data API v3',
+    Icon: Film,
+  },
+  {
+    kind: 'x_api',
+    title: 'X (Twitter) Account',
+    subtitle: '@handle or profile URL',
+    rule: 'Official API v2 · Excluded from AI',
+    Icon: Globe,
+  },
+];
 
 export function DiscoveryWorkspace({
   route,
@@ -178,6 +314,18 @@ export function DiscoveryWorkspace({
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAllowlistSubmit, setPendingAllowlistSubmit] = useState(false);
 
+  // Redesigned Discovery Desk: search/filter, guided Add Source modal & drawer advanced toggle
+  const [sourceSearch, setSourceSearch] = useState('');
+  const [sourceStatusFilter, setSourceStatusFilter] = useState<
+    'all' | 'healthy' | 'attention' | 'unverified' | 'paused' | 'archived'
+  >('all');
+  const [sourceTypeFilter, setSourceTypeFilter] = useState<
+    'all' | 'news_rss' | 'official_rss' | 'youtube' | 'x_api'
+  >('all');
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
+  const [addSourceStep, setAddSourceStep] = useState<'type' | 'details'>('type');
+  const [addAdvancedOpen, setAddAdvancedOpen] = useState(false);
+
   // Full source lifecycle, duplicate warnings, edit modal, run history & delete preview
   const [duplicateGroups, setDuplicateGroups] = useState<DiscoverySourceDuplicateGroup[]>([]);
   const [sourceDetailOpen, setSourceDetailOpen] = useState(false);
@@ -198,8 +346,23 @@ export function DiscoveryWorkspace({
   const [editSrcReplies, setEditSrcReplies] = useState(false);
   const [editSrcRetweets, setEditSrcRetweets] = useState(false);
   const [editSrcReason, setEditSrcReason] = useState('Update Discovery source configuration');
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [backfillingMedia, setBackfillingMedia] = useState(false);
+  const logoFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [deletePreviewOpen, setDeletePreviewOpen] = useState(false);
+
+  useEffect(() => {
+    if (!sourceDetailOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deletePreviewOpen && !stepUpOpen) {
+        event.stopPropagation();
+        setSourceDetailOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sourceDetailOpen, deletePreviewOpen, stepUpOpen]);
   const [deletePreviewLoading, setDeletePreviewLoading] = useState(false);
   const [deletePreview, setDeletePreview] = useState<DiscoverySourceDeletePreview | null>(null);
   const [deleteReason, setDeleteReason] = useState('Remove redundant or retired Discovery source');
@@ -250,60 +413,91 @@ export function DiscoveryWorkspace({
     }
   }, []);
 
-  const loadWorkspace = useCallback(async () => {
+  const workspaceAbortRef = useRef<AbortController | null>(null);
+  const workspaceSeqRef = useRef(0);
+  const detailAbortRef = useRef<AbortController | null>(null);
+  const detailSeqRef = useRef(0);
+
+  const loadWorkspace = useCallback(async (opts?: { preserveSelection?: boolean }) => {
+    workspaceAbortRef.current?.abort();
+    const controller = new AbortController();
+    workspaceAbortRef.current = controller;
+    const seq = ++workspaceSeqRef.current;
+    const { signal } = controller;
+
     setLoading(true);
     try {
       const [ov, entRes, mktRes] = await Promise.all([
-        api.getDiscoveryOverview(),
-        api.listDiscoveryEntities(),
-        api.listDiscoveryLinkableMarkets(),
+        api.getDiscoveryOverview(signal),
+        api.listDiscoveryEntities('', signal),
+        api.listDiscoveryLinkableMarkets('', signal),
       ]);
+      if (signal.aborted || workspaceSeqRef.current !== seq) return;
       setOverview(ov);
       setEntities(entRes.items);
       setMarkets(mktRes.items);
       setSources(ov.sources);
 
       if (activeSection === 'watch-queue') {
-        const w = await api.getDiscoveryWatchQueue();
+        const w = await api.getDiscoveryWatchQueue(undefined, signal);
+        if (signal.aborted || workspaceSeqRef.current !== seq) return;
         setWatchItems(w.items);
       } else if (activeSection === 'feeds') {
-        const s = await api.listDiscoverySources(true);
+        const s = await api.listDiscoverySources(true, signal);
+        if (signal.aborted || workspaceSeqRef.current !== seq) return;
         setSources(s.items);
         setDuplicateGroups(s.duplicate_groups ?? []);
       } else if (activeSection === 'ai') {
-        const aiRes = await api.getDiscoveryAiConfig();
+        const aiRes = await api.getDiscoveryAiConfig(signal);
+        if (signal.aborted || workspaceSeqRef.current !== seq) return;
         syncAiFormFromConfig(aiRes);
       } else {
-        const q = await api.getDiscoveryQueue({
-          bucket,
-          item_type: itemTypeFilter || undefined,
-          category: categoryFilter || undefined,
-          q: searchQuery.trim() || undefined,
-          limit: 50,
-        });
+        const q = await api.getDiscoveryQueue(
+          {
+            bucket,
+            item_type: itemTypeFilter || undefined,
+            category: categoryFilter || undefined,
+            q: searchQuery.trim() || undefined,
+            limit: 50,
+          },
+          signal
+        );
+        if (signal.aborted || workspaceSeqRef.current !== seq) return;
         setQueueItems(q.items);
         if (q.items.length > 0) {
           setSelectedClusterId((prev) =>
-            prev && q.items.some((item) => item.id === prev) ? prev : q.items[0].id
+            prev && (opts?.preserveSelection || q.items.some((item) => item.id === prev))
+              ? prev
+              : q.items[0].id
           );
-        } else {
+        } else if (!opts?.preserveSelection) {
           setSelectedClusterId(null);
           setDetail(null);
         }
       }
     } catch (err) {
+      if (signal.aborted || isAbortError(err) || workspaceSeqRef.current !== seq) return;
       setNotice({ tone: 'error', text: formatApiError(err) });
     } finally {
-      setLoading(false);
+      if (workspaceSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [api, activeSection, bucket, itemTypeFilter, categoryFilter, searchQuery, syncAiFormFromConfig]);
 
   useEffect(() => {
     void loadWorkspace();
+    return () => {
+      workspaceAbortRef.current?.abort();
+    };
   }, [loadWorkspace]);
 
   const loadClusterDetail = useCallback(
     async (clusterId: number | null) => {
+      detailAbortRef.current?.abort();
+      detailAbortRef.current = null;
+      const seq = ++detailSeqRef.current;
+
       if (!clusterId || activeSection !== null) {
         setDetail(null);
         setMergeCandidates([]);
@@ -311,12 +505,24 @@ export function DiscoveryWorkspace({
         setAiJobs([]);
         return;
       }
+
+      const controller = new AbortController();
+      detailAbortRef.current = controller;
+      const { signal } = controller;
+
       try {
         const [d, mc, jobsRes] = await Promise.all([
-          api.getDiscoveryClusterDetail(clusterId),
-          api.getDiscoveryMergeCandidates(clusterId).catch(() => ({ cluster_id: clusterId, candidates: [] })),
-          api.getDiscoveryClusterAiJobs(clusterId).catch(() => ({ cluster_id: clusterId, jobs: [] })),
+          api.getDiscoveryClusterDetail(clusterId, signal),
+          api.getDiscoveryMergeCandidates(clusterId, 12, signal).catch((err) => {
+            if (isAbortError(err, signal)) throw err;
+            return { cluster_id: clusterId, candidates: [] };
+          }),
+          api.getDiscoveryClusterAiJobs(clusterId, 10, signal).catch((err) => {
+            if (isAbortError(err, signal)) throw err;
+            return { cluster_id: clusterId, jobs: [] };
+          }),
         ]);
+        if (signal.aborted || detailSeqRef.current !== seq) return;
         setDetail(d);
         setMergeCandidates(mc.candidates);
         setMergeTargetId(mc.candidates[0] ? String(mc.candidates[0].id) : '');
@@ -331,6 +537,7 @@ export function DiscoveryWorkspace({
         setSelectedItemIds(new Set());
         setAiConflictResult(null);
       } catch (err) {
+        if (signal.aborted || isAbortError(err) || detailSeqRef.current !== seq) return;
         setNotice({ tone: 'error', text: formatApiError(err) });
       }
     },
@@ -339,6 +546,9 @@ export function DiscoveryWorkspace({
 
   useEffect(() => {
     void loadClusterDetail(selectedClusterId);
+    return () => {
+      detailAbortRef.current?.abort();
+    };
   }, [selectedClusterId, loadClusterDetail]);
 
   const hasActiveAiJob = aiJobs.some((j) => j.status === 'pending' || j.status === 'running');
@@ -352,14 +562,19 @@ export function DiscoveryWorkspace({
   useEffect(() => {
     if (!selectedClusterId || !hasActiveAiJob) return;
     let cancelled = false;
+    const pollController = new AbortController();
     const prevActiveIds = new Set(
       aiJobs.filter((j) => j.status === 'pending' || j.status === 'running').map((j) => j.job_id)
     );
     const timer = window.setInterval(() => {
       void (async () => {
         try {
-          const jobsRes = await api.getDiscoveryClusterAiJobs(selectedClusterId);
-          if (cancelled) return;
+          const jobsRes = await api.getDiscoveryClusterAiJobs(
+            selectedClusterId,
+            10,
+            pollController.signal
+          );
+          if (cancelled || pollController.signal.aborted) return;
           setAiJobs(jobsRes.jobs);
           const finishedJob = jobsRes.jobs.find(
             (j) => prevActiveIds.has(j.job_id) && (j.status === 'completed' || j.status === 'failed')
@@ -406,6 +621,7 @@ export function DiscoveryWorkspace({
     }, 2500);
     return () => {
       cancelled = true;
+      pollController.abort();
       window.clearInterval(timer);
     };
   }, [api, selectedClusterId, hasActiveAiJob, aiJobs, loadWorkspace, loadClusterDetail]);
@@ -692,6 +908,9 @@ export function DiscoveryWorkspace({
       setFeedLicense('');
       setFeedApiKey('');
       setPendingAllowlistSubmit(false);
+      setAddSourceOpen(false);
+      setAddSourceStep('type');
+      setAddAdvancedOpen(false);
       setNotice({
         tone: 'ok',
         text: isX
@@ -794,6 +1013,90 @@ export function DiscoveryWorkspace({
     }
   }
 
+  async function handleSourceLogoFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !sourceDetail) return;
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) {
+      setNotice({
+        tone: 'error',
+        text: 'Logo must be a PNG, JPEG, WebP, or GIF image (SVG is not allowed).',
+      });
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setNotice({ tone: 'error', text: 'Logo file must be 2 MB or smaller.' });
+      return;
+    }
+    setLogoUploading(true);
+    setNotice(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Could not read image file'));
+        reader.readAsDataURL(file);
+      });
+      await api.uploadDiscoverySourceLogo(
+        sourceDetail.id,
+        dataUrl,
+        file.name,
+        `Upload logo for ${sourceDetail.name}`
+      );
+      setNotice({ tone: 'ok', text: `Uploaded logo for ${sourceDetail.name}.` });
+      await Promise.all([loadWorkspace(), openSourceDetail(sourceDetail.id)]);
+    } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpOpen(true);
+      } else {
+        setNotice({ tone: 'error', text: formatApiError(err) });
+      }
+    } finally {
+      setLogoUploading(false);
+    }
+  }
+
+  async function handleRemoveSourceLogo() {
+    if (!sourceDetail) return;
+    setLogoUploading(true);
+    setNotice(null);
+    try {
+      await api.deleteDiscoverySourceLogo(sourceDetail.id, `Remove logo for ${sourceDetail.name}`);
+      setNotice({ tone: 'ok', text: `Removed custom logo for ${sourceDetail.name}.` });
+      await Promise.all([loadWorkspace(), openSourceDetail(sourceDetail.id)]);
+    } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpOpen(true);
+      } else {
+        setNotice({ tone: 'error', text: formatApiError(err) });
+      }
+    } finally {
+      setLogoUploading(false);
+    }
+  }
+
+  async function handleBackfillMedia() {
+    setBackfillingMedia(true);
+    setNotice(null);
+    try {
+      const res = await api.backfillDiscoveryMedia(20, 10);
+      setNotice({
+        tone: 'ok',
+        text: `Updated ${res.items_updated} article image${res.items_updated === 1 ? '' : 's'} and ${res.sources_updated} source logo${res.sources_updated === 1 ? '' : 's'}.`,
+      });
+      await loadWorkspace();
+    } catch (err) {
+      if (isStepUpRequiredError(err)) {
+        setStepUpOpen(true);
+      } else {
+        setNotice({ tone: 'error', text: formatApiError(err) });
+      }
+    } finally {
+      setBackfillingMedia(false);
+    }
+  }
+
   async function handleArchiveOrRestoreSource(src: DiscoverySourceRow) {
     setBusyAction(true);
     setNotice(null);
@@ -892,7 +1195,7 @@ export function DiscoveryWorkspace({
         });
       }
       setSelectedItemIds(new Set());
-      await loadWorkspace();
+      await loadWorkspace({ preserveSelection: true });
       if (selectedClusterId) {
         await loadClusterDetail(selectedClusterId);
       }
@@ -1744,468 +2047,581 @@ export function DiscoveryWorkspace({
             </div>
           )}
         </div>
-      ) : activeSection === 'feeds' ? (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <div className="xl:col-span-7 cc-card overflow-hidden">
-            <div className="px-4 py-3 cc-card-header flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[14px] font-bold text-[var(--cc-ink)]">
-                  Allowlisted RSS, Official, YouTube &amp; X API Feeds
-                </h2>
-                <p className="text-[12px] text-[var(--cc-muted)]">
-                  RSS/Atom respects robots.txt; YouTube uses Data API v3; X uses official pay-per-use API v2 with since_id cursoring, deletion sync, and strict AI exclusion.
-                </p>
-              </div>
-              {canReview && (
-                <div className="flex flex-wrap items-center gap-2">
+      ) : activeSection === 'feeds' ? (() => {
+        const stateCounts = sources.reduce(
+          (acc, src) => {
+            const st = deriveSourceState(src);
+            acc.total += 1;
+            if (st === 'healthy') acc.healthy += 1;
+            else if (st === 'failing' || st === 'quota_limited') acc.attention += 1;
+            else if (st === 'unverified') acc.unverified += 1;
+            else if (st === 'paused') acc.paused += 1;
+            else if (st === 'archived') acc.archived += 1;
+            if (!src.archived && sourceTypeKey(src) === 'news_rss') acc.newsRss += 1;
+            return acc;
+          },
+          { total: 0, healthy: 0, attention: 0, unverified: 0, paused: 0, archived: 0, newsRss: 0 }
+        );
+
+        const q = sourceSearch.trim().toLowerCase();
+        const filteredSources = sources.filter((src) => {
+          const st = deriveSourceState(src);
+          if (sourceStatusFilter === 'healthy' && st !== 'healthy') return false;
+          if (sourceStatusFilter === 'attention' && st !== 'failing' && st !== 'quota_limited') return false;
+          if (sourceStatusFilter === 'unverified' && st !== 'unverified') return false;
+          if (sourceStatusFilter === 'paused' && st !== 'paused') return false;
+          if (sourceStatusFilter === 'archived' && st !== 'archived') return false;
+
+          if (sourceTypeFilter !== 'all' && sourceTypeKey(src) !== sourceTypeFilter) return false;
+
+          if (q) {
+            const cfg = src.config || {};
+            const hay = [
+              String(src.id),
+              src.name,
+              String(cfg.publisher_name || ''),
+              String(cfg.feed_url || ''),
+              String(cfg.channel_input || ''),
+              String(cfg.handle || ''),
+              String(cfg.resolved_channel_id || ''),
+              sourceTypeLabel(src),
+            ]
+              .join(' ')
+              .toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        const kpiCards: Array<{
+          id: typeof sourceStatusFilter;
+          label: string;
+          count: number;
+          toneClass: string;
+        }> = [
+          { id: 'all', label: 'Total sources', count: stateCounts.total, toneClass: 'text-[var(--cc-ink)]' },
+          { id: 'healthy', label: 'Healthy', count: stateCounts.healthy, toneClass: 'text-[var(--cc-ok)]' },
+          { id: 'attention', label: 'Needs attention', count: stateCounts.attention, toneClass: 'text-[var(--cc-critical)]' },
+          { id: 'unverified', label: 'Unverified', count: stateCounts.unverified, toneClass: 'text-[var(--cc-muted)]' },
+          { id: 'paused', label: 'Paused', count: stateCounts.paused, toneClass: 'text-[var(--cc-muted)]' },
+          { id: 'archived', label: 'Archived', count: stateCounts.archived, toneClass: 'text-[var(--cc-subtle)]' },
+        ];
+
+        return (
+          <div className="space-y-4">
+            {/* Compact Clickable Health KPI Strip */}
+            <div
+              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"
+              data-testid="discovery-sources-kpis"
+            >
+              {kpiCards.map((kpi) => {
+                const active = sourceStatusFilter === kpi.id;
+                return (
                   <button
+                    key={kpi.id}
                     type="button"
-                    disabled={busyAction}
-                    onClick={() => void handleSyncXDeletions()}
-                    className="h-8 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    onClick={() => setSourceStatusFilter(active && kpi.id !== 'all' ? 'all' : kpi.id)}
+                    className={`cc-card px-3.5 py-2.5 text-left cursor-pointer cc-transition ${
+                      active
+                        ? 'ring-1 ring-[var(--cc-primary)] bg-[var(--cc-accent-bg)]'
+                        : 'hover:bg-[var(--cc-surface-hover)]'
+                    }`}
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Sync X Deletions
+                    <div className="text-[11px] font-medium text-[var(--cc-muted)] whitespace-nowrap truncate">
+                      {kpi.label}
+                    </div>
+                    <div className={`mt-0.5 text-[20px] font-bold leading-tight tabular-nums ${kpi.toneClass}`}>
+                      {kpi.count}
+                    </div>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setSnapshotOpen(true)}
-                    className="h-8 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    Ingest Snapshot (Manual/Test)
-                  </button>
-                </div>
-              )}
+                );
+              })}
             </div>
 
+            {/* Duplicate Address Alert */}
             {duplicateGroups.length > 0 && (
-              <div className="px-4 py-2.5 bg-[var(--cc-warning-bg,rgba(234,179,8,0.1))] border-b border-[var(--cc-border)] text-[12px] text-[var(--cc-warning)] flex items-start gap-2">
+              <div className="rounded-[10px] border border-[var(--cc-warning)]/35 bg-[var(--cc-warning-bg,rgba(234,179,8,0.08))] px-4 py-2.5 text-[12px] text-[var(--cc-warning)] flex items-start gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-semibold">Duplicate addresses detected:</span>{' '}
                   {duplicateGroups
                     .map((g) => `${g.canonical_address || g.address_key || 'unknown address'} (#${g.source_ids.join(', #')})`)
                     .join(' · ')}.
-                  Nothing is deleted automatically — review, archive, or delete redundant sources below.
+                  Inspect or archive redundant sources below.
                 </div>
               </div>
             )}
 
-            {sources.length === 0 ? (
-              <div className="p-8 text-center text-[13px] text-[var(--cc-muted)]">
-                No Discovery RSS, YouTube, or X channels configured yet. Add an allowlisted feed or ingest a verified snapshot.
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--cc-border)]">
-                {sources.map((src) => {
-                  const cfg = src.config || {};
-                  const fKind = String(cfg.feed_kind || 'news_rss');
-                  const pub = String(cfg.publisher_name || src.name);
-                  const lang = String(cfg.language || 'en').toUpperCase();
-                  const fUrl = String(cfg.channel_input || cfg.feed_url || '');
-                  const resolvedCh = String(cfg.resolved_channel_id || '');
-                  const pollSecs = Number(src.schedule_seconds ?? cfg.poll_interval_seconds ?? 0);
-                  const lic = String(cfg.attribution_license || '');
-                  const isManual = src.schedule_mode === 'manual' || pollSecs === 0;
-                  const dupIds = src.duplicate_of_ids ?? [];
-                  return (
-                    <div
-                      key={src.id}
-                      className={`px-4 py-3 flex flex-wrap items-start justify-between gap-3 ${
-                        src.archived ? 'opacity-65 bg-[var(--cc-surface-subtle)]' : ''
-                      }`}
-                    >
-                      <div className="min-w-0 space-y-1 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[13px] font-semibold text-[var(--cc-ink)]">
-                            #{src.id} {src.name}
-                          </span>
-                          <span className={`text-[11px] font-medium ${statusTextTone(src.health)}`}>
-                            {humanizeStatus(src.health)}
-                          </span>
-                          {src.archived ? (
-                            <span className="text-[10px] font-semibold text-[var(--cc-warning)]">Archived</span>
-                          ) : !src.enabled ? (
-                            <span className="text-[10px] font-medium text-[var(--cc-muted)]">Paused</span>
-                          ) : null}
-                          {isManual && (
-                            <span className="text-[10px] font-semibold text-[var(--cc-subtle)] cc-mono">Manual</span>
-                          )}
-                          {dupIds.length > 0 && (
-                            <span className="text-[10px] font-semibold text-[var(--cc-warning)] inline-flex items-center gap-1">
-                              <AlertTriangle className="h-3 w-3" />
-                              Duplicate of #{dupIds.join(', #')}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-[var(--cc-muted)] flex flex-wrap items-center gap-1.5">
-                          <span>{fKind}</span>
-                          <span>·</span>
-                          <span>{pub}</span>
-                          <span>·</span>
-                          <span>{lang}</span>
-                          <span>·</span>
-                          <span className="cc-mono">
-                            {isManual ? 'Manual only' : `Poll ${Math.max(1, Math.round(pollSecs / 60))}m`}
-                          </span>
-                          {typeof src.request_limit === 'number' && src.request_limit > 0 && (
-                            <>
-                              <span>·</span>
-                              <span className="cc-mono">
-                                Quota {src.requests_used_today ?? 0}/{src.request_limit}
-                              </span>
-                            </>
-                          )}
-                          {lic && (
-                            <>
-                              <span>·</span>
-                              <span className="text-[var(--cc-primary)] font-medium">{lic}</span>
-                            </>
-                          )}
-                          <span>·</span>
-                          <span className="cc-mono">Last run: {formatShortEpoch(src.last_success)}</span>
-                          {src.next_run && !src.archived && src.enabled && !isManual && (
-                            <>
-                              <span>·</span>
-                              <span className="cc-mono">Next: {formatShortEpoch(src.next_run)}</span>
-                            </>
-                          )}
-                          {src.backoff_until && (
-                            <>
-                              <span>·</span>
-                              <span className="cc-mono text-[var(--cc-warning)]">
-                                Backoff until {formatShortEpoch(src.backoff_until)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <div className="text-[11px] cc-mono text-[var(--cc-subtle)] truncate max-w-[540px]">
-                          {fUrl}
-                          {resolvedCh && !fUrl.includes(resolvedCh) ? ` (${resolvedCh})` : ''}
-                          {fKind === 'x_api' && cfg.since_id ? ` · since_id ${String(cfg.since_id)}` : ''}
-                          {Boolean(cfg.has_custom_secret) ? ' · Custom API key saved' : ''}
-                          {fKind === 'x_api' ? ' · No AI training' : ''}
-                        </div>
-                        {src.last_error && (
-                          <div className="text-[11px] text-[var(--cc-critical)]">{src.last_error}</div>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void openSourceDetail(src.id)}
-                          className="h-8 px-2.5 cc-btn-secondary text-[12px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Details / Edit
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleTestSource(src.id)}
-                          className="h-8 px-2.5 cc-btn-secondary text-[12px] cursor-pointer disabled:opacity-50"
-                        >
-                          Test
-                        </button>
-                        {canAllowlist && !src.archived && (
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() => void handleToggleSourceEnabled(src)}
-                            className="h-8 px-2.5 cc-btn-secondary text-[12px] cursor-pointer disabled:opacity-50"
-                          >
-                            {src.enabled ? 'Pause' : 'Resume'}
-                          </button>
-                        )}
-                        {canReview && !src.archived && (
-                          <button
-                            type="button"
-                            disabled={busyAction || !src.enabled}
-                            onClick={() => void handleIngestSource(src.id)}
-                            className="h-8 px-3 cc-btn-primary text-[12px] disabled:opacity-50 cursor-pointer"
-                          >
-                            Refresh now
-                          </button>
-                        )}
-                        {canAllowlist && (
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() => void handleArchiveOrRestoreSource(src)}
-                            className="h-8 px-2.5 cc-btn-secondary text-[12px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            {src.archived ? (
-                              <>
-                                <Undo2 className="h-3 w-3" />
-                                Restore
-                              </>
-                            ) : (
-                              <>
-                                <Archive className="h-3 w-3" />
-                                Archive
-                              </>
-                            )}
-                          </button>
-                        )}
-                        {canAllowlist && (
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() => void openDeleteSourcePreview(src)}
-                            className="h-8 px-2.5 cc-btn-secondary text-[12px] text-[var(--cc-critical)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            Delete
-                          </button>
-                        )}
-                      </div>
+            {/* Main Full-Width Source Management Card */}
+            <div className="cc-card overflow-hidden">
+              {/* Header & Search/Filter Toolbar */}
+              <div className="px-4 py-3.5 cc-card-header space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <h2 className="text-[15px] font-bold text-[var(--cc-ink)]">
+                        Allowlisted Sources
+                      </h2>
+                      <span className="text-[11px] font-medium cc-mono text-[var(--cc-muted)] tabular-nums">
+                        News RSS {stateCounts.newsRss}/3
+                      </span>
                     </div>
-                  );
-                })}
+                    <p className="text-[12px] text-[var(--cc-muted)] mt-0.5">
+                      Manage feeds, health checks, logos, and polling schedules. RSS respects robots.txt; YouTube uses Data API v3; X is excluded from AI.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {canReview && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyAction || backfillingMedia}
+                          onClick={() => void handleBackfillMedia()}
+                          data-testid="discovery-backfill-media-btn"
+                          className="h-9 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          <span>{backfillingMedia ? 'Fetching…' : 'Fetch media'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSnapshotOpen(true)}
+                          className="h-9 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          <span>Import snapshot</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handleSyncXDeletions()}
+                          className="h-9 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>Sync X deletions</span>
+                        </button>
+                      </>
+                    )}
+                    {canAllowlist && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddSourceStep('type');
+                          setAddAdvancedOpen(false);
+                          setAddSourceOpen(true);
+                        }}
+                        data-testid="discovery-add-source-btn"
+                        className="h-9 px-3.5 cc-btn-primary text-[12px] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>Add source</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[200px] max-w-[380px]">
+                    <Search className="pointer-events-none h-3.5 w-3.5 text-[var(--cc-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="search"
+                      value={sourceSearch}
+                      onChange={(e) => setSourceSearch(e.target.value)}
+                      placeholder="Search name, publisher, URL, or handle…"
+                      data-testid="discovery-sources-search"
+                      className="w-full h-9 pl-8 pr-3 cc-input text-[12px]"
+                    />
+                  </div>
+                  <select
+                    aria-label="Filter by source type"
+                    value={sourceTypeFilter}
+                    onChange={(e) => setSourceTypeFilter(e.target.value as typeof sourceTypeFilter)}
+                    data-testid="discovery-sources-type-filter"
+                    className="h-9 px-2.5 cc-input text-[12px]"
+                  >
+                    <option value="all">All types</option>
+                    <option value="news_rss">News RSS</option>
+                    <option value="official_rss">Official RSS</option>
+                    <option value="youtube">YouTube</option>
+                    <option value="x_api">X API</option>
+                  </select>
+                  <select
+                    aria-label="Filter by source status"
+                    value={sourceStatusFilter}
+                    onChange={(e) => setSourceStatusFilter(e.target.value as typeof sourceStatusFilter)}
+                    data-testid="discovery-sources-status-filter"
+                    className="h-9 px-2.5 cc-input text-[12px]"
+                  >
+                    <option value="all">All statuses</option>
+                    <option value="healthy">Healthy</option>
+                    <option value="attention">Needs attention</option>
+                    <option value="unverified">Unverified</option>
+                    <option value="paused">Paused</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                  {(sourceSearch || sourceStatusFilter !== 'all' || sourceTypeFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSourceSearch('');
+                        setSourceStatusFilter('all');
+                        setSourceTypeFilter('all');
+                      }}
+                      className="h-9 px-2.5 text-[12px] font-medium text-[var(--cc-muted)] hover:text-[var(--cc-ink)] cursor-pointer whitespace-nowrap"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+
+                {!canAllowlist && (
+                  <div className="text-[11px] text-[var(--cc-muted)]">
+                    Adding, pausing, or deleting sources requires System Operator, Platform Admin, or Owner approval with TOTP confirmation.
+                  </div>
+                )}
               </div>
-            )}
+
+              {/* Empty States */}
+              {sources.length === 0 ? (
+                <div className="px-6 py-12 text-center space-y-3">
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[var(--cc-surface-subtle)] border border-[var(--cc-border)] text-[var(--cc-muted)]">
+                    <Newspaper className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[14px] font-semibold text-[var(--cc-ink)]">
+                      No Discovery sources configured yet
+                    </div>
+                    <p className="text-[12px] text-[var(--cc-muted)] max-w-[420px] mx-auto">
+                      Add an allowlisted RSS feed, official institution, YouTube channel, or X account to start populating Discover.
+                    </p>
+                  </div>
+                  {canAllowlist && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddSourceStep('type');
+                        setAddAdvancedOpen(false);
+                        setAddSourceOpen(true);
+                      }}
+                      className="h-9 px-4 cc-btn-primary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span>Add first source</span>
+                    </button>
+                  )}
+                </div>
+              ) : filteredSources.length === 0 ? (
+                <div className="px-6 py-10 text-center space-y-2">
+                  <div className="text-[13px] font-semibold text-[var(--cc-ink)]">
+                    No sources match your filters
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSourceSearch('');
+                      setSourceStatusFilter('all');
+                      setSourceTypeFilter('all');
+                    }}
+                    className="h-8 px-3 cc-btn-secondary text-[12px] cursor-pointer"
+                  >
+                    Reset filters
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* Desktop Full-Width Scannable Table */}
+                  <div className="hidden lg:block overflow-x-auto" data-testid="discovery-sources-table">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="cc-table-head text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--cc-muted)]">
+                          <th className="px-4 py-2.5 w-[38%]">Source</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Status</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Schedule</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Quota</th>
+                          <th className="px-3 py-2.5 whitespace-nowrap">Last run</th>
+                          <th className="px-4 py-2.5 text-right whitespace-nowrap">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="cc-table-body divide-y divide-[var(--cc-border)]">
+                        {filteredSources.map((src) => {
+                          const cfg = src.config || {};
+                          const pub = String(cfg.publisher_name || src.name);
+                          const lang = String(cfg.language || 'en').toUpperCase();
+                          const fUrl = String(cfg.channel_input || cfg.handle || cfg.feed_url || '');
+                          const pollSecs = Number(src.schedule_seconds ?? cfg.poll_interval_seconds ?? 0);
+                          const isManual = src.schedule_mode === 'manual' || pollSecs === 0;
+                          const st = deriveSourceState(src);
+                          const { label: stLabel, tone: stTone, Icon: StIcon } = sourceStateMeta(st);
+                          const dupIds = src.duplicate_of_ids ?? [];
+                          const reqLimit = typeof src.request_limit === 'number' && src.request_limit > 0 ? src.request_limit : 0;
+                          const reqUsed = Number(src.requests_used_today ?? 0);
+                          const quotaPct = reqLimit > 0 ? Math.min(100, Math.round((reqUsed / reqLimit) * 100)) : 0;
+                          return (
+                            <tr
+                              key={src.id}
+                              data-testid={`source-row-${src.id}`}
+                              className={`cc-table-row hover:bg-[var(--cc-surface-hover)] cc-transition ${
+                                src.archived ? 'opacity-65' : ''
+                              }`}
+                            >
+                              <td className="px-4 py-3 align-middle">
+                                <button
+                                  type="button"
+                                  onClick={() => void openSourceDetail(src.id)}
+                                  className="flex items-center gap-3 text-left min-w-0 w-full cursor-pointer group"
+                                >
+                                  <SourceLogo
+                                    name={pub}
+                                    logoUrl={src.logo_proxy_url || src.logo_url}
+                                    sourceId={src.id}
+                                    size="md"
+                                    shape="rounded"
+                                    className="shrink-0"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="truncate text-[13px] font-semibold text-[var(--cc-ink)] group-hover:text-[var(--cc-primary)]">
+                                        {src.name}
+                                      </span>
+                                      <span className="shrink-0 text-[11px] cc-mono text-[var(--cc-subtle)]">
+                                        #{src.id}
+                                      </span>
+                                      {dupIds.length > 0 && (
+                                        <span
+                                          className="shrink-0 inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--cc-warning)]"
+                                          title={`Duplicate of #${dupIds.join(', #')}`}
+                                        >
+                                          <AlertTriangle className="h-3 w-3" />
+                                          Dup
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11.5px] text-[var(--cc-muted)] truncate">
+                                      {sourceTypeLabel(src)} · {pub} · {lang}
+                                    </div>
+                                    <div className="text-[11px] cc-mono text-[var(--cc-subtle)] truncate max-w-[360px]">
+                                      {fUrl}
+                                    </div>
+                                  </div>
+                                </button>
+                              </td>
+
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                <div className={`inline-flex items-center gap-1.5 text-[12px] font-semibold ${stTone}`}>
+                                  <StIcon className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{stLabel}</span>
+                                </div>
+                                {src.backoff_until && src.backoff_until > Date.now() / 1000 && (
+                                  <div className="text-[10.5px] text-[var(--cc-warning)] cc-mono mt-0.5">
+                                    Retry {formatShortEpoch(src.backoff_until)}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                <div className="text-[12px] text-[var(--cc-ink)] tabular-nums">
+                                  {isManual ? 'Manual only' : `Every ${Math.max(1, Math.round(pollSecs / 60))}m`}
+                                </div>
+                                {!isManual && !src.archived && src.enabled && src.next_run && (
+                                  <div className="text-[10.5px] cc-mono text-[var(--cc-subtle)] mt-0.5">
+                                    Next {formatShortEpoch(src.next_run)}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                {reqLimit > 0 ? (
+                                  <div className="w-[88px] space-y-1">
+                                    <div className="text-[11.5px] cc-mono tabular-nums text-[var(--cc-ink)]">
+                                      {reqUsed}/{reqLimit}
+                                    </div>
+                                    <div className="h-1.5 w-full rounded-full bg-[var(--cc-surface-subtle)] overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${
+                                          quotaPct >= 100
+                                            ? 'bg-[var(--cc-warning)]'
+                                            : 'bg-[var(--cc-primary)]'
+                                        }`}
+                                        style={{ width: `${quotaPct}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-[12px] text-[var(--cc-subtle)]">—</span>
+                                )}
+                              </td>
+
+                              <td className="px-3 py-3 align-middle">
+                                <div className="text-[11.5px] cc-mono text-[var(--cc-ink)] whitespace-nowrap">
+                                  {src.last_success ? formatShortEpoch(src.last_success) : 'Never'}
+                                </div>
+                                {src.last_error && (
+                                  <div
+                                    className="text-[11px] text-[var(--cc-critical)] truncate max-w-[180px] mt-0.5"
+                                    title={src.last_error}
+                                  >
+                                    {src.last_error}
+                                  </div>
+                                )}
+                              </td>
+
+                              <td className="px-4 py-3 align-middle text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() => void openSourceDetail(src.id)}
+                                    data-testid={`source-inspect-${src.id}`}
+                                    className="h-8 px-2.5 cc-btn-secondary text-[12px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    <span>Inspect</span>
+                                  </button>
+                                  {canReview && !src.archived && (
+                                    <button
+                                      type="button"
+                                      disabled={busyAction || !src.enabled}
+                                      onClick={() => void handleIngestSource(src.id)}
+                                      className="h-8 px-2.5 cc-btn-primary text-[12px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                                    >
+                                      <RefreshCw className="h-3.5 w-3.5" />
+                                      <span>Refresh</span>
+                                    </button>
+                                  )}
+                                  {canAllowlist && !src.archived && (
+                                    <button
+                                      type="button"
+                                      disabled={busyAction}
+                                      onClick={() => void handleToggleSourceEnabled(src)}
+                                      title={src.enabled ? 'Pause source' : 'Resume source'}
+                                      aria-label={src.enabled ? `Pause ${src.name}` : `Resume ${src.name}`}
+                                      className="h-8 w-8 cc-btn-secondary inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+                                    >
+                                      {src.enabled ? (
+                                        <PauseCircle className="h-3.5 w-3.5" />
+                                      ) : (
+                                        <Play className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile / Tablet Breathable Card List */}
+                  <div
+                    className="lg:hidden divide-y divide-[var(--cc-border)]"
+                    data-testid="discovery-sources-cards"
+                  >
+                    {filteredSources.map((src) => {
+                      const cfg = src.config || {};
+                      const pub = String(cfg.publisher_name || src.name);
+                      const lang = String(cfg.language || 'en').toUpperCase();
+                      const fUrl = String(cfg.channel_input || cfg.handle || cfg.feed_url || '');
+                      const pollSecs = Number(src.schedule_seconds ?? cfg.poll_interval_seconds ?? 0);
+                      const isManual = src.schedule_mode === 'manual' || pollSecs === 0;
+                      const st = deriveSourceState(src);
+                      const { label: stLabel, tone: stTone, Icon: StIcon } = sourceStateMeta(st);
+                      const reqLimit = typeof src.request_limit === 'number' && src.request_limit > 0 ? src.request_limit : 0;
+                      const reqUsed = Number(src.requests_used_today ?? 0);
+                      return (
+                        <div
+                          key={src.id}
+                          className={`p-4 space-y-3 ${src.archived ? 'opacity-65' : ''}`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <SourceLogo
+                                name={pub}
+                                logoUrl={src.logo_proxy_url || src.logo_url}
+                                sourceId={src.id}
+                                size="md"
+                                shape="rounded"
+                                className="shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <div className="truncate text-[14px] font-semibold text-[var(--cc-ink)]">
+                                  {src.name}
+                                </div>
+                                <div className="text-[12px] text-[var(--cc-muted)] truncate">
+                                  {sourceTypeLabel(src)} · {pub} · {lang}
+                                </div>
+                              </div>
+                            </div>
+                            <span className={`shrink-0 inline-flex items-center gap-1 text-[12px] font-semibold ${stTone}`}>
+                              <StIcon className="h-3.5 w-3.5" />
+                              {stLabel}
+                            </span>
+                          </div>
+
+                          <div className="text-[11.5px] cc-mono text-[var(--cc-subtle)] truncate">
+                            {fUrl}
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-[11.5px]">
+                            <div>
+                              <div className="text-[var(--cc-subtle)]">Schedule</div>
+                              <div className="font-medium text-[var(--cc-ink)] tabular-nums">
+                                {isManual ? 'Manual' : `${Math.max(1, Math.round(pollSecs / 60))}m`}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[var(--cc-subtle)]">Quota</div>
+                              <div className="font-medium text-[var(--cc-ink)] cc-mono tabular-nums">
+                                {reqLimit > 0 ? `${reqUsed}/${reqLimit}` : '—'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[var(--cc-subtle)]">Last run</div>
+                              <div className="font-medium text-[var(--cc-ink)] cc-mono truncate">
+                                {src.last_success ? formatShortEpoch(src.last_success) : 'Never'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {src.last_error && (
+                            <div className="text-[11.5px] text-[var(--cc-critical)] line-clamp-2">
+                              {src.last_error}
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void openSourceDetail(src.id)}
+                              className="flex-1 min-h-[44px] px-3 cc-btn-secondary text-[12.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Eye className="h-4 w-4" />
+                              <span>Inspect</span>
+                            </button>
+                            {canReview && !src.archived && (
+                              <button
+                                type="button"
+                                disabled={busyAction || !src.enabled}
+                                onClick={() => void handleIngestSource(src.id)}
+                                className="flex-1 min-h-[44px] px-3 cc-btn-primary text-[12.5px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <RefreshCw className="h-4 w-4" />
+                                <span>Refresh</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
-
-          <div className="xl:col-span-5 cc-card p-4 space-y-3">
-            <h2 className="text-[14px] font-bold text-[var(--cc-ink)]">Add Allowlisted Feed / Channel</h2>
-            {!canAllowlist ? (
-              <StatusBanner tone="info">
-                Adding allowlisted feeds requires System Operator, Platform Admin, or Owner approval with TOTP confirmation.
-              </StatusBanner>
-            ) : (
-              <form onSubmit={handleAddSourceSubmit} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">Source label</span>
-                    <input
-                      type="text"
-                      required
-                      value={feedName}
-                      onChange={(e) => setFeedName(e.target.value)}
-                      placeholder={
-                        feedKind === 'x_api'
-                          ? 'e.g. BNR Official'
-                          : feedKind === 'youtube_api'
-                            ? 'e.g. Isango Star'
-                            : 'e.g. NISR Statistics Releases'
-                      }
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">Feed kind</span>
-                    <select
-                      value={feedKind}
-                      onChange={(e) =>
-                        setFeedKind(
-                          e.target.value as
-                            | 'news_rss'
-                            | 'official_rss'
-                            | 'youtube_api'
-                            | 'youtube_atom'
-                            | 'x_api'
-                        )
-                      }
-                      className="w-full h-8.5 px-2 cc-input text-[12px]"
-                    >
-                      <option value="news_rss">News RSS (max 3 in V1)</option>
-                      <option value="official_rss">Official Source (NISR / BNR)</option>
-                      <option value="youtube_api">YouTube Data API v3 (URL, @handle, or UC...)</option>
-                      <option value="youtube_atom">YouTube Channel (Legacy Atom -&gt; API)</option>
-                      <option value="x_api">X (Twitter) API v2 (@handle or x.com URL)</option>
-                    </select>
-                  </label>
-                </div>
-
-                {feedKind === 'x_api' ? (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      Official X @handle, profile URL, or numeric user ID
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={feedUrl}
-                      onChange={(e) => setFeedUrl(e.target.value)}
-                      placeholder="@CentralBankRw or https://x.com/CentralBankRw"
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                ) : feedKind === 'youtube_api' || feedKind === 'youtube_atom' ? (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      YouTube Channel URL, @handle, or Channel ID
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={feedUrl}
-                      onChange={(e) => setFeedUrl(e.target.value)}
-                      placeholder="https://www.youtube.com/@IsangoStar or UCt6xcbKhUohgLai1kTIfxyA"
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                ) : (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">HTTPS Feed URL</span>
-                    <input
-                      type="url"
-                      required
-                      value={feedUrl}
-                      onChange={(e) => setFeedUrl(e.target.value)}
-                      placeholder="https://statistics.gov.rw/rss.xml"
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      {feedKind === 'youtube_api' || feedKind === 'youtube_atom' || feedKind === 'x_api'
-                        ? 'Publisher (optional)'
-                        : 'Publisher'}
-                    </span>
-                    <input
-                      type="text"
-                      required={
-                        feedKind !== 'youtube_api' &&
-                        feedKind !== 'youtube_atom' &&
-                        feedKind !== 'x_api'
-                      }
-                      value={feedPublisher}
-                      onChange={(e) => setFeedPublisher(e.target.value)}
-                      placeholder={
-                        feedKind === 'x_api'
-                          ? 'Auto from X'
-                          : feedKind === 'youtube_api'
-                            ? 'Auto from YouTube'
-                            : 'NISR'
-                      }
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">Category</span>
-                    <select
-                      value={feedCategory}
-                      onChange={(e) => setFeedCategory(e.target.value)}
-                      className="w-full h-8.5 px-2 cc-input text-[12px]"
-                    >
-                      {EXCHANGE_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">Language</span>
-                    <select
-                      value={feedLanguage}
-                      onChange={(e) => setFeedLanguage(e.target.value as 'en' | 'fr' | 'rw')}
-                      className="w-full h-8.5 px-2 cc-input text-[12px]"
-                    >
-                      <option value="en">EN</option>
-                      <option value="fr">FR</option>
-                      <option value="rw">RW</option>
-                    </select>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      Poll interval sec (0 = Manual)
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={86400}
-                      step={60}
-                      value={feedPollInterval}
-                      onChange={(e) => setFeedPollInterval(e.target.value)}
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      {feedKind === 'x_api' ? 'Max posts / poll' : 'Max items / poll'}
-                    </span>
-                    <input
-                      type="number"
-                      min={feedKind === 'x_api' ? 5 : 1}
-                      max={feedKind === 'x_api' ? 100 : 50}
-                      value={feedMaxResults}
-                      onChange={(e) => setFeedMaxResults(e.target.value)}
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      Daily request limit
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={feedRequestLimit}
-                      onChange={(e) => setFeedRequestLimit(e.target.value)}
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                </div>
-
-                {(feedKind === 'youtube_api' || feedKind === 'youtube_atom' || feedKind === 'x_api') && (
-                  <label className="block space-y-1">
-                    <span className="text-[11px] font-medium text-[var(--cc-muted)]">
-                      {feedKind === 'x_api' ? 'Custom X Bearer Token (optional)' : 'Custom YouTube API Key (optional)'}
-                    </span>
-                    <input
-                      type="password"
-                      value={feedApiKey}
-                      onChange={(e) => setFeedApiKey(e.target.value)}
-                      placeholder="Leave blank to use .env server key"
-                      className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
-                    />
-                  </label>
-                )}
-
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--cc-muted)]">Attribution / License</span>
-                  <input
-                    type="text"
-                    value={feedLicense}
-                    onChange={(e) => setFeedLicense(e.target.value)}
-                    placeholder="Official YouTube Data API v3 / CC BY 4.0"
-                    className="w-full h-8.5 px-2.5 cc-input text-[12px]"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-[11px] font-medium text-[var(--cc-muted)]">Audit reason</span>
-                  <input
-                    type="text"
-                    required
-                    value={feedReason}
-                    onChange={(e) => setFeedReason(e.target.value)}
-                    className="w-full h-8.5 px-2.5 cc-input text-[12px]"
-                  />
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={busyAction}
-                  className="h-8.5 px-3.5 cc-btn-primary text-[12px] cursor-pointer disabled:opacity-50"
-                >
-                  Save allowlisted feed
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
-      ) : (
+        );
+      })() : (
         /* Editorial Queue: 3-Pane Split Inspector */
         <div className="space-y-3">
           {/* Bucket Filters */}
@@ -2303,7 +2719,7 @@ export function DiscoveryWorkspace({
                         onClick={() => setSelectedClusterId(item.id)}
                         className={`w-full text-left px-4 py-3 cursor-pointer cc-transition ${
                           selected
-                            ? 'bg-[var(--cc-accent-bg)] border-l-2 border-l-[var(--cc-primary)]'
+                            ? 'bg-[var(--cc-accent-bg)] ring-1 ring-inset ring-[var(--cc-primary)]/30'
                             : 'hover:bg-[var(--cc-surface-hover)]'
                         }`}
                       >
@@ -2469,7 +2885,7 @@ export function DiscoveryWorkspace({
 
                         <div className="text-[13px] font-semibold text-[var(--cc-ink)]">{ci.title}</div>
 
-                        {ci.item_type === 'youtube_video' && (
+                        {ci.item_type === 'youtube_video' ? (
                           <div className="overflow-hidden rounded-[6px] border border-[var(--cc-border)] bg-[var(--cc-surface)]">
                             {ci.thumbnail_url && !thumbBroken ? (
                               <img
@@ -2486,6 +2902,34 @@ export function DiscoveryWorkspace({
                                 <Film className="h-5 w-5" />
                                 <span className="text-[11px]">
                                   Official YouTube video ID: {ci.external_id ?? 'N/A'}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ) : ci.item_type === 'article' && (
+                          <div className="overflow-hidden rounded-[6px] border border-[var(--cc-border)] bg-[var(--cc-surface)]">
+                            {ci.thumbnail_url && !thumbBroken ? (
+                              <>
+                                <img
+                                  src={`/api/discovery/media/item/${encodeURIComponent(String(ci.id))}`}
+                                  alt={ci.title}
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenThumbs((prev) => ({ ...prev, [ci.id]: true }))
+                                  }
+                                  className="w-full h-36 object-cover"
+                                />
+                                <div className="px-2.5 py-1.5 text-[10.5px] text-[var(--cc-ok)] font-medium border-t border-[var(--cc-border)]">
+                                  Article image available
+                                </div>
+                              </>
+                            ) : (
+                              <div className="px-3 py-2 text-[11px] text-[var(--cc-muted)] flex items-center gap-2">
+                                <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  {thumbBroken
+                                    ? 'Remote image unavailable — editorial placeholder active on Discover'
+                                    : 'No featured image — editorial placeholder active on Discover'}
                                 </span>
                               </div>
                             )}
@@ -3228,296 +3672,805 @@ export function DiscoveryWorkspace({
         }}
       />
 
-      {/* Source Details, Masked Config, Run History & Full Edit Modal */}
+      {/* Guided Source-Type-Aware Add Source Modal */}
       <ModalShell
-        open={sourceDetailOpen}
-        title={sourceDetail ? `Source #${sourceDetail.id} — ${sourceDetail.name}` : 'Source details'}
-        maxWidthClass="max-w-[780px]"
-        onClose={() => setSourceDetailOpen(false)}
+        open={addSourceOpen}
+        title={addSourceStep === 'type' ? 'Add Discovery source' : `Add ${SOURCE_TYPE_CARDS.find((c) => c.kind === (feedKind === 'youtube_atom' ? 'youtube_api' : feedKind))?.title ?? 'source'}`}
+        maxWidthClass="max-w-[640px]"
+        onClose={() => {
+          setAddSourceOpen(false);
+          setAddSourceStep('type');
+        }}
       >
-        {sourceDetailLoading || !sourceDetail ? (
-          <div className="p-6 text-center text-[12px] text-[var(--cc-muted)]">Loading source details…</div>
+        {addSourceStep === 'type' ? (
+          <div className="space-y-4">
+            <p className="text-[12.5px] text-[var(--cc-muted)]">
+              Choose an integration type. Only relevant settings will be shown in the next step.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="add-source-type-grid">
+              {SOURCE_TYPE_CARDS.map((card) => {
+                const CardIcon = card.Icon;
+                const selected = (feedKind === 'youtube_atom' ? 'youtube_api' : feedKind) === card.kind;
+                return (
+                  <button
+                    key={card.kind}
+                    type="button"
+                    data-testid={`add-source-type-${card.kind}`}
+                    onClick={() => {
+                      setFeedKind(card.kind);
+                      setAddSourceStep('details');
+                    }}
+                    className={`rounded-[10px] border p-4 text-left cursor-pointer cc-transition flex flex-col gap-1.5 ${
+                      selected
+                        ? 'border-[var(--cc-primary)] bg-[var(--cc-accent-bg)]'
+                        : 'border-[var(--cc-border)] bg-[var(--cc-surface-subtle)] hover:border-[var(--cc-primary)]/60 hover:bg-[var(--cc-surface-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <CardIcon className="h-4 w-4 text-[var(--cc-primary)] shrink-0" />
+                      <span className="text-[13px] font-bold text-[var(--cc-ink)]">{card.title}</span>
+                    </div>
+                    <p className="text-[12px] text-[var(--cc-muted)]">{card.subtitle}</p>
+                    <p className="text-[11px] text-[var(--cc-subtle)] pt-1">{card.rule}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         ) : (
-          <div className="space-y-4 text-[12px]">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 cc-card-subtle p-3">
-              <div>
-                <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Health</div>
-                <div className={`font-semibold ${statusTextTone(sourceDetail.health)}`}>
-                  {humanizeStatus(sourceDetail.health)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Schedule</div>
-                <div className="cc-mono text-[var(--cc-ink)]">
-                  {sourceDetail.schedule_mode === 'manual'
-                    ? 'Manual'
-                    : sourceDetail.schedule_seconds
-                      ? `${Math.max(1, Math.round(sourceDetail.schedule_seconds / 60))}m`
-                      : 'Scheduled'}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Last success</div>
-                <div className="cc-mono text-[var(--cc-ink)]">{formatShortEpoch(sourceDetail.last_success)}</div>
-              </div>
-              <div>
-                <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Next run</div>
-                <div className="cc-mono text-[var(--cc-ink)]">
-                  {sourceDetail.next_run ? formatShortEpoch(sourceDetail.next_run) : '—'}
-                </div>
-              </div>
+          <form onSubmit={handleAddSourceSubmit} className="space-y-3.5" data-testid="add-source-details-form">
+            <button
+              type="button"
+              onClick={() => setAddSourceStep('type')}
+              className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--cc-muted)] hover:text-[var(--cc-ink)] cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Change source type</span>
+            </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">Source label *</span>
+                <input
+                  type="text"
+                  required
+                  value={feedName}
+                  onChange={(e) => setFeedName(e.target.value)}
+                  placeholder={
+                    feedKind === 'x_api'
+                      ? 'e.g. BNR Official'
+                      : feedKind === 'youtube_api' || feedKind === 'youtube_atom'
+                        ? 'e.g. Isango Star'
+                        : feedKind === 'official_rss'
+                          ? 'e.g. NISR Statistics Releases'
+                          : 'e.g. KT Press'
+                  }
+                  className="w-full h-9 px-3 cc-input text-[12px]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">
+                  {feedKind === 'youtube_api' || feedKind === 'youtube_atom' || feedKind === 'x_api'
+                    ? 'Publisher (optional)'
+                    : 'Publisher *'}
+                </span>
+                <input
+                  type="text"
+                  required={
+                    feedKind !== 'youtube_api' &&
+                    feedKind !== 'youtube_atom' &&
+                    feedKind !== 'x_api'
+                  }
+                  value={feedPublisher}
+                  onChange={(e) => setFeedPublisher(e.target.value)}
+                  placeholder={
+                    feedKind === 'x_api'
+                      ? 'Auto from X'
+                      : feedKind === 'youtube_api' || feedKind === 'youtube_atom'
+                        ? 'Auto from YouTube'
+                        : 'e.g. KT Press'
+                  }
+                  className="w-full h-9 px-3 cc-input text-[12px]"
+                />
+              </label>
             </div>
 
-            {sourceDetail.last_error && (
-              <StatusBanner tone="error">{sourceDetail.last_error}</StatusBanner>
-            )}
-            {sourceDetail.backoff_until && (
-              <StatusBanner tone="warn">
-                Error backoff active until {formatShortEpoch(sourceDetail.backoff_until)}.
-              </StatusBanner>
+            {feedKind === 'x_api' ? (
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">
+                  Official X @handle, profile URL, or numeric user ID *
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={feedUrl}
+                  onChange={(e) => setFeedUrl(e.target.value)}
+                  placeholder="@CentralBankRw or https://x.com/CentralBankRw"
+                  className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
+                />
+              </label>
+            ) : feedKind === 'youtube_api' || feedKind === 'youtube_atom' ? (
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">
+                  YouTube Channel URL, @handle, or Channel ID *
+                </span>
+                <input
+                  type="text"
+                  required
+                  value={feedUrl}
+                  onChange={(e) => setFeedUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/@IsangoStar or UC…"
+                  className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
+                />
+              </label>
+            ) : (
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">
+                  HTTPS Feed URL *
+                </span>
+                <input
+                  type="url"
+                  required
+                  value={feedUrl}
+                  onChange={(e) => setFeedUrl(e.target.value)}
+                  placeholder={
+                    feedKind === 'official_rss'
+                      ? 'https://statistics.gov.rw/rss.xml'
+                      : 'https://www.ktpress.rw/feed/'
+                  }
+                  className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
+                />
+              </label>
             )}
 
-            <form onSubmit={handleSaveSourceEdit} className="space-y-2.5 border-t border-[var(--cc-border)] pt-3">
-              <div className="text-[12px] font-bold text-[var(--cc-ink)]">Saved settings</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Source label</span>
-                  <input
-                    type="text"
-                    required
-                    disabled={!canAllowlist}
-                    value={editSrcName}
-                    onChange={(e) => setEditSrcName(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Feed URL / Channel / X handle</span>
-                  <input
-                    type="text"
-                    required
-                    disabled={!canAllowlist}
-                    value={editSrcAddress}
-                    onChange={(e) => setEditSrcAddress(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input cc-mono"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Publisher</span>
-                  <input
-                    type="text"
-                    disabled={!canAllowlist}
-                    value={editSrcPublisher}
-                    onChange={(e) => setEditSrcPublisher(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Category</span>
-                  <select
-                    disabled={!canAllowlist}
-                    value={editSrcCategory}
-                    onChange={(e) => setEditSrcCategory(e.target.value)}
-                    className="w-full h-8 px-2 cc-input"
-                  >
-                    {EXCHANGE_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Language</span>
-                  <select
-                    disabled={!canAllowlist}
-                    value={editSrcLang}
-                    onChange={(e) => setEditSrcLang(e.target.value as 'en' | 'fr' | 'rw')}
-                    className="w-full h-8 px-2 cc-input"
-                  >
-                    <option value="en">EN</option>
-                    <option value="fr">FR</option>
-                    <option value="rw">RW</option>
-                  </select>
-                </label>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Interval sec (0 = Manual, min 300)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={86400}
-                    disabled={!canAllowlist}
-                    value={editSrcPoll}
-                    onChange={(e) => setEditSrcPoll(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input cc-mono"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Daily request limit</span>
-                  <input
-                    type="number"
-                    min={1}
-                    disabled={!canAllowlist}
-                    value={editSrcLimit}
-                    onChange={(e) => setEditSrcLimit(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input cc-mono"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Max items / poll</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    disabled={!canAllowlist}
-                    value={editSrcMaxResults}
-                    onChange={(e) => setEditSrcMaxResults(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input cc-mono"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--cc-muted)]">Attribution / License</span>
-                  <input
-                    type="text"
-                    disabled={!canAllowlist}
-                    value={editSrcLicense}
-                    onChange={(e) => setEditSrcLicense(e.target.value)}
-                    className="w-full h-8 px-2.5 cc-input"
-                  />
-                </label>
-                {((sourceDetail.source_key || '').startsWith('youtube_data_api') ||
-                  (sourceDetail.source_key || '').startsWith('x_api') ||
-                  String(sourceDetail.config?.feed_kind || '') === 'youtube_api' ||
-                  String(sourceDetail.config?.feed_kind || '') === 'x_api') && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">Default category</span>
+                <select
+                  value={feedCategory}
+                  onChange={(e) => setFeedCategory(e.target.value)}
+                  className="w-full h-9 px-2.5 cc-input text-[12px]"
+                >
+                  {EXCHANGE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">Language</span>
+                <select
+                  value={feedLanguage}
+                  onChange={(e) => setFeedLanguage(e.target.value as 'en' | 'fr' | 'rw')}
+                  className="w-full h-9 px-2.5 cc-input text-[12px]"
+                >
+                  <option value="en">English (EN)</option>
+                  <option value="fr">Français (FR)</option>
+                  <option value="rw">Kinyarwanda (RW)</option>
+                </select>
+              </label>
+            </div>
+
+            {(feedKind === 'youtube_api' || feedKind === 'youtube_atom' || feedKind === 'x_api') && (
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--cc-muted)]">
+                  {feedKind === 'x_api' ? 'Custom X Bearer Token (optional)' : 'Custom YouTube API Key (optional)'}
+                </span>
+                <input
+                  type="password"
+                  value={feedApiKey}
+                  onChange={(e) => setFeedApiKey(e.target.value)}
+                  placeholder="Leave blank to use server .env key"
+                  className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
+                />
+              </label>
+            )}
+
+            {/* Collapsible Advanced Settings */}
+            <div className="rounded-[8px] border border-[var(--cc-border)] bg-[var(--cc-surface-subtle)]">
+              <button
+                type="button"
+                onClick={() => setAddAdvancedOpen((o) => !o)}
+                className="w-full px-3 py-2 flex items-center justify-between text-[12px] font-medium text-[var(--cc-muted)] hover:text-[var(--cc-ink)] cursor-pointer"
+              >
+                <span>Advanced schedule, quota &amp; license</span>
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${addAdvancedOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {addAdvancedOpen && (
+                <div className="px-3 pb-3 pt-1 space-y-2.5 border-t border-[var(--cc-border)]">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--cc-muted)]">Poll sec (0 = Manual)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={86400}
+                        step={60}
+                        value={feedPollInterval}
+                        onChange={(e) => setFeedPollInterval(e.target.value)}
+                        className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--cc-muted)]">
+                        {feedKind === 'x_api' ? 'Max posts / poll' : 'Max items / poll'}
+                      </span>
+                      <input
+                        type="number"
+                        min={feedKind === 'x_api' ? 5 : 1}
+                        max={feedKind === 'x_api' ? 100 : 50}
+                        value={feedMaxResults}
+                        onChange={(e) => setFeedMaxResults(e.target.value)}
+                        className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--cc-muted)]">Daily request limit</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={feedRequestLimit}
+                        onChange={(e) => setFeedRequestLimit(e.target.value)}
+                        className="w-full h-8.5 px-2.5 cc-input text-[12px] cc-mono"
+                      />
+                    </label>
+                  </div>
                   <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--cc-muted)]">
-                      API Key / Bearer Token{' '}
-                      {Boolean(sourceDetail.config?.has_custom_secret) ? '(Saved — blank keeps current)' : '(Optional)'}
-                    </span>
+                    <span className="text-[11px] text-[var(--cc-muted)]">Attribution / License</span>
                     <input
-                      type="password"
-                      disabled={!canAllowlist || editSrcClearSecret}
-                      value={editSrcApiKey}
-                      onChange={(e) => setEditSrcApiKey(e.target.value)}
+                      type="text"
+                      value={feedLicense}
+                      onChange={(e) => setFeedLicense(e.target.value)}
                       placeholder={
-                        Boolean(sourceDetail.config?.has_custom_secret)
-                          ? '******** (leave blank to keep)'
-                          : 'Leave blank to use .env key'
+                        feedKind === 'official_rss'
+                          ? 'CC BY 4.0'
+                          : feedKind === 'youtube_api'
+                            ? 'Official YouTube Data API v3'
+                            : 'Editorial attribution'
                       }
-                      className="w-full h-8 px-2.5 cc-input cc-mono"
+                      className="w-full h-8.5 px-2.5 cc-input text-[12px]"
                     />
-                  </label>
-                )}
-              </div>
-              {Boolean(sourceDetail.config?.has_custom_secret) && canAllowlist && (
-                <label className="inline-flex items-center gap-2 text-[11px] text-[var(--cc-muted)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editSrcClearSecret}
-                    onChange={(e) => setEditSrcClearSecret(e.target.checked)}
-                  />
-                  Remove saved per-source custom secret (revert to server .env key)
-                </label>
-              )}
-              {((sourceDetail.source_key || '').startsWith('x_api') ||
-                String(sourceDetail.config?.feed_kind || '') === 'x_api') && (
-                <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--cc-muted)]">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={!canAllowlist}
-                      checked={editSrcReplies}
-                      onChange={(e) => setEditSrcReplies(e.target.checked)}
-                    />
-                    Include replies
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={!canAllowlist}
-                      checked={editSrcRetweets}
-                      onChange={(e) => setEditSrcRetweets(e.target.checked)}
-                    />
-                    Include retweets
                   </label>
                 </div>
               )}
-              {canAllowlist && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <input
-                    type="text"
-                    required
-                    value={editSrcReason}
-                    onChange={(e) => setEditSrcReason(e.target.value)}
-                    placeholder="Audit reason…"
-                    className="flex-1 min-w-[200px] h-8 px-2.5 cc-input text-[11px]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busyAction}
-                    className="h-8 px-3.5 cc-btn-primary text-[12px] cursor-pointer disabled:opacity-50"
-                  >
-                    Save changes
-                  </button>
-                </div>
-              )}
-            </form>
+            </div>
 
-            {/* Run history table */}
-            <div className="border-t border-[var(--cc-border)] pt-3 space-y-2">
-              <div className="text-[12px] font-bold text-[var(--cc-ink)]">
-                Recent run history ({sourceRunsHistory.length})
-              </div>
-              {sourceRunsHistory.length === 0 ? (
-                <div className="text-[11px] text-[var(--cc-muted)]">No sync runs recorded yet for this source.</div>
-              ) : (
-                <div className="overflow-x-auto max-h-52 border border-[var(--cc-border)] rounded">
-                  <table className="w-full text-left border-collapse text-[11px]">
-                    <thead>
-                      <tr className="cc-table-head font-semibold">
-                        <th className="px-2.5 py-1.5">Run</th>
-                        <th className="px-2.5 py-1.5">Job</th>
-                        <th className="px-2.5 py-1.5">Outcome</th>
-                        <th className="px-2.5 py-1.5 text-right">HTTP</th>
-                        <th className="px-2.5 py-1.5 text-right">Items</th>
-                        <th className="px-2.5 py-1.5">Error</th>
-                        <th className="px-2.5 py-1.5">Started</th>
-                      </tr>
-                    </thead>
-                    <tbody className="cc-table-body">
-                      {sourceRunsHistory.map((r) => (
-                        <tr key={r.id} className="cc-table-row">
-                          <td className="px-2.5 py-1.5 cc-mono text-[var(--cc-subtle)]">#{r.id}</td>
-                          <td className="px-2.5 py-1.5 cc-mono">{r.job_type}</td>
-                          <td className={`px-2.5 py-1.5 font-medium ${statusTextTone(r.outcome ?? '')}`}>
-                            {humanizeStatus(r.outcome)}
-                          </td>
-                          <td className="px-2.5 py-1.5 text-right cc-mono">{r.http_status ?? '—'}</td>
-                          <td className="px-2.5 py-1.5 text-right cc-mono">
-                            {r.records_changed ?? r.records_written ?? 0}
-                          </td>
-                          <td className="px-2.5 py-1.5 text-[var(--cc-critical)] max-w-[180px] truncate">
-                            {r.error || '—'}
-                          </td>
-                          <td className="px-2.5 py-1.5 cc-mono text-[var(--cc-subtle)] whitespace-nowrap">
-                            {formatShortEpoch(r.started ?? r.created)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--cc-muted)]">Audit reason *</span>
+              <input
+                type="text"
+                required
+                value={feedReason}
+                onChange={(e) => setFeedReason(e.target.value)}
+                className="w-full h-9 px-3 cc-input text-[12px]"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--cc-border)]">
+              <button
+                type="button"
+                onClick={() => setAddSourceOpen(false)}
+                className="h-9 px-3.5 cc-btn-secondary text-[12px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busyAction}
+                data-testid="add-source-submit-btn"
+                className="h-9 px-4 cc-btn-primary text-[12px] cursor-pointer disabled:opacity-50"
+              >
+                {busyAction ? 'Saving…' : 'Save source'}
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalShell>
+
+      {/* Contextual Source Detail & Edit Slide-over Drawer */}
+      {sourceDetailOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end cc-glass-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Source details"
+          data-testid="source-detail-drawer"
+          onClick={() => setSourceDetailOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-full w-full max-w-[600px] flex-col bg-[var(--cc-surface)] border-l border-[var(--cc-border)] shadow-2xl motion-reduce:transition-none"
+          >
+            {/* Sticky Drawer Header */}
+            <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-[var(--cc-border)]">
+              <div className="flex items-center gap-3 min-w-0">
+                {sourceDetail && (
+                  <SourceLogo
+                    name={String(sourceDetail.config?.publisher_name || sourceDetail.name)}
+                    logoUrl={sourceDetail.logo_proxy_url || sourceDetail.logo_url}
+                    sourceId={sourceDetail.id}
+                    size="md"
+                    shape="rounded"
+                    className="shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <h2 className="truncate text-[15px] font-bold text-[var(--cc-ink)]">
+                    {sourceDetail ? sourceDetail.name : 'Source details'}
+                  </h2>
+                  {sourceDetail && (() => {
+                    const st = deriveSourceState(sourceDetail);
+                    const { label, tone, Icon } = sourceStateMeta(st);
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--cc-muted)] mt-0.5">
+                        <span className="cc-mono">#{sourceDetail.id}</span>
+                        <span>·</span>
+                        <span>{sourceTypeLabel(sourceDetail)}</span>
+                        <span>·</span>
+                        <span className={`inline-flex items-center gap-1 font-semibold ${tone}`}>
+                          <Icon className="h-3 w-3" />
+                          {label}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSourceDetailOpen(false)}
+                aria-label="Close source details"
+                data-testid="source-drawer-close"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-[var(--cc-muted)] hover:bg-[var(--cc-surface-subtle)] hover:text-[var(--cc-ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5 text-[12px]">
+              {sourceDetailLoading || !sourceDetail ? (
+                <div className="py-12 text-center text-[12px] text-[var(--cc-muted)]">
+                  Loading source details…
+                </div>
+              ) : (
+                <>
+                  {/* Quick Operational Actions */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => void handleTestSource(sourceDetail.id)}
+                      className="h-8.5 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      Test connection
+                    </button>
+                    {canReview && !sourceDetail.archived && (
+                      <button
+                        type="button"
+                        disabled={busyAction || !sourceDetail.enabled}
+                        onClick={() => void handleIngestSource(sourceDetail.id)}
+                        className="h-8.5 px-3 cc-btn-primary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Refresh now
+                      </button>
+                    )}
+                    {canAllowlist && !sourceDetail.archived && (
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={async () => {
+                          await handleToggleSourceEnabled(sourceDetail);
+                          await openSourceDetail(sourceDetail.id);
+                        }}
+                        className="h-8.5 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {sourceDetail.enabled ? (
+                          <>
+                            <PauseCircle className="h-3.5 w-3.5" />
+                            Pause
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                            Resume
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {canAllowlist && (
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={async () => {
+                          await handleArchiveOrRestoreSource(sourceDetail);
+                          await openSourceDetail(sourceDetail.id);
+                        }}
+                        className="h-8.5 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {sourceDetail.archived ? (
+                          <>
+                            <Undo2 className="h-3.5 w-3.5" />
+                            Restore
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="h-3.5 w-3.5" />
+                            Archive
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {canAllowlist && (
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void openDeleteSourcePreview(sourceDetail)}
+                        className="ml-auto h-8.5 px-3 cc-btn-secondary text-[12px] text-[var(--cc-critical)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Health & Schedule Summary */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 cc-card-subtle p-3.5">
+                    <div>
+                      <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Schedule</div>
+                      <div className="cc-mono font-semibold text-[var(--cc-ink)] mt-0.5">
+                        {sourceDetail.schedule_mode === 'manual'
+                          ? 'Manual'
+                          : sourceDetail.schedule_seconds
+                            ? `Every ${Math.max(1, Math.round(sourceDetail.schedule_seconds / 60))}m`
+                            : 'Scheduled'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Quota today</div>
+                      <div className="cc-mono font-semibold text-[var(--cc-ink)] mt-0.5 tabular-nums">
+                        {typeof sourceDetail.request_limit === 'number' && sourceDetail.request_limit > 0
+                          ? `${sourceDetail.requests_used_today ?? 0}/${sourceDetail.request_limit}`
+                          : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Last success</div>
+                      <div className="cc-mono font-semibold text-[var(--cc-ink)] mt-0.5">
+                        {sourceDetail.last_success ? formatShortEpoch(sourceDetail.last_success) : 'Never'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-[var(--cc-subtle)] uppercase">Next run</div>
+                      <div className="cc-mono font-semibold text-[var(--cc-ink)] mt-0.5">
+                        {sourceDetail.next_run ? formatShortEpoch(sourceDetail.next_run) : '—'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {sourceDetail.last_error && (
+                    <StatusBanner tone="error">{sourceDetail.last_error}</StatusBanner>
+                  )}
+                  {sourceDetail.backoff_until && sourceDetail.backoff_until > Date.now() / 1000 && (
+                    <StatusBanner tone="warn">
+                      Error backoff active until {formatShortEpoch(sourceDetail.backoff_until)}.
+                    </StatusBanner>
+                  )}
+
+                  {/* Publisher / Channel Logo Upload & Preview */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--cc-border)] bg-[var(--cc-surface-subtle)] p-3.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <SourceLogo
+                        name={String(sourceDetail.config?.publisher_name || sourceDetail.name)}
+                        logoUrl={sourceDetail.logo_proxy_url || sourceDetail.logo_url}
+                        sourceId={sourceDetail.id}
+                        size="lg"
+                        shape="rounded"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-bold text-[var(--cc-ink)]">
+                          Publisher / Channel logo
+                        </div>
+                        <div className="text-[11px] text-[var(--cc-muted)]">
+                          {sourceDetail.logo_url
+                            ? 'Shown on Discover cards, stories, Watch & comments panel.'
+                            : 'Upload PNG, JPEG, WebP, or GIF (max 2 MB).'}
+                        </div>
+                      </div>
+                    </div>
+                    {canAllowlist && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={logoFileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={(e) => void handleSourceLogoFileChange(e)}
+                          className="hidden"
+                          data-testid="source-logo-file-input"
+                        />
+                        <button
+                          type="button"
+                          disabled={logoUploading}
+                          onClick={() => logoFileInputRef.current?.click()}
+                          data-testid="source-logo-upload-btn"
+                          className="h-8.5 px-3 cc-btn-secondary text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <Upload className="h-3.5 w-3.5" />
+                          {logoUploading
+                            ? 'Uploading…'
+                            : sourceDetail.logo_url
+                              ? 'Replace'
+                              : 'Upload'}
+                        </button>
+                        {sourceDetail.logo_url && (
+                          <button
+                            type="button"
+                            disabled={logoUploading}
+                            onClick={() => void handleRemoveSourceLogo()}
+                            data-testid="source-logo-remove-btn"
+                            className="h-8.5 px-2.5 cc-btn-secondary text-[11.5px] text-[var(--cc-critical)] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Settings Form */}
+                  <form onSubmit={handleSaveSourceEdit} className="space-y-3 border-t border-[var(--cc-border)] pt-4">
+                    <div className="text-[12.5px] font-bold text-[var(--cc-ink)]">Source settings</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Source label</span>
+                        <input
+                          type="text"
+                          required
+                          disabled={!canAllowlist}
+                          value={editSrcName}
+                          onChange={(e) => setEditSrcName(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">
+                          {sourceTypeKey(sourceDetail) === 'x_api'
+                            ? 'X @handle / URL'
+                            : sourceTypeKey(sourceDetail) === 'youtube'
+                              ? 'YouTube channel URL / ID'
+                              : 'HTTPS feed URL'}
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          disabled={!canAllowlist}
+                          value={editSrcAddress}
+                          onChange={(e) => setEditSrcAddress(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input cc-mono"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Publisher</span>
+                        <input
+                          type="text"
+                          disabled={!canAllowlist}
+                          value={editSrcPublisher}
+                          onChange={(e) => setEditSrcPublisher(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Category</span>
+                        <select
+                          disabled={!canAllowlist}
+                          value={editSrcCategory}
+                          onChange={(e) => setEditSrcCategory(e.target.value)}
+                          className="w-full h-8.5 px-2 cc-input"
+                        >
+                          {EXCHANGE_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Language</span>
+                        <select
+                          disabled={!canAllowlist}
+                          value={editSrcLang}
+                          onChange={(e) => setEditSrcLang(e.target.value as 'en' | 'fr' | 'rw')}
+                          className="w-full h-8.5 px-2 cc-input"
+                        >
+                          <option value="en">EN</option>
+                          <option value="fr">FR</option>
+                          <option value="rw">RW</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Poll sec (0 = Manual)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={86400}
+                          disabled={!canAllowlist}
+                          value={editSrcPoll}
+                          onChange={(e) => setEditSrcPoll(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input cc-mono"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Daily request limit</span>
+                        <input
+                          type="number"
+                          min={1}
+                          disabled={!canAllowlist}
+                          value={editSrcLimit}
+                          onChange={(e) => setEditSrcLimit(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input cc-mono"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Max items / poll</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          disabled={!canAllowlist}
+                          value={editSrcMaxResults}
+                          onChange={(e) => setEditSrcMaxResults(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input cc-mono"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--cc-muted)]">Attribution / License</span>
+                        <input
+                          type="text"
+                          disabled={!canAllowlist}
+                          value={editSrcLicense}
+                          onChange={(e) => setEditSrcLicense(e.target.value)}
+                          className="w-full h-8.5 px-2.5 cc-input"
+                        />
+                      </label>
+                      {(sourceTypeKey(sourceDetail) === 'youtube' || sourceTypeKey(sourceDetail) === 'x_api') && (
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[var(--cc-muted)]">
+                            API Key / Token{' '}
+                            {Boolean(sourceDetail.config?.has_custom_secret) ? '(Saved)' : '(Optional)'}
+                          </span>
+                          <input
+                            type="password"
+                            disabled={!canAllowlist || editSrcClearSecret}
+                            value={editSrcApiKey}
+                            onChange={(e) => setEditSrcApiKey(e.target.value)}
+                            placeholder={
+                              Boolean(sourceDetail.config?.has_custom_secret)
+                                ? 'Blank keeps current key'
+                                : 'Blank uses server .env key'
+                            }
+                            className="w-full h-8.5 px-2.5 cc-input cc-mono"
+                          />
+                        </label>
+                      )}
+                    </div>
+                    {Boolean(sourceDetail.config?.has_custom_secret) && canAllowlist && (
+                      <label className="inline-flex items-center gap-2 text-[11px] text-[var(--cc-muted)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editSrcClearSecret}
+                          onChange={(e) => setEditSrcClearSecret(e.target.checked)}
+                        />
+                        Remove saved per-source custom secret (revert to server .env key)
+                      </label>
+                    )}
+                    {sourceTypeKey(sourceDetail) === 'x_api' && (
+                      <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--cc-muted)]">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={!canAllowlist}
+                            checked={editSrcReplies}
+                            onChange={(e) => setEditSrcReplies(e.target.checked)}
+                          />
+                          Include replies
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={!canAllowlist}
+                            checked={editSrcRetweets}
+                            onChange={(e) => setEditSrcRetweets(e.target.checked)}
+                          />
+                          Include retweets
+                        </label>
+                      </div>
+                    )}
+                    {canAllowlist && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <input
+                          type="text"
+                          required
+                          value={editSrcReason}
+                          onChange={(e) => setEditSrcReason(e.target.value)}
+                          placeholder="Audit reason…"
+                          className="flex-1 min-w-[200px] h-8.5 px-2.5 cc-input text-[11.5px]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={busyAction}
+                          className="h-8.5 px-4 cc-btn-primary text-[12px] cursor-pointer disabled:opacity-50"
+                        >
+                          Save changes
+                        </button>
+                      </div>
+                    )}
+                  </form>
+
+                  {/* Run History */}
+                  <div className="border-t border-[var(--cc-border)] pt-4 space-y-2">
+                    <div className="text-[12.5px] font-bold text-[var(--cc-ink)]">
+                      Recent run history ({sourceRunsHistory.length})
+                    </div>
+                    {sourceRunsHistory.length === 0 ? (
+                      <div className="text-[11.5px] text-[var(--cc-muted)]">
+                        No sync runs recorded yet for this source.
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto max-h-60 border border-[var(--cc-border)] rounded-[8px]">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                          <thead>
+                            <tr className="cc-table-head font-semibold">
+                              <th className="px-2.5 py-2">Run</th>
+                              <th className="px-2.5 py-2">Outcome</th>
+                              <th className="px-2.5 py-2 text-right">HTTP</th>
+                              <th className="px-2.5 py-2 text-right">Items</th>
+                              <th className="px-2.5 py-2">Error</th>
+                              <th className="px-2.5 py-2">Started</th>
+                            </tr>
+                          </thead>
+                          <tbody className="cc-table-body">
+                            {sourceRunsHistory.map((r) => (
+                              <tr key={r.id} className="cc-table-row">
+                                <td className="px-2.5 py-1.5 cc-mono text-[var(--cc-subtle)]">#{r.id}</td>
+                                <td className={`px-2.5 py-1.5 font-medium whitespace-nowrap ${statusTextTone(r.outcome ?? '')}`}>
+                                  {humanizeStatus(r.outcome)}
+                                </td>
+                                <td className="px-2.5 py-1.5 text-right cc-mono">{r.http_status ?? '—'}</td>
+                                <td className="px-2.5 py-1.5 text-right cc-mono">
+                                  {r.records_changed ?? r.records_written ?? 0}
+                                </td>
+                                <td className="px-2.5 py-1.5 text-[var(--cc-critical)] max-w-[160px] truncate" title={r.error || undefined}>
+                                  {r.error || '—'}
+                                </td>
+                                <td className="px-2.5 py-1.5 cc-mono text-[var(--cc-subtle)] whitespace-nowrap">
+                                  {formatShortEpoch(r.started ?? r.created)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
             </div>
           </div>
-        )}
-      </ModalShell>
+        </div>
+      )}
 
       {/* Delete Source Impact Preview Modal */}
       <ModalShell

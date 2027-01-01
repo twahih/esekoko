@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
   Flag,
@@ -10,14 +10,15 @@ import {
   Share2,
 } from 'lucide-react';
 import type { Locale } from '../i18n';
+import { resolveClusterImageSrc, resolveClusterLogoSrc } from './mediaUrl';
 import { PredictionCard } from './PredictionCard';
+import { SourceLogo } from './SourceLogo';
 import { YouTubeEmbedPlayer } from './YouTubeEmbedPlayer';
 import {
   cleanPublisherLabel,
   formatFullRelativeTime,
   formatLanguageLabel,
   getDiscoveryCopy,
-  getPublisherInitials,
   isPredictionCardVisible,
   pickLocalizedText,
 } from './predictionMath';
@@ -34,6 +35,7 @@ export interface FeedItemCardProps {
   onActivateVideo?: (key: string) => void;
   dataSaver?: boolean;
   onOpenStory: (clusterId: string) => void;
+  onOpenComments?: (cluster: DiscoveryStoryCluster) => void;
   onOpenWatch?: (itemId?: string, videoId?: string, startSeconds?: number) => void;
   onToggleLike: (clusterId: number) => void | Promise<void>;
   onToggleSave: (clusterId: number) => void | Promise<void>;
@@ -52,20 +54,11 @@ export interface FeedItemCardProps {
   onVerifyPhone?: () => void;
 }
 
-const AVATAR_PALETTES = [
-  'bg-[#e8b85c] text-[#1a1405]',
-  'bg-[#3ee09c] text-[#052418]',
-  'bg-[#7db4ff] text-[#091c36]',
-  'bg-[#e69a8d] text-[#2a100c]',
-  'bg-[#b99eff] text-[#1c103b]',
-  'bg-[#84d9ba] text-[#07261c]',
-];
-
-const EDITORIAL_GRADIENTS = [
-  'from-[#0b4f3a] via-[#093d2d] to-[#06281e]',
-  'from-[#173552] via-[#11283e] to-[#0a1926]',
-  'from-[#3b2919] via-[#2b1e12] to-[#1a120a]',
-  'from-[#2d2042] via-[#201730] to-[#130d1d]',
+const EDITORIAL_ACCENTS = [
+  'from-[#0d3b2d] to-[#071f18]',
+  'from-[#132f3a] to-[#09181e]',
+  'from-[#263222] to-[#11180f]',
+  'from-[#1a2f2e] to-[#0a1615]',
 ];
 
 function hashIndex(seed: string, len: number): number {
@@ -92,6 +85,7 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
   onActivateVideo,
   dataSaver = false,
   onOpenStory,
+  onOpenComments,
   onOpenWatch,
   onToggleLike,
   onToggleSave,
@@ -120,35 +114,41 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
     [cluster.items]
   );
 
-  const imageUrl = useMemo(() => {
-    const candidate =
-      primaryItem?.thumbnail_url ||
-      cluster.items?.find((it) => it.thumbnail_url)?.thumbnail_url ||
-      null;
-    if (!candidate || !/^https:\/\//i.test(candidate)) return null;
-    return candidate;
-  }, [cluster.items, primaryItem]);
+  const imageUrl = useMemo(() => resolveClusterImageSrc(cluster), [cluster]);
+  const publisherLogoUrl = useMemo(() => resolveClusterLogoSrc(cluster), [cluster]);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
 
   const rawPublisher =
     primaryItem?.publisher_name || cluster.publishers?.[0] || copy.publisherFallback;
   const publisherName = cleanPublisherLabel(rawPublisher, primaryItem?.item_type);
-  const initials = getPublisherInitials(publisherName);
-  const avatarTone = AVATAR_PALETTES[hashIndex(publisherName, AVATAR_PALETTES.length)];
   const editorialGradient =
-    EDITORIAL_GRADIENTS[hashIndex(`${cluster.id}-${publisherName}`, EDITORIAL_GRADIENTS.length)];
+    EDITORIAL_ACCENTS[hashIndex(`${cluster.id}-${publisherName}`, EDITORIAL_ACCENTS.length)];
 
   const relativeTime = formatFullRelativeTime(cluster.published_at || cluster.last_updated_at, locale);
   const langLabel = formatLanguageLabel(primaryItem?.language || locale, locale);
   const isVideo = Boolean(ytItem);
   const isOfficial = primaryItem?.item_type === 'official_data';
+  const multiSourceCount = Number(cluster.source_count || 0);
 
-  // Clean unboxed single-line subline matching prototype ("YouTube, 3 hours ago, Kinyarwanda")
+  // Clean unboxed single-line subline (no YouTube label on non-video articles)
   const sublineParts = [
     ...(isVideo ? ['YouTube'] : []),
     ...(relativeTime ? [relativeTime] : []),
     langLabel,
+    ...(multiSourceCount > 1
+      ? [
+          locale === 'fr'
+            ? `${multiSourceCount} sources`
+            : locale === 'rw'
+              ? `amasoko ${multiSourceCount}`
+              : `${multiSourceCount} sources`,
+        ]
+      : []),
   ];
-  const subline = sublineParts.join(', ');
+  const subline = sublineParts.join(' · ');
 
   const title = pickLocalizedText(locale, cluster.title_en, cluster.title_fr, cluster.title_rw);
   const rawSummary = pickLocalizedText(
@@ -211,15 +211,15 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
       className="overflow-hidden rounded-[16px] border border-[var(--line)] bg-[var(--surface)]"
       data-testid={`story-card-${cluster.id}`}
     >
-      {/* Header: circular initials avatar + publisher name + unboxed single-line subline */}
+      {/* Header: real publisher/channel logo with automatic monogram fallback */}
       <header className="flex items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div
-            aria-hidden="true"
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold tracking-tight ${avatarTone}`}
-          >
-            {initials}
-          </div>
+          <SourceLogo
+            name={publisherName}
+            logoUrl={publisherLogoUrl}
+            sourceId={primaryItem?.data_source_id}
+            size="md"
+          />
           <div className="min-w-0">
             <p className="truncate text-[15px] font-extrabold leading-tight text-[var(--text)]">
               {publisherName}
@@ -258,7 +258,7 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
         </div>
       </header>
 
-      {/* Media Slot: full-bleed 16:9 playable video OR image / tasteful editorial fallback */}
+      {/* Media Slot: full-bleed 16:9 video OR real article image; compact editorial strip when no image */}
       {ytItem ? (
         <YouTubeEmbedPlayer
           videoId={ytItem.youtube_video_id}
@@ -266,7 +266,7 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
           channelName={publisherName}
           canonicalUrl={ytItem.canonical_url}
           durationSeconds={ytItem.duration_seconds}
-          thumbnailUrl={ytItem.thumbnail_url}
+          thumbnailUrl={ytItem.thumbnail_proxy_url || ytItem.thumbnail_url}
           locale={locale}
           embeddable={ytItem.embeddable !== false}
           dataSaver={dataSaver}
@@ -285,36 +285,92 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
           }
           testId={`feed-yt-player-${cluster.id}`}
         />
+      ) : imageUrl && !imgFailed && !dataSaver ? (
+        <button
+          type="button"
+          onClick={() => onOpenStory(String(cluster.id))}
+          aria-label={`${copy.openStory}: ${title}`}
+          className="group relative block aspect-video w-full overflow-hidden bg-[var(--field)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset"
+        >
+          <img
+            src={imageUrl}
+            alt={title}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
+          />
+        </button>
+      ) : isOfficial ? (
+        <button
+          type="button"
+          onClick={() => onOpenStory(String(cluster.id))}
+          aria-label={`${copy.openStory}: ${title}`}
+          className={`flex aspect-video w-full flex-col items-center justify-center gap-3 border-y border-[var(--line)]/60 bg-gradient-to-br ${editorialGradient} px-6 text-center text-white/95 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset`}
+          data-testid={`editorial-placeholder-${cluster.id}`}
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10 shadow-sm">
+            {publisherLogoUrl ? (
+              <SourceLogo
+                name={publisherName}
+                logoUrl={publisherLogoUrl}
+                sourceId={primaryItem?.data_source_id}
+                size="md"
+              />
+            ) : (
+              <Landmark className="h-6 w-6 text-[#2EE6A6]" />
+            )}
+          </div>
+          <div className="space-y-0.5">
+            <p className="text-[13px] font-extrabold tracking-tight text-white">
+              {publisherName}
+            </p>
+            <p className="text-[11px] font-medium text-white/70">
+              {copy.officialDataBadge}
+            </p>
+          </div>
+        </button>
+      ) : dataSaver && imageUrl ? (
+        <div className="mx-4 mt-1 flex items-center gap-2 border-t border-[var(--line)]/50 pt-2 text-[11.5px] font-medium text-[var(--muted)]">
+          <span>{copy.dataSaver}</span>
+        </div>
       ) : (
         <button
           type="button"
           onClick={() => onOpenStory(String(cluster.id))}
           aria-label={`${copy.openStory}: ${title}`}
-          className="relative block aspect-video w-full overflow-hidden bg-[var(--field)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset"
+          data-testid={`editorial-placeholder-${cluster.id}`}
+          className={`group relative flex aspect-video w-full flex-col items-center justify-center gap-3 overflow-hidden border-y border-[var(--line)]/60 bg-gradient-to-br ${editorialGradient} px-6 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset`}
         >
-          {imageUrl && !imgFailed && !dataSaver ? (
-            <img
-              src={imageUrl}
-              alt={title}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div
-              className={`flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-br ${editorialGradient} px-6 text-center text-white/90`}
-            >
-              {isOfficial ? (
-                <Landmark className="h-8 w-8 opacity-80" />
-              ) : (
-                <Newspaper className="h-8 w-8 opacity-80" />
-              )}
-              <span className="max-w-xs text-xs font-semibold tracking-wide text-white/80">
-                {publisherName}
-              </span>
-            </div>
-          )}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-[0.07]"
+            style={{
+              backgroundImage:
+                'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
+              backgroundSize: '28px 28px',
+            }}
+          />
+          <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10 shadow-sm transition-transform duration-300 group-hover:scale-[1.04]">
+            {publisherLogoUrl ? (
+              <SourceLogo
+                name={publisherName}
+                logoUrl={publisherLogoUrl}
+                sourceId={primaryItem?.data_source_id}
+                size="md"
+              />
+            ) : (
+              <Newspaper className="h-6 w-6 text-[#2EE6A6]" />
+            )}
+          </div>
+          <div className="relative z-10 space-y-0.5">
+            <p className="text-[13.5px] font-extrabold tracking-tight text-white">
+              {publisherName}
+            </p>
+            <p className="text-[11px] font-medium text-white/65">
+              {cluster.category || 'News'}
+            </p>
+          </div>
         </button>
       )}
 
@@ -435,9 +491,10 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
 
         <button
           type="button"
-          onClick={() => onOpenStory(String(cluster.id))}
+          onClick={() => (onOpenComments ? onOpenComments(cluster) : onOpenStory(String(cluster.id)))}
           data-testid={`story-comment-${cluster.id}`}
-          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)] sm:flex-row sm:gap-1.5 sm:py-0 sm:text-[13px]"
+          aria-label={copy.comments}
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-bold text-[var(--text)] transition-colors hover:bg-[var(--field)] active:scale-[0.97] sm:flex-row sm:gap-1.5 sm:py-0 sm:text-[13px]"
         >
           <span className="inline-flex items-center gap-1">
             <MessageCircle className="h-4 w-4 shrink-0" />

@@ -98,36 +98,65 @@ def jaccard_similarity(tokens_a: set[str], tokens_b: set[str]) -> float:
     return (len(tokens_a & tokens_b) / union) if union > 0 else 0.0
 
 
-def match_entity_ids_for_text(con, text: str) -> list[int]:
-    """Deterministic word-boundary match against `entity_aliases` (zero AI)."""
-    lowered = f" {(text or '').lower()} "
-    if not lowered.strip():
-        return []
+def _load_alias_patterns(con) -> list[tuple[int, re.Pattern[str]]]:
     rows = con.execute(
         "SELECT DISTINCT entity_id, LOWER(alias) AS alias FROM entity_aliases"
     ).fetchall()
-    matched: list[int] = []
-    seen: set[int] = set()
+    patterns: list[tuple[int, re.Pattern[str]]] = []
     for row in rows:
         alias = (row["alias"] or "").strip()
         if len(alias) < 3:
             continue
-        pattern = rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])"
-        if re.search(pattern, lowered):
-            eid = int(row["entity_id"])
-            if eid not in seen:
-                seen.add(eid)
-                matched.append(eid)
-    return matched[:6]
+        compiled = re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])")
+        patterns.append((int(row["entity_id"]), compiled))
+    return patterns
+
+
+def _match_entity_ids_with_patterns(
+    patterns: list[tuple[int, re.Pattern[str]]],
+    text: str,
+) -> list[int]:
+    lowered = f" {(text or '').lower()} "
+    if not lowered.strip() or not patterns:
+        return []
+    matched: list[int] = []
+    seen: set[int] = set()
+    for eid, pattern in patterns:
+        if eid in seen:
+            continue
+        if pattern.search(lowered):
+            seen.add(eid)
+            matched.append(eid)
+            if len(matched) >= 6:
+                break
+    return matched
+
+
+def match_entity_ids_for_text(con, text: str) -> list[int]:
+    """Deterministic word-boundary match against `entity_aliases` (zero AI)."""
+    if not (text or "").strip():
+        return []
+    return _match_entity_ids_with_patterns(_load_alias_patterns(con), text)
+
+
+def _batch_cluster_entity_ids(con, cluster_ids: list[int]) -> dict[int, set[int]]:
+    ids = sorted({int(cid) for cid in cluster_ids})
+    if not ids:
+        return {}
+    result: dict[int, set[int]] = {cid: set() for cid in ids}
+    placeholders = ",".join("?" for _ in ids)
+    rows = con.execute(
+        f"SELECT source_id, target_id FROM content_links "
+        f"WHERE source_type='cluster' AND target_type='entity' AND source_id IN ({placeholders})",
+        tuple(ids),
+    ).fetchall()
+    for r in rows:
+        result.setdefault(int(r["source_id"]), set()).add(int(r["target_id"]))
+    return result
 
 
 def _cluster_entity_ids(con, cluster_id: int) -> set[int]:
-    rows = con.execute(
-        "SELECT target_id FROM content_links "
-        "WHERE source_type='cluster' AND source_id=? AND target_type='entity'",
-        (cluster_id,),
-    ).fetchall()
-    return {int(r["target_id"]) for r in rows}
+    return _batch_cluster_entity_ids(con, [int(cluster_id)]).get(int(cluster_id), set())
 
 
 def score_cluster_pair(
@@ -223,14 +252,22 @@ def find_best_cluster_match(
         "ORDER BY last_updated_at DESC, id DESC LIMIT 40",
         tuple(args),
     ).fetchall()
+    if not candidates:
+        return None
+
+    candidate_ids = [int(row["id"]) for row in candidates]
+    linked_entities = _batch_cluster_entity_ids(con, candidate_ids)
+    alias_patterns: list[tuple[int, re.Pattern[str]]] | None = None
+    if any(not linked_entities.get(cid) for cid in candidate_ids):
+        alias_patterns = _load_alias_patterns(con)
 
     best: dict[str, Any] | None = None
     for row in candidates:
         cid = int(row["id"])
         # Skip clusters containing exclusively manually-locked items if they came from a manual split
-        c_ents = _cluster_entity_ids(con, cid)
-        if not c_ents:
-            c_ents = set(match_entity_ids_for_text(con, row["title_en"] or ""))
+        c_ents = linked_entities.get(cid) or set()
+        if not c_ents and alias_patterns:
+            c_ents = set(_match_entity_ids_with_patterns(alias_patterns, row["title_en"] or ""))
         scored = score_cluster_pair(
             title_a=title,
             title_b=row["title_en"] or "",
@@ -304,9 +341,6 @@ def get_merge_candidates(con, cluster_id: int, *, limit: int = 12) -> list[dict[
     if not src:
         return []
     window = 7 * 24 * 3600.0
-    src_ents = _cluster_entity_ids(con, cluster_id)
-    if not src_ents:
-        src_ents = set(match_entity_ids_for_text(con, f"{src['title_en'] or ''} {src['summary_en'] or ''}"))
 
     rows = con.execute(
         "SELECT id, category, title_en, status, source_count, first_seen_at, last_updated_at "
@@ -318,12 +352,26 @@ def get_merge_candidates(con, cluster_id: int, *, limit: int = 12) -> list[dict[
         (cluster_id, float(src["first_seen_at"] or 0.0), window),
     ).fetchall()
 
+    all_ids = [int(cluster_id)] + [int(row["id"]) for row in rows]
+    linked_entities = _batch_cluster_entity_ids(con, all_ids)
+    need_aliases = any(not linked_entities.get(cid) for cid in all_ids)
+    alias_patterns = _load_alias_patterns(con) if need_aliases else []
+
+    src_ents = linked_entities.get(int(cluster_id)) or set()
+    if not src_ents and alias_patterns:
+        src_ents = set(
+            _match_entity_ids_with_patterns(
+                alias_patterns,
+                f"{src['title_en'] or ''} {src['summary_en'] or ''}",
+            )
+        )
+
     ranked: list[dict[str, Any]] = []
     for row in rows:
         cid = int(row["id"])
-        c_ents = _cluster_entity_ids(con, cid)
-        if not c_ents:
-            c_ents = set(match_entity_ids_for_text(con, row["title_en"] or ""))
+        c_ents = linked_entities.get(cid) or set()
+        if not c_ents and alias_patterns:
+            c_ents = set(_match_entity_ids_with_patterns(alias_patterns, row["title_en"] or ""))
         scored = score_cluster_pair(
             title_a=src["title_en"] or "",
             title_b=row["title_en"] or "",

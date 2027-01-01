@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from urllib.robotparser import RobotFileParser
 
-from .. import connectors, db, discovery_clustering, evidence
+from .. import connectors, db, discovery_clustering, discovery_media, evidence
 from . import runner
 
 SOURCE_KEY = "rss_atom"
@@ -54,6 +54,23 @@ OFFICIAL_CC_BY_HOSTS: dict[str, str] = {
 }
 
 _TAG_RE = re.compile(r"<[^>]+>")
+_IMG_SRC_RE = re.compile(
+    r"""<img[^>]+src\s*=\s*["']([^"']+)["']""",
+    re.IGNORECASE,
+)
+_IMG_TINY_RE = re.compile(
+    r"""(?:width|height)\s*=\s*["']?(?:0|1|2)["']?(?:\s|>|/)""",
+    re.IGNORECASE,
+)
+_TRACKING_IMG_RE = re.compile(
+    r"(?:1x1|pixel|spacer|beacon|feedburner|doubleclick|googlesyndication|analytics)",
+    re.IGNORECASE,
+)
+_NON_HERO_MEDIA_RE = re.compile(
+    r"(?:/uploads/authors?/|/authors?/|/avatars?/|/logos?/|/favicons?/|/icons?/|/sprites?/|/badges?/|watermark)",
+    re.IGNORECASE,
+)
+_IMAGE_EXT_RE = re.compile(r"\.(?:jpe?g|jfif|png|webp|avif|gif)(?:$|\?)", re.IGNORECASE)
 _WS_RE = re.compile(r"\s+")
 _XML_UNSAFE_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
@@ -216,12 +233,122 @@ def _child_text(elem: ET.Element, *names: str) -> str:
     return ""
 
 
+def _clean_media_url(raw_url: str | None) -> str | None:
+    cand = str(raw_url or "").strip()
+    if not cand:
+        return None
+    if cand.startswith("http://"):
+        cand = "https://" + cand[len("http://"):]
+    if not cand.startswith("https://"):
+        return None
+    if _TRACKING_IMG_RE.search(cand):
+        return None
+    if _NON_HERO_MEDIA_RE.search(cand):
+        return None
+    if cand.lower().split("?", 1)[0].endswith(".svg"):
+        return None
+    return cand[:1000]
+
+
+def _extract_img_from_html(raw_html: str | None) -> str | None:
+    text = str(raw_html or "")
+    if not text:
+        return None
+    for match in re.finditer(r"<img\b[^>]*>", text, re.IGNORECASE):
+        tag = match.group(0)
+        if _IMG_TINY_RE.search(tag):
+            continue
+        src_m = _IMG_SRC_RE.search(tag)
+        if src_m:
+            url = _clean_media_url(src_m.group(1))
+            if url:
+                return url
+    return None
+
+
+def _extract_entry_image(entry: ET.Element, raw_html_fallback: str = "") -> str | None:
+    """Extract the strongest article image URL from RSS/Atom entry elements."""
+    # 1. media:content / media:thumbnail / enclosure / itunes:image
+    media_content_url = None
+    media_thumb_url = None
+    enclosure_url = None
+    itunes_url = None
+    for child in entry:
+        lname = _local_name(child.tag)
+        if lname == "content":
+            c_url = _clean_media_url(child.attrib.get("url"))
+            c_type = (child.attrib.get("type") or "").lower()
+            c_med = (child.attrib.get("medium") or "").lower()
+            if c_url and (c_med == "image" or c_type.startswith("image/") or _IMAGE_EXT_RE.search(c_url)):
+                media_content_url = media_content_url or c_url
+        elif lname == "thumbnail":
+            t_url = _clean_media_url(child.attrib.get("url"))
+            if t_url:
+                media_thumb_url = media_thumb_url or t_url
+        elif lname == "group":
+            for gchild in child:
+                glname = _local_name(gchild.tag)
+                if glname == "thumbnail":
+                    t_url = _clean_media_url(gchild.attrib.get("url"))
+                    if t_url:
+                        media_thumb_url = media_thumb_url or t_url
+                elif glname == "content":
+                    c_url = _clean_media_url(gchild.attrib.get("url"))
+                    c_type = (gchild.attrib.get("type") or "").lower()
+                    c_med = (gchild.attrib.get("medium") or "").lower()
+                    if c_url and (c_med == "image" or c_type.startswith("image/") or _IMAGE_EXT_RE.search(c_url)):
+                        media_content_url = media_content_url or c_url
+        elif lname == "enclosure":
+            e_url = _clean_media_url(child.attrib.get("url"))
+            e_type = (child.attrib.get("type") or "").lower()
+            if e_url and (e_type.startswith("image/") or _IMAGE_EXT_RE.search(e_url)):
+                enclosure_url = enclosure_url or e_url
+        elif lname == "image":
+            i_url = _clean_media_url(child.attrib.get("href") or "".join(child.itertext()).strip())
+            if i_url:
+                itunes_url = itunes_url or i_url
+
+    for cand in (media_content_url, media_thumb_url, enclosure_url, itunes_url):
+        if cand:
+            return cand
+    return _extract_img_from_html(raw_html_fallback)
+
+
+def extract_feed_logo_url(raw_bytes: bytes) -> str | None:
+    """Safely extract feed-level publisher logo URL from RSS <image> or Atom <icon>/<logo>."""
+    if not raw_bytes or not raw_bytes.strip() or _XML_UNSAFE_RE.search(raw_bytes):
+        return None
+    try:
+        root = ET.fromstring(raw_bytes)
+    except ET.ParseError:
+        return None
+    root_name = _local_name(root.tag)
+    container = (root if root_name == "channel" else root.find("channel")) if (root_name == "rss" or root.find("channel") is not None) else root
+    if container is None:
+        return None
+    for child in container:
+        lname = _local_name(child.tag)
+        if lname == "image":
+            href = _clean_media_url(child.attrib.get("href"))
+            if href:
+                return href
+            nested = _clean_media_url(_child_text(child, "url"))
+            if nested:
+                return nested
+        elif lname in ("icon", "logo"):
+            txt = _clean_media_url("".join(child.itertext()).strip())
+            if txt:
+                return txt
+    return None
+
+
 def _resolve_attribution(
     *,
     publisher_name: str,
     feed_url: str,
     canonical_link: str,
     feed_kind: str,
+    item_type: str = "",
     attribution_license: str = "",
 ) -> str:
     host = (urlparse(canonical_link or feed_url).hostname or "").lower()
@@ -231,7 +358,7 @@ def _resolve_attribution(
         return f"{publisher_name} ({attribution_license.strip()})"
     if feed_kind == "official_rss":
         return f"{publisher_name} (CC BY 4.0)"
-    if feed_kind == "youtube_atom":
+    if feed_kind == "youtube_atom" or item_type == "youtube_video":
         return f"YouTube · {publisher_name}"
     return f"Source: {publisher_name}"
 
@@ -281,7 +408,9 @@ def parse_feed_xml(
             except RssAtomError:
                 continue
             raw_desc = _child_text(entry, "description", "summary", "encoded")
+            raw_html = _child_text(entry, "encoded", "content", "description", "summary")
             excerpt = sanitize_excerpt(raw_desc, EXCERPT_MAX_CHARS)
+            thumb_url = _extract_entry_image(entry, raw_html_fallback=raw_html)
             author = sanitize_excerpt(_child_text(entry, "author", "creator"), 120)
             pub_ts = _parse_timestamp(_child_text(entry, "pubdate", "date", "published", "updated"), ts)
             ext_id = _child_text(entry, "guid") or canon
@@ -301,12 +430,13 @@ def parse_feed_xml(
                     feed_url=feed_url,
                     canonical_link=canon,
                     feed_kind=feed_kind,
+                    item_type=item_type,
                     attribution_license=attribution_license,
                 ),
                 "author": author,
                 "channel_id": None,
                 "duration_seconds": None,
-                "thumbnail_url": None,
+                "thumbnail_url": thumb_url,
                 "published_at": pub_ts,
             })
         return items
@@ -352,24 +482,14 @@ def parse_feed_xml(
                 ext_id = _child_text(entry, "id") or canon
 
             author = ""
-            thumb_url = None
             raw_summary = _child_text(entry, "summary", "content")
             for child in entry:
                 lname = _local_name(child.tag)
                 if lname == "author":
                     author = sanitize_excerpt(_child_text(child, "name"), 120)
-                elif lname == "group":
-                    if not raw_summary:
-                        raw_summary = _child_text(child, "description")
-                    for gchild in child:
-                        if _local_name(gchild.tag) == "thumbnail":
-                            t_url = (gchild.attrib.get("url") or "").strip()
-                            if t_url.startswith("https://"):
-                                thumb_url = t_url
-                elif lname == "thumbnail" and not thumb_url:
-                    t_url = (child.attrib.get("url") or "").strip()
-                    if t_url.startswith("https://"):
-                        thumb_url = t_url
+                elif lname == "group" and not raw_summary:
+                    raw_summary = _child_text(child, "description")
+            thumb_url = _extract_entry_image(entry, raw_html_fallback=raw_summary)
 
             pub_ts = _parse_timestamp(_child_text(entry, "published", "updated"), ts)
             excerpt = sanitize_excerpt(raw_summary, EXCERPT_MAX_CHARS)
@@ -388,6 +508,7 @@ def parse_feed_xml(
                     feed_url=feed_url,
                     canonical_link=canon,
                     feed_kind="youtube_atom" if item_type == "youtube_video" else feed_kind,
+                    item_type=item_type,
                     attribution_license=attribution_license,
                 ),
                 "author": author,
@@ -499,19 +620,26 @@ def ingest_normalized_items(
 
         if item.get("item_type") in ("youtube_video", "x_post") and item.get("external_id"):
             existing = con.execute(
-                "SELECT id, cluster_id, deleted_upstream, COALESCE(withdrawn, 0) AS withdrawn, status "
+                "SELECT id, cluster_id, deleted_upstream, COALESCE(withdrawn, 0) AS withdrawn, status, thumbnail_url "
                 "FROM content_items "
                 "WHERE canonical_url=? OR content_hash=? OR (item_type=? AND external_id=?) LIMIT 1",
                 (item["canonical_url"], item["content_hash"], item["item_type"], item["external_id"]),
             ).fetchone()
         else:
             existing = con.execute(
-                "SELECT id, cluster_id, deleted_upstream, COALESCE(withdrawn, 0) AS withdrawn, status "
+                "SELECT id, cluster_id, deleted_upstream, COALESCE(withdrawn, 0) AS withdrawn, status, thumbnail_url "
                 "FROM content_items WHERE canonical_url=? OR content_hash=? LIMIT 1",
                 (item["canonical_url"], item["content_hash"]),
             ).fetchone()
         if existing:
             deduped_count += 1
+            existing_thumb = str(existing["thumbnail_url"] or "").strip()
+            incoming_thumb = str(item.get("thumbnail_url") or "").strip()
+            if not existing_thumb and incoming_thumb:
+                con.execute(
+                    "UPDATE content_items SET thumbnail_url=? WHERE id=?",
+                    (incoming_thumb, int(existing["id"])),
+                )
             if (
                 existing["cluster_id"] is not None
                 and not int(existing["withdrawn"] or 0)
@@ -673,7 +801,14 @@ def ingest_feed_bytes(
     )
     if max_items is not None and int(max_items) > 0:
         parsed_items = parsed_items[: int(max_items)]
-    return ingest_normalized_items(
+    feed_logo_url = extract_feed_logo_url(raw_bytes)
+    if data_source_id is not None and feed_logo_url:
+        con.execute(
+            "UPDATE data_sources SET logo_url=?, updated=? "
+            "WHERE id=? AND (logo_url IS NULL OR TRIM(logo_url)='')",
+            (feed_logo_url, ts, data_source_id),
+        )
+    res = ingest_normalized_items(
         con,
         parsed_items=parsed_items,
         feed_url=canon_feed,
@@ -689,6 +824,9 @@ def ingest_feed_bytes(
         http_status=http_status,
         now=ts,
     )
+    if feed_logo_url:
+        res["feed_logo_url"] = feed_logo_url
+    return res
 
 
 def fetch_and_ingest_feed(
@@ -755,6 +893,13 @@ def fetch_and_ingest_feed(
                 http_status=status,
                 requests_used=1,
             )
+    created_ids = result.get("created_item_ids") or []
+    if created_ids and fetcher is None:
+        try:
+            enrichment = discovery_media.enrich_items_missing_images(con, created_ids, max_items=6)
+            result["media_enrichment"] = enrichment
+        except Exception:
+            pass
     return result
 
 
@@ -806,6 +951,12 @@ def run_scheduled_poll(
             max_items=max_items,
             now=started,
         )
+    created_ids = result.get("created_item_ids") or []
+    if created_ids and fetcher is None:
+        try:
+            discovery_media.enrich_items_missing_images(con, created_ids, max_items=6)
+        except Exception:
+            pass
     return {
         "requests_used": 1,
         "records_changed": int(result.get("items_created") or 0),

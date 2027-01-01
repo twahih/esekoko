@@ -11,6 +11,7 @@ cost (`reserved`), so fills can never push a balance below zero.
 Every function here must be called inside `db.tx`.
 """
 import re
+import threading
 import time
 import datetime as dt
 
@@ -21,6 +22,56 @@ PAYOUT = 100
 MAX_QTY = 10_000
 MAX_OPEN_ORDERS = 100
 MAX_BOT_OPEN_ORDERS = 2_000
+
+_TABLE_COLS_LOCK = threading.Lock()
+_TABLE_COLS_CACHE: dict[tuple[str, str], frozenset[str]] = {}
+
+
+def clear_table_columns_cache(db_path: str | None = None) -> None:
+    """Clear cached table column metadata (globally or for a single DB path)."""
+    with _TABLE_COLS_LOCK:
+        if db_path is None:
+            _TABLE_COLS_CACHE.clear()
+            return
+        target = str(db_path)
+        for key in [k for k in _TABLE_COLS_CACHE if k[0] == target]:
+            _TABLE_COLS_CACHE.pop(key, None)
+
+
+def _table_columns(con, table: str) -> frozenset[str]:
+    """Return cached column names for `table` without repeating PRAGMA table_info on every order/fill."""
+    per_con = getattr(con, "_table_cols_cache", None)
+    if isinstance(per_con, dict) and table in per_con:
+        return per_con[table]
+    dialect = getattr(con, "dialect", "sqlite")
+    db_path = getattr(con, "_db_path", None)
+    cache_key: tuple[str, str] | None = None
+    if dialect == "postgres":
+        cache_key = ("postgres", table)
+    elif db_path and str(db_path) != ":memory:":
+        cache_key = (str(db_path), table)
+    if cache_key is not None:
+        with _TABLE_COLS_LOCK:
+            cached = _TABLE_COLS_CACHE.get(cache_key)
+        if cached is not None:
+            if isinstance(per_con, dict):
+                per_con[table] = cached
+            return cached
+    if dialect == "postgres":
+        rows = con.execute(
+            "SELECT column_name AS name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = ?",
+            (table,),
+        ).fetchall()
+    else:
+        rows = con.execute(f"PRAGMA table_info({table})").fetchall()
+    cols = frozenset(r["name"] for r in rows)
+    if cache_key is not None:
+        with _TABLE_COLS_LOCK:
+            _TABLE_COLS_CACHE[cache_key] = cols
+    if isinstance(per_con, dict):
+        per_con[table] = cols
+    return cols
 
 
 class TradeError(Exception):
@@ -182,7 +233,7 @@ def _take(con, user_id, market_id, side, price, qty, fee, ref):
         if rem_no == 0:
             no_cost = 0
             no_fee = 0
-    pos_cols = {r["name"] for r in con.execute("PRAGMA table_info(positions)").fetchall()}
+    pos_cols = _table_columns(con, "positions")
     if "yes_fee_total" in pos_cols and "no_fee_total" in pos_cols:
         con.execute(
             "INSERT INTO positions (user_id, market_id, yes, no, yes_cost_total, no_cost_total, yes_fee_total, no_fee_total) "
@@ -277,7 +328,7 @@ def place_order(con, user_id, market_id, side, price, qty, fee, time_in_force="g
     con.execute("UPDATE orders SET status='cancelled' WHERE user_id=? AND market_id=? AND side=? "
                 "AND status='open' AND price >= ?", (user_id, market_id, other(side), PAYOUT - price))
 
-    order_cols = {r["name"] for r in con.execute("PRAGMA table_info(orders)").fetchall()}
+    order_cols = _table_columns(con, "orders")
     if "time_in_force" in order_cols and "post_only" in order_cols:
         order_id = con.execute(
             "INSERT INTO orders (user_id, market_id, side, price, qty, remaining, time_in_force, post_only, created) "
@@ -660,7 +711,7 @@ def market_quote_allowed(con, market_id):
 
 
 def _record_mm_status(con, market_id, status, reason=""):
-    cols = {r["name"] for r in con.execute("PRAGMA table_info(market_makers)").fetchall()}
+    cols = _table_columns(con, "market_makers")
     if "last_status" not in cols:
         return
     con.execute(
@@ -671,7 +722,7 @@ def _record_mm_status(con, market_id, status, reason=""):
 
 def mutually_exclusive_sibling_bounds(con, market_id: int, fee: int) -> dict | None:
     """Compute fee-adjusted best YES/NO bid bounds from non-voided siblings in a mutually exclusive event."""
-    cols = {r["name"] for r in con.execute("PRAGMA table_info(markets)").fetchall()}
+    cols = _table_columns(con, "markets")
     if "event_id" not in cols:
         return None
     has_events = con.execute(

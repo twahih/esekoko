@@ -7,7 +7,7 @@ This module bridges SQLite-style idioms used across `app/main.py`, `app/control_
   1. `?` placeholders -> `%s` (outside single-quoted SQL literals)
   2. `INSERT OR IGNORE INTO ...` -> `INSERT INTO ... ON CONFLICT DO NOTHING`
   3. `PRAGMA table_info(<table>)` -> `information_schema.columns`
-  4. `BEGIN IMMEDIATE` -> `BEGIN` + `pg_advisory_xact_lock(...)`
+  4. `BEGIN IMMEDIATE` -> `BEGIN` (PostgreSQL uses MVCC + row-level `SELECT ... FOR UPDATE`)
   5. `INSERT` statements without `RETURNING` -> append `RETURNING id` for `lastrowid`
      when targeting tables that carry a serial `id` primary key
   6. Dict + positional row wrapper (`CompatRow`) matching `sqlite3.Row` semantics
@@ -27,9 +27,6 @@ try:
     from psycopg_pool import ConnectionPool  # type: ignore
 except ImportError:
     ConnectionPool = None
-
-# Transaction-scoped advisory lock key for serialising BEGIN IMMEDIATE equivalents on PG.
-_PG_WRITE_LOCK_KEY = 7_290_041_101
 
 _INSERT_OR_IGNORE_RE = re.compile(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", re.IGNORECASE)
 _PRAGMA_TABLE_INFO_RE = re.compile(
@@ -267,7 +264,7 @@ class PostgresConnectionAdapter:
 
         if upper == "BEGIN IMMEDIATE":
             with self._con.cursor() as cur:
-                cur.execute("SELECT pg_advisory_xact_lock(%s)", (_PG_WRITE_LOCK_KEY,))
+                cur.execute("BEGIN")
             self._in_tx = True
             return CursorResult([], rowcount=0)
 

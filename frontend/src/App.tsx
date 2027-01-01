@@ -2538,6 +2538,8 @@ export default function App() {
                 <TodayView
                   services={services}
                   locale={locale}
+                  currentUserId={state.user.id ? Number(state.user.id) || null : null}
+                  currentUserName={state.user.name || null}
                   tab={effectiveRoute.tab ?? 'for_you'}
                   selectedCategory={selectedCategory}
                   onChangeTab={(nextTab) => {
@@ -2618,6 +2620,8 @@ export default function App() {
                 services={services}
                 storyId={effectiveRoute.storyId}
                 locale={locale}
+                currentUserId={state.user.id ? Number(state.user.id) || null : null}
+                currentUserName={state.user.name || null}
                 requirePhoneVerification={
                   phoneVerificationEnabled && !Boolean(state.user.phoneVerified)
                 }
@@ -2708,6 +2712,8 @@ export default function App() {
                 key="discovery-following"
                 services={services}
                 locale={locale}
+                currentUserId={state.user.id ? Number(state.user.id) || null : null}
+                currentUserName={state.user.name || null}
                 onNotify={showToast}
                 onBackToToday={() => {
                   navigateWithScroll({ view: 'today', tab: todayTabRef.current }, { restoreScroll: true });

@@ -13,6 +13,7 @@ import {
 import type { ExchangeServices } from '../api/services';
 import { CATEGORY_OPTIONS, getCategoryLabel } from '../categoryConfig';
 import type { Locale } from '../i18n';
+import { CommentsBottomSheet } from './CommentsBottomSheet';
 import { EdgeSafeSwipe } from './EdgeSafeSwipe';
 import { FeedItemCard } from './FeedItemCard';
 import {
@@ -65,6 +66,8 @@ export interface TodayViewProps {
   requirePhoneVerification?: boolean;
   onVerifyPhone?: () => void;
   onNotify?: (msg: string) => void;
+  currentUserId?: number | null;
+  currentUserName?: string | null;
 }
 
 const TOPIC_PICKER_DISMISSED_KEY = 'esekoko_discovery_topic_picker_dismissed';
@@ -85,6 +88,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   requirePhoneVerification = false,
   onVerifyPhone,
   onNotify,
+  currentUserId = null,
+  currentUserName = null,
 }) => {
   const copy = getDiscoveryCopy(locale);
   const videoManager = useFeedVideoManager();
@@ -93,6 +98,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [activeCommentsCluster, setActiveCommentsCluster] =
+    useState<DiscoveryStoryCluster | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
   // Keep Today focused cleanly on curated ("for_you") & chronological ("latest") views.
@@ -529,6 +536,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     onActivateVideo={videoManager.activateVideo}
                     dataSaver={videoManager.dataSaver}
                     onOpenStory={(id) => onOpenStory(Number(id))}
+                    onOpenComments={(c) => setActiveCommentsCluster(c)}
                     onOpenWatch={onOpenWatch}
                     onToggleLike={handleToggleLike}
                     onToggleSave={handleToggleSave}
@@ -694,6 +702,21 @@ export const TodayView: React.FC<TodayViewProps> = ({
         initialSelected={feed?.followed_categories ?? []}
         onSave={handleSaveTopics}
         onSkip={handleSkipTopics}
+      />
+
+      <CommentsBottomSheet
+        open={Boolean(activeCommentsCluster)}
+        cluster={activeCommentsCluster}
+        services={services}
+        locale={locale}
+        currentUserId={currentUserId}
+        currentUserName={currentUserName}
+        onClose={() => setActiveCommentsCluster(null)}
+        onOpenStory={(id) => onOpenStory(id)}
+        onCommentCountChange={(clusterId, nextCount) => {
+          patchCluster(clusterId, (c) => ({ ...c, comments_count: nextCount }));
+        }}
+        onNotify={onNotify}
       />
     </EdgeSafeSwipe>
   );

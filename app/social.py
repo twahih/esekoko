@@ -293,6 +293,7 @@ def register_social_routes(app: Any, conn: Any, current: Any, admin_roles: Any, 
         target_id: str = Query(default="global"),
         author_id: int | None = Query(default=None),
         filter_mode: str = Query(default="all", alias="filter"),
+        sort: str = Query(default="newest"),
         limit: int = Query(default=40, ge=1, le=100),
         user=Depends(current),
         con=Depends(conn),
@@ -322,10 +323,15 @@ def register_social_routes(app: Any, conn: Any, current: Any, admin_roles: Any, 
                 where.append("p.target_type=? AND p.target_id=?")
                 params.extend([target_type, str(target_id)])
 
+        order_sql = (
+            "ORDER BY (SELECT COUNT(*) FROM social_likes lk WHERE lk.post_id=p.id) DESC, p.created DESC"
+            if sort == "top"
+            else "ORDER BY p.created DESC"
+        )
         rows = con.execute(
             f"SELECT p.*, u.name AS author_name FROM social_posts p "
             f"JOIN users u ON u.id=p.author_id "
-            f"WHERE {' AND '.join(where)} ORDER BY p.created DESC LIMIT ?",
+            f"WHERE {' AND '.join(where)} {order_sql} LIMIT ?",
             [*params, limit],
         ).fetchall()
         items = []
@@ -333,7 +339,8 @@ def register_social_routes(app: Any, conn: Any, current: Any, admin_roles: Any, 
             if row["author_id"] in blocked:
                 continue
             items.append(_serialize_post(con, row, viewer_id, include_replies=(filter_mode != "replies"), blocked_ids=blocked))
-        return {"items": items, "blocked_user_ids": sorted(blocked)}
+        total_count = len(items) + sum(int(it.get("reply_count") or 0) for it in items)
+        return {"items": items, "total_count": total_count, "blocked_user_ids": sorted(blocked)}
 
     @app.post("/api/social/posts")
     def create_social_post(payload: CreatePostIn, user=Depends(current), con=Depends(conn)):
@@ -467,6 +474,29 @@ def register_social_routes(app: Any, conn: Any, current: Any, admin_roles: Any, 
                 (post_id, uid, reason, time.time()),
             )
         return {"ok": True, "report_id": cur.lastrowid, "status": "open"}
+
+    @app.delete("/api/social/posts/{post_id}")
+    def delete_own_post(post_id: int, user=Depends(current), con=Depends(conn)):
+        uid = int(user["id"])
+        is_admin = bool(user["is_admin"]) if "is_admin" in user.keys() else False
+        with db.tx(con):
+            post = con.execute(
+                "SELECT id, author_id, status FROM social_posts WHERE id=?",
+                (post_id,),
+            ).fetchone()
+            if not post or post["status"] != "active":
+                raise HTTPException(404, "Comment not found")
+            if int(post["author_id"]) != uid and not is_admin:
+                raise HTTPException(403, "You can only delete your own comments")
+            con.execute(
+                "UPDATE social_posts SET status='hidden', hidden_reason='deleted_by_author', hidden_by=?, hidden_at=? WHERE id=?",
+                (uid, time.time(), post_id),
+            )
+            con.execute(
+                "UPDATE social_posts SET status='hidden', hidden_reason='parent_deleted', hidden_by=?, hidden_at=? WHERE parent_id=? AND status='active'",
+                (uid, time.time(), post_id),
+            )
+        return {"ok": True, "post_id": post_id, "status": "hidden"}
 
     @app.post("/api/social/stories/{cluster_id}/like")
     def toggle_story_like(cluster_id: int, user=Depends(current), con=Depends(conn)):

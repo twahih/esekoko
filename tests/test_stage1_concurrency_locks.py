@@ -10,7 +10,7 @@ Covers:
    and secret-redacted failure messages.
 4. Worker heartbeat works for embedded & standalone modes, standalone callbacks include
    NBA + data source jobs, Control Centre health & SSE posture report worker stop/stale,
-   GET endpoints do not mutate market lifecycle, and PRAGMA synchronous remains FULL (2).
+   GET endpoints do not mutate market lifecycle, and PRAGMA synchronous is tuned to NORMAL (1).
 """
 from __future__ import annotations
 
@@ -554,7 +554,7 @@ def test_ai_draft_and_conflict_jobs_queue_dedup_and_redact_failures(tmp_path: Pa
 
 
 # ---------------------------------------------------------------------------
-# 4. Heartbeat, standalone callbacks, safe GETs, synchronous=FULL
+# 4. Heartbeat, standalone callbacks, safe GETs, synchronous=NORMAL
 # ---------------------------------------------------------------------------
 
 def test_worker_heartbeat_callbacks_sse_and_synchronous_full(tmp_path: Path, monkeypatch):
@@ -564,7 +564,7 @@ def test_worker_heartbeat_callbacks_sse_and_synchronous_full(tmp_path: Path, mon
     con = db.connect(db_path)
     try:
         sync_mode = con.execute("PRAGMA synchronous").fetchone()[0]
-        assert int(sync_mode) == 2, f"Expected PRAGMA synchronous=FULL (2), got {sync_mode}"
+        assert int(sync_mode) == 1, f"Expected PRAGMA synchronous=NORMAL (1), got {sync_mode}"
 
         # Before any heartbeat: stopped
         h0 = worker.get_worker_health(con)

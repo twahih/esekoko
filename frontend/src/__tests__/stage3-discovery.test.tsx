@@ -247,7 +247,8 @@ describe('Stage 3 — Watch Feed, YouTube Embed & Edge-Safe Swipe', () => {
   });
 
   it('deduplicates repeated publisher/attribution strings cleanly', () => {
-    expect(formatSourceAttribution('Newtimes', 'YouTube · Newtimes')).toBe('Newtimes · YouTube');
+    expect(formatSourceAttribution('Newtimes', 'YouTube · Newtimes', 'youtube_video')).toBe('Newtimes · YouTube');
+    expect(formatSourceAttribution('Newtimes', 'YouTube · Newtimes', 'article')).toBe('Newtimes');
     expect(formatSourceAttribution('RBA', 'RBA')).toBe('RBA');
     expect(formatSourceAttribution('The New Times', null)).toBe('The New Times');
   });

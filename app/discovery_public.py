@@ -22,10 +22,10 @@ import time
 from typing import Any, Literal
 
 from fastapi import Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import ai_pipeline, db, discovery_search, discovery_text, engine
+from . import ai_pipeline, db, discovery_media, discovery_search, discovery_text, engine
 
 KIGALI_TZ = dt.timezone(dt.timedelta(hours=2))
 ALLOWED_CATEGORIES = [
@@ -257,8 +257,14 @@ def _build_prediction_cards(
     return cards
 
 
-def _serialize_content_item(row, *, watch_item_id: int | None = None) -> dict[str, Any]:
+def _serialize_content_item(
+    row,
+    *,
+    watch_item_id: int | None = None,
+    source_logo_map: dict[int, str] | None = None,
+) -> dict[str, Any]:
     keys = set(row.keys())
+    item_id = int(row["id"])
     item_type = row["item_type"]
     canonical_url = row["canonical_url"]
     yt_id = (
@@ -270,9 +276,16 @@ def _serialize_content_item(row, *, watch_item_id: int | None = None) -> dict[st
     clean_title = discovery_text.clean_discovery_title(row["title"], max_len=240) or row["title"]
     clean_excerpt = discovery_text.clean_discovery_text(row["excerpt"], max_len=300)
     embeddable = bool(row["embeddable"]) if "embeddable" in keys and row["embeddable"] is not None else True
+    ds_id = int(row["data_source_id"]) if "data_source_id" in keys and row["data_source_id"] is not None else None
+    raw_logo = (source_logo_map or {}).get(ds_id) if ds_id is not None else None
+    logo_proxy = discovery_media.source_logo_proxy_url(ds_id, raw_logo) if raw_logo else None
+    thumb_raw = row["thumbnail_url"]
+    thumb_proxy = discovery_media.item_image_proxy_url(item_id, thumb_raw) if thumb_raw else None
     return {
-        "id": int(row["id"]),
+        "id": item_id,
         "item_type": item_type,
+        "data_source_id": ds_id,
+        "source_logo_url": logo_proxy,
         "canonical_url": canonical_url,
         "external_id": row["external_id"],
         "youtube_video_id": yt_id,
@@ -284,7 +297,8 @@ def _serialize_content_item(row, *, watch_item_id: int | None = None) -> dict[st
         "author": row["author"] or "",
         "channel_id": row["channel_id"],
         "duration_seconds": int(row["duration_seconds"]) if row["duration_seconds"] is not None else None,
-        "thumbnail_url": row["thumbnail_url"],
+        "thumbnail_url": thumb_raw,
+        "thumbnail_proxy_url": thumb_proxy,
         "embeddable": embeddable,
         "published_at": float(row["published_at"]),
         "fetched_at": float(row["fetched_at"]),
@@ -293,6 +307,21 @@ def _serialize_content_item(row, *, watch_item_id: int | None = None) -> dict[st
         "status": row["status"],
         "watch_queue_item_id": watch_item_id,
     }
+
+
+def _load_source_logo_map(con, source_ids: set[int]) -> dict[int, str]:
+    clean_ids = sorted({int(sid) for sid in source_ids if sid and int(sid) > 0})
+    if not clean_ids:
+        return {}
+    ph = ",".join("?" for _ in clean_ids)
+    try:
+        rows = con.execute(
+            f"SELECT id, logo_url FROM data_sources WHERE id IN ({ph}) AND logo_url IS NOT NULL AND TRIM(logo_url) != ''",
+            tuple(clean_ids),
+        ).fetchall()
+    except Exception:
+        return {}
+    return {int(r["id"]): str(r["logo_url"]).strip() for r in rows if r["logo_url"]}
 
 
 def _enrich_cluster(
@@ -328,8 +357,21 @@ def _enrich_cluster(
             for wq in wq_rows:
                 watch_map[int(wq["content_item_id"])] = int(wq["id"])
 
+    source_ids = {
+        int(r["data_source_id"])
+        for r in item_rows
+        if "data_source_id" in r.keys() and r["data_source_id"] is not None
+    }
+    if "lead_source_id" in row.keys() and row["lead_source_id"] is not None:
+        source_ids.add(int(row["lead_source_id"]))
+    source_logo_map = _load_source_logo_map(con, source_ids)
+
     items = [
-        _serialize_content_item(r, watch_item_id=watch_map.get(int(r["id"])))
+        _serialize_content_item(
+            r,
+            watch_item_id=watch_map.get(int(r["id"])),
+            source_logo_map=source_logo_map,
+        )
         for r in item_rows
     ]
 
@@ -468,6 +510,11 @@ def _enrich_cluster(
             for pr in p_rows
         ]
 
+    lead_sid = int(row["lead_source_id"]) if "lead_source_id" in set(row.keys()) and row["lead_source_id"] is not None else None
+    primary_logo_url = next((it.get("source_logo_url") for it in items if it.get("source_logo_url")), None)
+    if not primary_logo_url and lead_sid and lead_sid in source_logo_map:
+        primary_logo_url = discovery_media.source_logo_proxy_url(lead_sid, source_logo_map[lead_sid])
+
     return {
         "id": cid,
         "world_event_id": int(we_id) if we_id is not None else None,
@@ -483,6 +530,7 @@ def _enrich_cluster(
         "status": row["status"],
         "source_count": source_count,
         "publishers": publishers,
+        "publisher_logo_url": primary_logo_url,
         "first_seen_at": float(row["first_seen_at"]),
         "last_updated_at": float(row["last_updated_at"]),
         "published_at": float(row["published_at"]) if row["published_at"] is not None else float(row["last_updated_at"]),
@@ -766,8 +814,17 @@ def register_discovery_public_routes(app, conn, current, settings) -> None:
             "AND c.deleted_upstream=0 AND COALESCE(c.withdrawn, 0)=0 "
             "ORDER BY w.batch_date DESC, w.position ASC, w.id ASC LIMIT 3"
         ).fetchall()
+        wq_logo_map = _load_source_logo_map(
+            con,
+            {
+                int(r["data_source_id"])
+                for r in wq_rows
+                if "data_source_id" in r.keys() and r["data_source_id"] is not None
+            },
+        )
         latest_watch_clips = [
-            _serialize_content_item(r, watch_item_id=int(r["wq_id"])) for r in wq_rows
+            _serialize_content_item(r, watch_item_id=int(r["wq_id"]), source_logo_map=wq_logo_map)
+            for r in wq_rows
         ]
 
         social_rows = con.execute(
@@ -921,6 +978,26 @@ def register_discovery_public_routes(app, conn, current, settings) -> None:
             }
             for orow in obs_rows
         ]
+        # Overlay viewer-specific liked_by_me on community_posts & replies
+        c_posts = story.get("community_posts") or []
+        all_post_ids: list[int] = []
+        for cp in c_posts:
+            all_post_ids.append(int(cp["id"]))
+            for rep in cp.get("replies") or []:
+                all_post_ids.append(int(rep["id"]))
+        if all_post_ids:
+            pph = ",".join("?" for _ in all_post_ids)
+            liked_post_ids = {
+                int(lr[0])
+                for lr in con.execute(
+                    f"SELECT post_id FROM social_likes WHERE user_id=? AND post_id IN ({pph})",
+                    (uid, *all_post_ids),
+                ).fetchall()
+            }
+            for cp in c_posts:
+                cp["liked_by_me"] = int(cp["id"]) in liked_post_ids
+                for rep in cp.get("replies") or []:
+                    rep["liked_by_me"] = int(rep["id"]) in liked_post_ids
         return story
 
     @app.get("/api/discovery/watch")
@@ -958,6 +1035,14 @@ def register_discovery_public_routes(app, conn, current, settings) -> None:
         batch_date = rows[0]["batch_date"] if rows else dt.datetime.now(KIGALI_TZ).strftime("%Y-%m-%d")
         batch_rows = [r for r in rows if r["batch_date"] == batch_date][:12]
 
+        watch_logo_map = _load_source_logo_map(
+            con,
+            {
+                int(r["data_source_id"])
+                for r in batch_rows
+                if "data_source_id" in r.keys() and r["data_source_id"] is not None
+            },
+        )
         items = []
         completed_count = 0
         for r in batch_rows:
@@ -965,7 +1050,7 @@ def register_discovery_public_routes(app, conn, current, settings) -> None:
             is_skipped = bool(r["skipped"])
             if is_completed or is_skipped:
                 completed_count += 1
-            ser = _serialize_content_item(r, watch_item_id=int(r["wq_id"]))
+            ser = _serialize_content_item(r, watch_item_id=int(r["wq_id"]), source_logo_map=watch_logo_map)
             linked_story_id = (
                 int(r["cluster_id"])
                 if r["cluster_id"] is not None and r["cluster_status"] == "published"
@@ -1450,4 +1535,71 @@ def register_discovery_public_routes(app, conn, current, settings) -> None:
             "topics": matched_topics,
             "markets": matched_markets,
         }
+
+    # ---- Same-Origin Media & Publisher Logo Serving (CSP-safe, DB-allowlisted) ----
+
+    @app.get("/api/discovery/source-logos/{filename}")
+    def serve_source_logo(filename: str):
+        resolved = discovery_media.resolve_source_logo_file(getattr(settings, "db_path", None), filename)
+        if resolved is None:
+            raise HTTPException(404, "Logo not found")
+        path, mime = resolved
+        return FileResponse(
+            path,
+            media_type=mime,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "public, max-age=86400",
+            },
+        )
+
+    @app.get("/api/discovery/media/source/{source_id}")
+    def serve_source_media_logo(source_id: int, con=Depends(conn)):
+        row = con.execute("SELECT logo_url FROM data_sources WHERE id=?", (source_id,)).fetchone()
+        if not row or not row["logo_url"]:
+            raise HTTPException(404, "Source logo not found")
+        logo_url = str(row["logo_url"]).strip()
+        db_path = getattr(settings, "db_path", None)
+        if discovery_media.is_local_logo_url(logo_url):
+            filename = logo_url[len("/api/discovery/source-logos/") :].strip()
+            resolved = discovery_media.resolve_source_logo_file(db_path, filename)
+            if resolved is None:
+                raise HTTPException(404, "Logo file missing")
+            path, mime = resolved
+        else:
+            try:
+                path, mime = discovery_media.fetch_and_cache_remote_image(db_path, logo_url)
+            except Exception:
+                raise HTTPException(404, "Source logo unavailable")
+        return FileResponse(
+            path,
+            media_type=mime,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "public, max-age=86400",
+            },
+        )
+
+    @app.get("/api/discovery/media/item/{item_id}")
+    def serve_item_media_image(item_id: int, con=Depends(conn)):
+        row = con.execute(
+            "SELECT thumbnail_url FROM content_items WHERE id=? AND deleted_upstream=0 AND COALESCE(withdrawn, 0)=0",
+            (item_id,),
+        ).fetchone()
+        if not row or not row["thumbnail_url"]:
+            raise HTTPException(404, "Article image not found")
+        raw_url = str(row["thumbnail_url"]).strip()
+        db_path = getattr(settings, "db_path", None)
+        try:
+            path, mime = discovery_media.fetch_and_cache_remote_image(db_path, raw_url)
+        except Exception:
+            raise HTTPException(404, "Article image unavailable")
+        return FileResponse(
+            path,
+            media_type=mime,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "public, max-age=86400",
+            },
+        )
 

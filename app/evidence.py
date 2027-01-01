@@ -109,6 +109,7 @@ def store_raw_payload(
     raw_bytes = bytes(body) if is_bytes else None
     base_mime = normalize_content_type(content_type) if content_type else None
 
+    created_artifact = False
     if save_artifact and artifact_path is None:
         db.assert_not_in_transaction(con, "evidence.store_raw_payload(save_artifact=True)")
         artifact_bytes = raw_bytes if raw_bytes is not None else str(body).encode("utf-8")
@@ -118,6 +119,7 @@ def store_raw_payload(
             content_type=mime_for_file,
             archive_dir=archive_dir,
         )
+        created_artifact = True
         if base_mime in TEXT_CONTENT_TYPES:
             text = artifact_bytes.decode("utf-8", errors="replace")
         else:
@@ -140,12 +142,20 @@ def store_raw_payload(
 
     now = time.time()
     meta_json = json.dumps(http_meta, sort_keys=True, separators=(",", ":")) if http_meta is not None else None
-    payload_id = con.execute(
-        "INSERT INTO raw_payloads "
-        "(run_id, url, hash, sha256, body, fetched, artifact_path, http_status, content_type, http_meta_json) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (run_id, str(url), digest, digest, text, now, artifact_path, http_status, base_mime, meta_json),
-    ).lastrowid
+    try:
+        payload_id = con.execute(
+            "INSERT INTO raw_payloads "
+            "(run_id, url, hash, sha256, body, fetched, artifact_path, http_status, content_type, http_meta_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, str(url), digest, digest, text, now, artifact_path, http_status, base_mime, meta_json),
+        ).lastrowid
+    except BaseException:
+        if created_artifact and artifact_path:
+            try:
+                resolve_artifact_path(artifact_path, archive_dir=archive_dir).unlink(missing_ok=True)
+            except (ValueError, OSError):
+                pass
+        raise
     return {
         "id": payload_id,
         "url": str(url),
@@ -216,16 +226,23 @@ def capture_url_snapshot(
         archive_dir=archive_dir,
     )
     resolved_url = str(getattr(response, "url", url) or url)
-    with db.tx(con):
-        return store_raw_payload(
-            con,
-            run_id,
-            resolved_url,
-            raw_bytes,
-            artifact_path=artifact_path,
-            http_status=int(status_code) if status_code is not None else None,
-            content_type=saved_mime,
-            http_meta=http_meta,
-            archive_dir=archive_dir,
-            save_artifact=False,
-        )
+    try:
+        with db.tx(con):
+            return store_raw_payload(
+                con,
+                run_id,
+                resolved_url,
+                raw_bytes,
+                artifact_path=artifact_path,
+                http_status=int(status_code) if status_code is not None else None,
+                content_type=saved_mime,
+                http_meta=http_meta,
+                archive_dir=archive_dir,
+                save_artifact=False,
+            )
+    except BaseException:
+        try:
+            resolve_artifact_path(artifact_path, archive_dir=archive_dir).unlink(missing_ok=True)
+        except (ValueError, OSError):
+            pass
+        raise
