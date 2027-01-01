@@ -16,6 +16,8 @@ import type { ExchangeServices } from '../api/services';
 import { getCategoryLabel } from '../categoryConfig';
 import { useScrollChrome } from '../components/mobile/MobileScrollChrome';
 import type { Locale } from '../i18n';
+import type { ExchangeState } from '../types';
+import { SwipeableCardCarousel } from './ClusterArticlesCarousel';
 import { CommentsBottomSheet } from './CommentsBottomSheet';
 import {
   addDiscoveryFollow,
@@ -29,6 +31,7 @@ import {
   formatCleanAttribution,
   resolveClusterImageSrc,
   resolveClusterLogoSrc,
+  resolveContentImageSrc,
   resolveSourceLogoSrc,
 } from './mediaUrl';
 import { PredictionCard } from './PredictionCard';
@@ -39,7 +42,7 @@ import {
   formatRelativeCat,
   getDiscoveryCopy,
   getPublisherInitials,
-  isPredictionCardVisible,
+  isPredictionCardRenderable,
   pickLocalizedText,
 } from './predictionMath';
 import { SourceLogo } from './SourceLogo';
@@ -69,6 +72,13 @@ export interface StoryDetailViewProps {
   onBack: () => void;
   onOpenMarket: (card: DiscoveryPredictionCard) => void;
   onOpenWatch?: (itemId?: string, videoId?: string, startSeconds?: number) => void;
+  exchangeState?: ExchangeState | null;
+  onSelectPredictionOutcome?: (params: {
+    card: DiscoveryPredictionCard;
+    option: DiscoveryPredictionOption;
+    marketId: string;
+    side: 'yes' | 'no';
+  }) => void;
   onConfirmPrediction?: (params: {
     card: DiscoveryPredictionCard;
     option: DiscoveryPredictionOption;
@@ -91,6 +101,8 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
   onBack,
   onOpenMarket,
   onOpenWatch,
+  exchangeState,
+  onSelectPredictionOutcome,
   onConfirmPrediction,
   onNotify,
 }) => {
@@ -107,9 +119,13 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
   const [reportBusy, setReportBusy] = useState(false);
 
   const [commentsOpen, setCommentsOpen] = useState(false);
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => pushFocusedDetail(), [pushFocusedDetail]);
+
+  const markImageFailed = (key: string) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  };
 
   const reloadStory = useCallback(async () => {
     try {
@@ -124,7 +140,7 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
     let active = true;
     setLoading(true);
     setError(null);
-    setHeroImgFailed(false);
+    setFailedImages({});
     setCommentsOpen(false);
     fetchDiscoveryStory(services.http, storyId)
       .then((data) => {
@@ -282,30 +298,293 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
     );
   }
 
-  const primaryItem = story.items?.[0];
+  const xItems = story.items.filter((i) => i.item_type === 'x_post');
+  const heroItems = story.items.filter((i) => i.item_type !== 'x_post');
+  const hasMultipleHeroSlides = heroItems.length > 1;
+  const heroLeadItem = heroItems[0] ?? story.items?.[0];
+  const youtubeItems = story.items.filter((i) => i.item_type === 'youtube_video' && i.youtube_video_id);
+  const singleSourceItem = heroItems.length === 1 ? heroItems[0] : null;
   const publisherName = cleanPublisherLabel(
-    primaryItem?.publisher_name || story.publishers?.[0] || copy.publisherFallback,
-    primaryItem?.item_type
+    heroLeadItem?.publisher_name || story.publishers?.[0] || copy.publisherFallback,
+    heroLeadItem?.item_type
   );
   const publisherLogoUrl = resolveClusterLogoSrc(story);
   const heroImageUrl = resolveClusterImageSrc(story);
   const relativeFull = formatFullRelativeTime(story.published_at, locale);
-  const langLabel = formatLanguageLabel(primaryItem?.language || locale, locale);
-  const isVideo = story.items.some((i) => i.item_type === 'youtube_video');
+  const langLabel = formatLanguageLabel(heroLeadItem?.language || locale, locale);
+  const leadIsVideo = heroLeadItem?.item_type === 'youtube_video' && Boolean(heroLeadItem?.youtube_video_id);
+  const hasAnyVideo = youtubeItems.length > 0;
 
   const title = pickLocalizedText(locale, story.title_en, story.title_fr, story.title_rw);
   const summary = pickLocalizedText(locale, story.summary_en, story.summary_fr, story.summary_rw);
-  const youtubeItems = story.items.filter((i) => i.item_type === 'youtube_video' && i.youtube_video_id);
-  const xItems = story.items.filter((i) => i.item_type === 'x_post');
-  const articleItems = story.items.filter(
-    (i) => i.item_type === 'article' || i.item_type === 'official_data'
-  );
   const visiblePredictionCards = story.sensitive_blocked
     ? []
-    : story.prediction_cards.filter((c) => isPredictionCardVisible(c));
+    : story.prediction_cards.filter((c) => isPredictionCardRenderable(c));
 
   const likesCount = story.likes_count ?? 0;
   const commentsCount = story.comments_count ?? story.community_posts.length;
+
+  const renderPlaceholderBanner = (params: {
+    name: string;
+    logoUrl: string | null;
+    sourceId?: number | null;
+    official: boolean;
+    subtitle: string;
+    testId?: string;
+    aspectClass?: string;
+  }) => (
+    <div
+      data-testid={params.testId}
+      className={`relative flex ${params.aspectClass || 'aspect-video'} w-full flex-col items-center justify-center gap-2.5 overflow-hidden rounded-[14px] ring-1 ring-inset ring-[var(--line)] bg-gradient-to-br from-[#0d3b2d] to-[#071f18] px-6 text-center`}
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-[0.07]"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+        }}
+      />
+      <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10">
+        {params.logoUrl ? (
+          <SourceLogo
+            name={params.name}
+            logoUrl={params.logoUrl}
+            sourceId={params.sourceId}
+            size="md"
+          />
+        ) : params.official ? (
+          <Landmark className="h-6 w-6 text-[#2EE6A6]" />
+        ) : (
+          <Newspaper className="h-6 w-6 text-[#2EE6A6]" />
+        )}
+      </div>
+      <div className="relative z-10 space-y-0.5">
+        <p className="text-[13px] font-extrabold text-white">{params.name}</p>
+        <p className="text-[11px] font-medium text-white/65">{params.subtitle}</p>
+      </div>
+    </div>
+  );
+
+  const leadSafeUrl =
+    heroLeadItem?.canonical_url && /^https?:\/\//i.test(heroLeadItem.canonical_url)
+      ? heroLeadItem.canonical_url
+      : null;
+
+  const heroSubline = [
+    ...(hasAnyVideo ? ['YouTube'] : []),
+    getCategoryLabel(story.category, locale),
+    ...(relativeFull ? [relativeFull] : []),
+    langLabel,
+    ...(hasMultipleHeroSlides
+      ? [
+          locale === 'fr'
+            ? `${heroItems.length} sources`
+            : locale === 'rw'
+              ? `amasoko ${heroItems.length}`
+              : `${heroItems.length} sources`,
+        ]
+      : []),
+  ].join(' · ');
+
+  const leadHeroSlide = (
+    <div>
+      {/* Publisher logo header */}
+      <header className="flex h-[68px] items-center gap-3">
+        <SourceLogo
+          name={publisherName}
+          logoUrl={publisherLogoUrl}
+          sourceId={heroLeadItem?.data_source_id}
+          size="lg"
+        />
+        <div className="min-w-0">
+          <p className="truncate text-[15px] font-extrabold text-[var(--text)]">{publisherName}</p>
+          <p className="truncate text-xs text-[var(--muted)]">{heroSubline}</p>
+        </div>
+      </header>
+
+      {/* Media frame directly below header so swipe overlay aligns cleanly on every width */}
+      {leadIsVideo && heroLeadItem ? (
+        <div className="overflow-hidden rounded-[14px] bg-black ring-1 ring-inset ring-[var(--line)]">
+          <YouTubeEmbedPlayer
+            videoId={heroLeadItem.youtube_video_id}
+            title={heroLeadItem.title}
+            channelName={publisherName}
+            canonicalUrl={heroLeadItem.canonical_url}
+            durationSeconds={heroLeadItem.duration_seconds}
+            thumbnailUrl={heroLeadItem.thumbnail_proxy_url || heroLeadItem.thumbnail_url}
+            locale={locale}
+            embeddable={heroLeadItem.embeddable !== false}
+            autoEmbed
+            onWatchInFull={
+              onOpenWatch
+                ? (sec) =>
+                    onOpenWatch(
+                      String(heroLeadItem.id),
+                      heroLeadItem.youtube_video_id ?? undefined,
+                      sec > 0 ? sec : undefined
+                    )
+                : undefined
+            }
+          />
+        </div>
+      ) : heroImageUrl && !failedImages[`lead-${story.id}`] ? (
+        <div className="overflow-hidden rounded-[14px] bg-[var(--field)] ring-1 ring-inset ring-[var(--line)]">
+          <img
+            src={heroImageUrl}
+            alt={title}
+            loading="eager"
+            referrerPolicy="no-referrer"
+            onError={() => markImageFailed(`lead-${story.id}`)}
+            className="aspect-video w-full object-cover"
+          />
+        </div>
+      ) : (
+        renderPlaceholderBanner({
+          name: publisherName,
+          logoUrl: publisherLogoUrl,
+          sourceId: heroLeadItem?.data_source_id,
+          official: heroLeadItem?.item_type === 'official_data',
+          subtitle: getCategoryLabel(story.category, locale),
+          testId: 'detail-editorial-placeholder',
+        })
+      )}
+
+      <h1 className="mt-4 text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-[var(--text)] sm:text-[30px]">
+        {title}
+      </h1>
+
+      {summary && (
+        <p className="mt-3 text-[16px] leading-relaxed text-[var(--text)]/90">{summary}</p>
+      )}
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        {story.summary_origin === 'ai_assisted' && (
+          <p className="text-xs font-semibold text-[var(--primary)]">
+            {copy.aiAssistedBadge}
+          </p>
+        )}
+        {leadSafeUrl && (
+          <a
+            href={leadSafeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-[var(--primary)] hover:underline"
+          >
+            <span>{copy.readSource}</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+
+  const renderHeroSourceSlide = (item: DiscoveryStoryCluster['items'][number]) => {
+    const itemPublisher = cleanPublisherLabel(
+      item.publisher_name || copy.publisherFallback,
+      item.item_type
+    );
+    const itemLogoUrl = resolveSourceLogoSrc(item.source_logo_url, item.data_source_id);
+    const itemImgUrl = resolveContentImageSrc(item);
+    const itemImgKey = `detail-item-${item.id}`;
+    const itemRel = formatFullRelativeTime(item.published_at, locale);
+    const itemLang = formatLanguageLabel(item.language || locale, locale);
+    const itemIsVideo = item.item_type === 'youtube_video' && Boolean(item.youtube_video_id);
+    const safeUrl =
+      item.canonical_url && /^https?:\/\//i.test(item.canonical_url) ? item.canonical_url : null;
+    const itemSubline = [
+      ...(itemIsVideo ? ['YouTube'] : []),
+      getCategoryLabel(story.category, locale),
+      ...(itemRel ? [itemRel] : []),
+      itemLang,
+    ].join(' · ');
+
+    return (
+      <div>
+        <header className="flex h-[68px] items-center gap-3">
+          <SourceLogo
+            name={itemPublisher}
+            logoUrl={itemLogoUrl}
+            sourceId={item.data_source_id}
+            size="lg"
+          />
+          <div className="min-w-0">
+            <p className="truncate text-[15px] font-extrabold text-[var(--text)]">{itemPublisher}</p>
+            <p className="truncate text-xs text-[var(--muted)]">{itemSubline}</p>
+          </div>
+        </header>
+
+        {itemIsVideo ? (
+          <div className="overflow-hidden rounded-[14px] bg-black ring-1 ring-inset ring-[var(--line)]">
+            <YouTubeEmbedPlayer
+              videoId={item.youtube_video_id}
+              title={item.title}
+              channelName={itemPublisher}
+              canonicalUrl={item.canonical_url}
+              durationSeconds={item.duration_seconds}
+              thumbnailUrl={item.thumbnail_proxy_url || item.thumbnail_url}
+              locale={locale}
+              embeddable={item.embeddable !== false}
+              autoEmbed
+              onWatchInFull={
+                onOpenWatch
+                  ? (sec) =>
+                      onOpenWatch(
+                        String(item.id),
+                        item.youtube_video_id ?? undefined,
+                        sec > 0 ? sec : undefined
+                      )
+                  : undefined
+              }
+            />
+          </div>
+        ) : itemImgUrl && !failedImages[itemImgKey] ? (
+          <div className="overflow-hidden rounded-[14px] bg-[var(--field)] ring-1 ring-inset ring-[var(--line)]">
+            <img
+              src={itemImgUrl}
+              alt={item.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => markImageFailed(itemImgKey)}
+              className="aspect-video w-full object-cover"
+            />
+          </div>
+        ) : (
+          renderPlaceholderBanner({
+            name: itemPublisher,
+            logoUrl: itemLogoUrl,
+            sourceId: item.data_source_id,
+            official: item.item_type === 'official_data',
+            subtitle:
+              item.item_type === 'official_data'
+                ? copy.officialDataBadge
+                : getCategoryLabel(story.category, locale),
+          })
+        )}
+
+        <h2 className="mt-4 text-[24px] font-extrabold leading-tight tracking-[-0.03em] text-[var(--text)] sm:text-[28px]">
+          {item.title}
+        </h2>
+
+        {item.excerpt && (
+          <p className="mt-3 text-[16px] leading-relaxed text-[var(--text)]/90">{item.excerpt}</p>
+        )}
+
+        {safeUrl && (
+          <a
+            href={safeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2.5 inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-[var(--primary)] hover:underline"
+          >
+            <span>{copy.readSource}</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        )}
+      </div>
+    );
+  };
 
   return (
     <article
@@ -334,89 +613,90 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
         )}
       </div>
 
-      {/* Publisher logo header */}
-      <header className="flex items-center gap-3">
-        <SourceLogo
-          name={publisherName}
-          logoUrl={publisherLogoUrl}
-          sourceId={primaryItem?.data_source_id}
-          size="lg"
+      {/* Whole-card swipeable hero when multiple attributed sources share the cluster */}
+      {hasMultipleHeroSlides ? (
+        <SwipeableCardCarousel
+          slides={[leadHeroSlide, ...heroItems.slice(1).map((it) => renderHeroSourceSlide(it))]}
+          slideKeys={[heroLeadItem?.id ?? `lead-${story.id}`, ...heroItems.slice(1).map((it) => it.id)]}
+          locale={locale}
+          testId="story-hero-carousel"
+          resetKey={story.id}
+          mediaOverlayTopClass="top-[68px]"
+          mediaOverlayClassName="rounded-[14px]"
+          dotsClassName="pt-3.5 pb-1"
+          trackClassName="items-start"
         />
-        <div className="min-w-0">
-          <p className="truncate text-[15px] font-extrabold text-[var(--text)]">{publisherName}</p>
-          <p className="truncate text-xs text-[var(--muted)]">
-            {[
-              ...(isVideo ? ['YouTube'] : []),
-              getCategoryLabel(story.category, locale),
-              ...(relativeFull ? [relativeFull] : []),
-              langLabel,
-            ].join(' · ')}
-          </p>
-        </div>
-      </header>
-
-      <h1 className="mt-4 text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-[var(--text)] sm:text-[30px]">
-        {title}
-      </h1>
-
-      {summary && (
-        <p className="mt-3 text-[16px] leading-relaxed text-[var(--text)]/90">{summary}</p>
-      )}
-
-      {story.summary_origin === 'ai_assisted' && (
-        <p className="mt-2 text-xs font-semibold text-[var(--primary)]">
-          {copy.aiAssistedBadge}
-        </p>
-      )}
-
-      {youtubeItems.length === 0 && (
-        heroImageUrl && !heroImgFailed ? (
-          <div className="mt-5 overflow-hidden rounded-[14px] border border-[var(--line)] bg-[var(--field)]">
-            <img
-              src={heroImageUrl}
-              alt={title}
-              loading="eager"
-              referrerPolicy="no-referrer"
-              onError={() => setHeroImgFailed(true)}
-              className="aspect-video w-full object-cover"
+      ) : (
+        <>
+          <header className="flex items-center gap-3">
+            <SourceLogo
+              name={publisherName}
+              logoUrl={publisherLogoUrl}
+              sourceId={heroLeadItem?.data_source_id}
+              size="lg"
             />
-          </div>
-        ) : (
-          <div
-            data-testid="detail-editorial-placeholder"
-            className="relative mt-5 flex aspect-[16/7] w-full flex-col items-center justify-center gap-2.5 overflow-hidden rounded-[14px] border border-[var(--line)] bg-gradient-to-br from-[#0d3b2d] to-[#071f18] px-6 text-center"
-          >
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-[0.07]"
-              style={{
-                backgroundImage:
-                  'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
-                backgroundSize: '28px 28px',
-              }}
-            />
-            <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10">
-              {publisherLogoUrl ? (
-                <SourceLogo
-                  name={publisherName}
-                  logoUrl={publisherLogoUrl}
-                  sourceId={primaryItem?.data_source_id}
-                  size="md"
-                />
-              ) : primaryItem?.item_type === 'official_data' ? (
-                <Landmark className="h-6 w-6 text-[#2EE6A6]" />
-              ) : (
-                <Newspaper className="h-6 w-6 text-[#2EE6A6]" />
-              )}
+            <div className="min-w-0">
+              <p className="truncate text-[15px] font-extrabold text-[var(--text)]">{publisherName}</p>
+              <p className="truncate text-xs text-[var(--muted)]">{heroSubline}</p>
             </div>
-            <div className="relative z-10 space-y-0.5">
-              <p className="text-[13px] font-extrabold text-white">{publisherName}</p>
-              <p className="text-[11px] font-medium text-white/65">
-                {getCategoryLabel(story.category, locale)}
+          </header>
+
+          <h1 className="mt-4 text-[26px] font-extrabold leading-tight tracking-[-0.03em] text-[var(--text)] sm:text-[30px]">
+            {title}
+          </h1>
+
+          {summary && (
+            <p className="mt-3 text-[16px] leading-relaxed text-[var(--text)]/90">{summary}</p>
+          )}
+
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            {story.summary_origin === 'ai_assisted' && (
+              <p className="text-xs font-semibold text-[var(--primary)]">
+                {copy.aiAssistedBadge}
               </p>
-            </div>
+            )}
+            {singleSourceItem?.canonical_url &&
+              /^https?:\/\//i.test(singleSourceItem.canonical_url) &&
+              singleSourceItem.item_type !== 'youtube_video' && (
+                <a
+                  href={singleSourceItem.canonical_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-[var(--primary)] hover:underline"
+                >
+                  <span>{copy.readSource}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
           </div>
-        )
+
+          {youtubeItems.length === 0 && (
+            heroImageUrl && !failedImages[`lead-${story.id}`] ? (
+              <div className="mt-5 overflow-hidden rounded-[14px] bg-[var(--field)] ring-1 ring-inset ring-[var(--line)]">
+                <img
+                  src={heroImageUrl}
+                  alt={title}
+                  loading="eager"
+                  referrerPolicy="no-referrer"
+                  onError={() => markImageFailed(`lead-${story.id}`)}
+                  className="aspect-video w-full object-cover"
+                />
+              </div>
+            ) : (
+              <div className="mt-5">
+                {renderPlaceholderBanner({
+                  name: publisherName,
+                  logoUrl: publisherLogoUrl,
+                  sourceId: heroLeadItem?.data_source_id,
+                  official: heroLeadItem?.item_type === 'official_data',
+                  subtitle: getCategoryLabel(story.category, locale),
+                  testId: 'detail-editorial-placeholder',
+                  aspectClass: 'aspect-[16/7]',
+                })}
+              </div>
+            )
+          )}
+        </>
       )}
 
       {/* Action Bar: Like, Comment, Save, Share, Report */}
@@ -591,8 +871,8 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
         </section>
       )}
 
-      {/* Official YouTube IFrame Player embeds */}
-      {youtubeItems.length > 0 && (
+      {/* Official YouTube IFrame Player embeds (single-source stories only; multi-source embeds inside hero carousel) */}
+      {!hasMultipleHeroSlides && youtubeItems.length > 0 && (
         <section className="mt-6 space-y-4">
           {youtubeItems.map((yt) => (
             <div key={yt.id}>
@@ -681,68 +961,17 @@ export const StoryDetailView: React.FC<StoryDetailViewProps> = ({
         </section>
       )}
 
-      {/* Attributed sources */}
-      {articleItems.length > 0 && (
-        <section className="mt-6">
-          <h2 className="mb-3 text-xs font-extrabold uppercase tracking-[0.05em] text-[var(--muted)]">
-            {copy.sourcesTitle} ({articleItems.length})
-          </h2>
-          <div className="space-y-3">
-            {articleItems.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <SourceLogo
-                      name={cleanPublisherLabel(item.publisher_name, item.item_type)}
-                      logoUrl={resolveSourceLogoSrc(item.source_logo_url, item.data_source_id)}
-                      sourceId={item.data_source_id}
-                      size="xs"
-                    />
-                    <span className="truncate font-bold text-[var(--text)]">
-                      {formatSourceAttribution(
-                        item.publisher_name,
-                        item.attribution_text,
-                        item.item_type
-                      )}
-                    </span>
-                  </div>
-                  <span>{formatRelativeCat(item.published_at, locale)}</span>
-                </div>
-                <h3 className="mt-1 text-sm font-bold text-[var(--text)]">{item.title}</h3>
-                {item.excerpt && (
-                  <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">{item.excerpt}</p>
-                )}
-                {item.canonical_url && /^https?:\/\//i.test(item.canonical_url) && (
-                  <a
-                    href={item.canonical_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-2.5 inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-[var(--primary)] hover:underline"
-                  >
-                    <span>{copy.readSource}</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
-      {/* Strictly gated Plain-Language Prediction Card(s) */}
+      {/* Strictly gated split-pill Prediction Control(s) */}
       {visiblePredictionCards.length > 0 && (
-        <section className="mt-7 space-y-4">
+        <section className="mt-7 space-y-5">
           {visiblePredictionCards.map((card) => (
             <PredictionCard
               key={card.link_id}
               card={card}
               locale={locale}
-              requirePhoneVerification={requirePhoneVerification}
-              onVerifyPhone={onVerifyPhone}
-              onConfirmOption={onConfirmPrediction}
+              exchangeState={exchangeState}
+              onSelectOutcome={onSelectPredictionOutcome}
               onOpenMarket={onOpenMarket}
             />
           ))}

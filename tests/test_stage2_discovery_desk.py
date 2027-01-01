@@ -254,7 +254,9 @@ def test_rss_atom_security_truncation_attribution_youtube(tmp_path):
         con.close()
 
 
-def test_content_operator_rbac_isolation_and_step_up_allowlist(tmp_path):
+def test_content_operator_rbac_isolation_and_step_up_allowlist(tmp_path, monkeypatch):
+    for key in ("NVIDIA_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     path, app = _setup_app(tmp_path)
     editor, _, _ = _make_admin(path, app, "0783100001", "content_operator", "Editor")
     sysop, _, sys_phone = _make_admin(path, app, "0783100002", "system_operator", "SysOp")

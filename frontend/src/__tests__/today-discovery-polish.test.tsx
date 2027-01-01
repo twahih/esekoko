@@ -34,6 +34,9 @@ function makePredictionCard(): DiscoveryPredictionCard {
     title_en: 'Who wins Friday?',
     title_fr: 'Qui gagne vendredi ?',
     title_rw: 'Inde utsinda kuwa gatanu?',
+    question_en: 'Who do you think will win?',
+    question_fr: 'Qui pensez-vous va gagner ?',
+    question_rw: 'Utekereza ko ari inde uri butsinde?',
     closes_at: FUTURE_CLOSES,
     mutually_exclusive: true,
     fee_per_contract: 1,
@@ -253,7 +256,7 @@ describe('Today Discovery Polish — Components', () => {
     expect(html.includes('<iframe')).toBe(false);
   });
 
-  it('renders compact inline PredictionCard with plain-language odds tiles', () => {
+  it('renders inline PredictionCard with proportional outcome rows and percentages', () => {
     const html = renderToStaticMarkup(
       <PredictionCard card={makePredictionCard()} locale="en" inlineFeed />
     );
@@ -261,7 +264,10 @@ describe('Today Discovery Polish — Components', () => {
     expect(html).toContain('Home');
     expect(html).toContain('Draw');
     expect(html).toContain('Away');
-    expect(html).toContain('about 1 in 3');
+    expect(html).toContain('40%');
+    expect(html).toContain('30%');
+    expect(html).toContain('data-testid="prediction-multi-rows"');
+    expect(html.includes('about 1 in 3')).toBe(false);
   });
 
   it('renders WatchView focus_item above queue and keeps finite caught-up state', () => {

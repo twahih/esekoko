@@ -1329,6 +1329,21 @@ export default function App() {
     showToast(label ? `Sample position: ${label} (not listed in this mock market catalog).` : 'Market not found in current catalog.');
   };
 
+  const handleSelectPredictionOutcome = ({
+    marketId,
+    side,
+  }: {
+    marketId: string;
+    side: 'yes' | 'no';
+  }) => {
+    const found = state.markets.find((m) => String(m.id) === String(marketId));
+    if (found) {
+      setTicketState({ market: found, side, mode: 'buy' });
+      return;
+    }
+    handleOpenMarketById(String(marketId));
+  };
+
   const handleOpenSocialHub = (tab: SocialHubTab = 'feed') => {
     setRoute({ view: 'social', tab });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2579,6 +2594,8 @@ export default function App() {
                     );
                   }}
                   onOpenMarketById={(mid) => handleOpenMarketById(String(mid))}
+                  exchangeState={state}
+                  onSelectPredictionOutcome={handleSelectPredictionOutcome}
                   requirePhoneVerification={
                     phoneVerificationEnabled && !Boolean(state.user.phoneVerified)
                   }
@@ -2586,30 +2603,6 @@ export default function App() {
                     navigateWithScroll({ view: 'account' });
                   }}
                   onNotify={showToast}
-                  onConfirmPrediction={async ({ option, qty }) => {
-                    const res = await services.core.placeOrder({
-                      marketId: String(option.market_id),
-                      side: option.side,
-                      price: Math.max(1, Math.min(99, Math.round(option.ask_price))),
-                      qty,
-                      tif: 'gtc',
-                    });
-                    if (!res.ok) {
-                      showToast(res.error ?? translate(locale, 'state.error'));
-                      return;
-                    }
-                    if (services.core.kind === 'backend') {
-                      await syncBackendSessionUser();
-                      await refreshBackendMarkets();
-                    }
-                    showToast(
-                      locale === 'fr'
-                        ? 'Prévision enregistrée.'
-                        : locale === 'rw'
-                          ? 'Igitekerezo cyawe cyabitswe.'
-                          : 'Prediction placed.'
-                    );
-                  }}
                 />
               </motion.div>
             )}
@@ -2656,30 +2649,8 @@ export default function App() {
                     navigateWithScroll({ view: 'home' });
                   }
                 }}
-                onConfirmPrediction={async ({ option, qty }) => {
-                  const res = await services.core.placeOrder({
-                    marketId: String(option.market_id),
-                    side: option.side,
-                    price: Math.max(1, Math.min(99, Math.round(option.ask_price))),
-                    qty,
-                    tif: 'gtc',
-                  });
-                  if (!res.ok) {
-                    showToast(res.error ?? translate(locale, 'state.error'));
-                    return;
-                  }
-                  if (services.core.kind === 'backend') {
-                    await syncBackendSessionUser();
-                    await refreshBackendMarkets();
-                  }
-                  showToast(
-                    locale === 'fr'
-                      ? 'Prévision enregistrée.'
-                      : locale === 'rw'
-                        ? 'Igitekerezo cyawe cyabitswe.'
-                        : 'Prediction placed.'
-                  );
-                }}
+                exchangeState={state}
+                onSelectPredictionOutcome={handleSelectPredictionOutcome}
               />
             )}
 
@@ -2691,6 +2662,9 @@ export default function App() {
                 focusItemId={effectiveRoute.itemId}
                 focusVideoId={effectiveRoute.videoId}
                 startSeconds={effectiveRoute.startSeconds}
+                exchangeState={state}
+                onSelectPredictionOutcome={handleSelectPredictionOutcome}
+                onOpenMarketById={(mid) => handleOpenMarketById(String(mid))}
                 onNotify={showToast}
                 onBackToToday={() => {
                   navigateWithScroll({ view: 'today', tab: todayTabRef.current }, { restoreScroll: true });
@@ -2725,6 +2699,8 @@ export default function App() {
                   navigateWithScroll({ view: 'home' }, { restoreScroll: true });
                 }}
                 onOpenMarketById={(mid) => handleOpenMarketById(String(mid))}
+                exchangeState={state}
+                onSelectPredictionOutcome={handleSelectPredictionOutcome}
                 onOpenWatch={(itemId, videoId, startSeconds) => {
                   navigateWithScroll({
                     view: 'watch',
@@ -2738,30 +2714,6 @@ export default function App() {
                 }
                 onVerifyPhone={() => {
                   navigateWithScroll({ view: 'account' });
-                }}
-                onConfirmPrediction={async ({ option, qty }) => {
-                  const res = await services.core.placeOrder({
-                    marketId: String(option.market_id),
-                    side: option.side,
-                    price: Math.max(1, Math.min(99, Math.round(option.ask_price))),
-                    qty,
-                    tif: 'gtc',
-                  });
-                  if (!res.ok) {
-                    showToast(res.error ?? translate(locale, 'state.error'));
-                    return;
-                  }
-                  if (services.core.kind === 'backend') {
-                    await syncBackendSessionUser();
-                    await refreshBackendMarkets();
-                  }
-                  showToast(
-                    locale === 'fr'
-                      ? 'Prévision enregistrée.'
-                      : locale === 'rw'
-                        ? 'Igitekerezo cyawe cyabitswe.'
-                        : 'Prediction placed.'
-                  );
                 }}
               />
             )}
@@ -3192,7 +3144,13 @@ export default function App() {
               effectiveRoute.view === 'story' ||
               effectiveRoute.view === 'auth'
             }
-            onExplore={() => moreCallbacks.onMarkets()}
+            onExplore={() => {
+              if (effectiveRoute.view === 'browse') {
+                scrollToTopSmooth();
+              } else {
+                navigateWithScroll({ view: 'browse' }, { restoreScroll: true });
+              }
+            }}
             onLive={() => moreCallbacks.onLive()}
             onDeposit={() => moreCallbacks.onDeposit()}
             onPortfolio={() => moreCallbacks.onPortfolio()}

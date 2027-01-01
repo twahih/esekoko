@@ -46,27 +46,50 @@ export interface DiscoveryPredictionOption {
   label_en: string;
   label_fr: string;
   label_rw: string;
-  probability_pct: number;
-  ask_price: number;
+  /** Integer 0..100 probability, or null when no live price exists yet. */
+  probability_pct: number | null;
+  has_price?: boolean;
+  ask_price: number | null;
   has_resting_ask: boolean;
   fee_per_contract: number;
+}
+
+export interface DiscoveryPredictionUserPick {
+  market_id: number;
+  side: 'yes' | 'no';
+  qty: number;
+  label_en?: string;
+  label_fr?: string;
+  label_rw?: string;
 }
 
 export interface DiscoveryPredictionCard {
   link_id: number;
   target_type: 'market' | 'event';
   target_id: number;
+  event_id?: number | null;
   category: string;
   title_en: string;
   title_fr: string;
   title_rw: string;
+  question_en?: string;
+  question_fr?: string;
+  question_rw?: string;
+  context_line_en?: string;
+  context_line_fr?: string;
+  context_line_rw?: string;
+  is_yes_no?: boolean;
+  link_relevance?: 'match' | 'team_next_match' | 'direct';
+  has_price?: boolean;
+  price_source?: string;
   closes_at: number;
   mutually_exclusive: boolean;
   fee_per_contract: number;
   options: DiscoveryPredictionOption[];
+  user_pick?: DiscoveryPredictionUserPick | null;
   // Optional client-side gating fields used by unit tests / strict guards
   link_status?: 'suggested' | 'approved' | 'rejected';
-  market_status?: 'draft' | 'open' | 'paused' | 'closed' | 'settled' | 'voided';
+  market_status?: 'draft' | 'open' | 'paused' | 'closed' | 'determined' | 'settled' | 'voided';
 }
 
 export interface DiscoveryCommunityPost {
@@ -176,6 +199,7 @@ export interface DiscoveryWatchItem extends DiscoveryContentItem {
   linked_story_title_fr?: string | null;
   linked_story_title_rw?: string | null;
   saved_by_me?: boolean;
+  prediction_cards?: DiscoveryPredictionCard[];
 }
 
 export interface DiscoveryWatchResponse {

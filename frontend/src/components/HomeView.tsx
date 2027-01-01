@@ -18,10 +18,9 @@ import { CategorySubtopicPillGrid } from './mobile/CategorySubtopicPillGrid';
 import { RecentVisitsRail } from './mobile/RecentVisitsRail';
 import { SportsLeaguePickerSheet } from './mobile/SportsLeaguePickerSheet';
 import { getCategoryConfig, groupSubFilters } from '../categoryConfig';
-import { getAvailableCash, getPosition, PAYOUT } from '../engine';
+import { getAvailableCash, getPosition } from '../engine';
 import {
   CATEGORY_LABELS,
-  formatKigaliDate,
   formatVolumeContracts,
   translate,
   type Locale,
@@ -36,6 +35,7 @@ import {
 } from '../sports/leaguesData';
 import { useOptionalBackendBridge } from '../api/ExchangeServicesContext';
 import {
+  findNbaGameForMarket,
   formatNbaMarketDisplayTitle,
   getTeamDisplayMeta,
   isNbaGameMarket,
@@ -61,6 +61,7 @@ import { NbaHubView } from './nba/NbaHubView';
 import { NbaTeamBadge } from './nba/NbaTeamBadge';
 import { NbaTradeTicket } from './nba/NbaTradeTicket';
 import { LeagueHubView } from './sports/LeagueHubView';
+import { SportsLandingCard } from './sports/SportsLandingCard';
 import { SportsLogo } from './sports/SportsLogo';
 import { COMPANIES_MARKETS, makeCompanySelection } from '../hubs/companiesData';
 import { FINANCE_MARKETS, makeFinanceSelection } from '../hubs/financeData';
@@ -75,7 +76,6 @@ import {
   groupMarketsToDisplayItems,
   resolveEventForMarket,
 } from '../utils/eventGrouping';
-import { getClubLogoMeta, getTicketOutcomeLogo } from '../utils/entityLogos';
 import {
   CategoryFilterToolbar,
   SortPopoverButton,
@@ -149,12 +149,6 @@ function inferMarketFrequency(m: Market): Exclude<MarketFrequencyFilter, 'all'> 
   if (period.includes('week')) return 'weekly';
   if (period.includes('month')) return 'monthly';
   return 'annual';
-}
-
-function formatMult(ask: number): string {
-  if (ask <= 0) return '—';
-  const m = PAYOUT / ask;
-  return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -663,10 +657,88 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => countGroupedEvents(rplMarkets, state.events),
     [rplMarkets, state.events]
   );
+  const sportsFeedGroups = useMemo(() => {
+    const isAllSports = sportsLeagueId === 'all';
+    const basePool = isAllSports ? allSportsMarkets : rplMarkets;
+    const statusFilteredPool = basePool.filter((m) => {
+      if (statusFilter === 'open') return isMarketOpenForTrading(m);
+      if (statusFilter === 'closed') return !isMarketOpenForTrading(m);
+      return true;
+    });
+    const isGamePoolMarket = (m: Market) =>
+      isRplMarket(m) || isNbaGameMarket(m) || Boolean(m.game);
+    const isFuturesPoolMarket = (m: Market) =>
+      Boolean(m.eventId) && !isRplMarket(m) && !isNbaGameMarket(m) && !m.game;
+    const allCount = countGroupedEvents(statusFilteredPool, state.events);
+    const gamesCount = countGroupedEvents(
+      statusFilteredPool.filter(isGamePoolMarket),
+      state.events
+    );
+    const futuresCount = countGroupedEvents(
+      statusFilteredPool.filter(isFuturesPoolMarket),
+      state.events
+    );
+    const typeFilteredPool = isAllSports
+      ? statusFilteredPool.filter((m) => {
+          if (sportsTypeFilter === 'games') return isGamePoolMarket(m);
+          if (sportsTypeFilter === 'futures') return isFuturesPoolMarket(m);
+          return true;
+        })
+      : statusFilteredPool;
+    const sortedSports = [...typeFilteredPool].sort((a, b) => {
+      if (sort === 'start_time') {
+        const getMs = (m: Market) => {
+          const raw = m.game?.startTime;
+          if (typeof raw === 'number' && Number.isFinite(raw)) {
+            return raw < 1e12 ? raw * 1000 : raw;
+          }
+          if (typeof raw === 'string') {
+            const parsed = Date.parse(raw);
+            if (Number.isFinite(parsed)) return parsed;
+          }
+          return m.closesAt;
+        };
+        return getMs(a) - getMs(b);
+      }
+      if (sort === 'volume') return b.volumeContracts - a.volumeContracts;
+      if (sort === 'volatile' || sort === 'movers') {
+        return getVolatility(b) - getVolatility(a);
+      }
+      if (sort === 'new') {
+        return (b.createdAt ?? b.closesAt) - (a.createdAt ?? a.closesAt);
+      }
+      if (sort === 'closing') return a.closesAt - b.closesAt;
+      if (sort === 'fifty') {
+        return Math.abs(a.lastYesPrice - 50) - Math.abs(b.lastYesPrice - 50);
+      }
+      const ra = a.trendingRank ?? 99;
+      const rb = b.trendingRank ?? 99;
+      if (ra !== rb) return ra - rb;
+      return a.closesAt - b.closesAt;
+    });
+    if (reverseSort) sortedSports.reverse();
+    return {
+      allCount,
+      gamesCount,
+      futuresCount,
+      groups: groupMarketsToDisplayItems(sortedSports, state.events),
+    };
+  }, [
+    allSportsMarkets,
+    rplMarkets,
+    sportsLeagueId,
+    statusFilter,
+    sportsTypeFilter,
+    state.events,
+    sort,
+    reverseSort,
+  ]);
+
   const activeSportsMarket =
     (sportsLeagueId === 'all' ? allSportsMarkets : rplMarkets).find(
       (m) => m.id === selectedSportsMarketId
     ) ??
+    sportsFeedGroups.groups[0]?.primaryMarket ??
     (sportsLeagueId === 'all' ? allSportsMarkets[0] : explorerMarkets.find(isRplMarket) ?? rplMarkets[0]);
 
   // Mobile Sub-Category Icon Strip component (Kalshi iOS IMG_1483 pattern)
@@ -2021,64 +2093,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )
           ) : (() => {
             const isAllSports = sportsLeagueId === 'all';
-            const basePool = isAllSports ? allSportsMarkets : rplMarkets;
-            const statusFilteredPool = basePool.filter((m) => {
-              if (statusFilter === 'open') return isMarketOpenForTrading(m);
-              if (statusFilter === 'closed') return !isMarketOpenForTrading(m);
-              return true;
-            });
-            const isGamePoolMarket = (m: Market) =>
-              isRplMarket(m) || isNbaGameMarket(m) || Boolean(m.game);
-            const isFuturesPoolMarket = (m: Market) =>
-              Boolean(m.eventId) && !isRplMarket(m) && !isNbaGameMarket(m) && !m.game;
-            const gamesCount = countGroupedEvents(
-              statusFilteredPool.filter(isGamePoolMarket),
-              state.events
-            );
-            const futuresCount = countGroupedEvents(
-              statusFilteredPool.filter(isFuturesPoolMarket),
-              state.events
-            );
-            const typeFilteredPool = isAllSports
-              ? statusFilteredPool.filter((m) => {
-                  if (sportsTypeFilter === 'games') return isGamePoolMarket(m);
-                  if (sportsTypeFilter === 'futures') return isFuturesPoolMarket(m);
-                  return true;
-                })
-              : statusFilteredPool;
-            const sortedSports = [...typeFilteredPool].sort((a, b) => {
-              if (sort === 'start_time') {
-                const getMs = (m: Market) => {
-                  const raw = m.game?.startTime;
-                  if (typeof raw === 'number' && Number.isFinite(raw)) {
-                    return raw < 1e12 ? raw * 1000 : raw;
-                  }
-                  if (typeof raw === 'string') {
-                    const parsed = Date.parse(raw);
-                    if (Number.isFinite(parsed)) return parsed;
-                  }
-                  return m.closesAt;
-                };
-                return getMs(a) - getMs(b);
-              }
-              if (sort === 'volume') return b.volumeContracts - a.volumeContracts;
-              if (sort === 'volatile' || sort === 'movers') {
-                return getVolatility(b) - getVolatility(a);
-              }
-              if (sort === 'new') {
-                return (b.createdAt ?? b.closesAt) - (a.createdAt ?? a.closesAt);
-              }
-              if (sort === 'closing') return a.closesAt - b.closesAt;
-              if (sort === 'fifty') {
-                return Math.abs(a.lastYesPrice - 50) - Math.abs(b.lastYesPrice - 50);
-              }
-              const ra = a.trendingRank ?? 99;
-              const rb = b.trendingRank ?? 99;
-              if (ra !== rb) return ra - rb;
-              return a.closesAt - b.closesAt;
-            });
-            if (reverseSort) sortedSports.reverse();
-            const rplGroups = groupMarketsToDisplayItems(sortedSports, state.events);
+            const { allCount, gamesCount, futuresCount, groups: rplGroups } = sportsFeedGroups;
 
             return (
             <div className="min-w-0 space-y-4">
@@ -2139,7 +2154,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
                   {(
                     [
-                      { id: 'all', label: 'All', count: countGroupedEvents(statusFilteredPool, state.events) },
+                      { id: 'all', label: 'All', count: allCount },
                       { id: 'games', label: 'Games', count: gamesCount },
                       ...(futuresCount > 0
                         ? [{ id: 'futures' as const, label: 'Futures & titles', count: futuresCount }]
@@ -2165,7 +2180,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
               )}
 
-              {/* Interactive Sports Outcome Board (All sports or strictly RPL/FERWAFA, grouped by event) */}
+              {/* Interactive Sports Outcome Board (Unified NBA & Kalshi card design) */}
               {rplGroups.length === 0 ? (
                 <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-5 py-12 text-center">
                   <p className="text-sm text-[var(--muted)]">{translate(locale, 'home.noMatches')}</p>
@@ -2179,193 +2194,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </button>
                 </div>
               ) : (
-                    <div className="space-y-4">
-                      {rplGroups.map((grp) => {
-                        const groupKey = grp.key;
-                        const groupEvent = grp.event;
-                        const groupMarkets = grp.markets;
-                        const firstMarket = grp.primaryMarket;
-                        const gameMeta = firstMarket.game;
-                        const isLive = gameMeta?.status === 'live';
-                        const isFinal = gameMeta?.status === 'final';
-                        const hasScore =
-                          gameMeta &&
-                          gameMeta.homeScore !== undefined &&
-                          gameMeta.homeScore !== null &&
-                          gameMeta.awayScore !== undefined &&
-                          gameMeta.awayScore !== null;
-                        const isNbaCard = isNbaGameMarket(firstMarket);
-                        const cardLogoSrc = isNbaCard
-                          ? '/assets/sports/leagues/nba.svg'
-                          : '/assets/sports/leagues/ferwafa.jpg';
-                        const cardLogoAlt = isNbaCard ? 'NBA' : 'FERWAFA';
-                        const cardLogoCode = isNbaCard ? 'NBA' : 'RPL';
-                        const cardLeagueText = isNbaCard ? 'NBA' : 'FERWAFA';
-                        return (
-                          <section
-                            key={groupKey}
-                            className="overflow-hidden rounded-[12px] border border-[var(--line)] bg-[var(--surface)]"
-                          >
-                            <div className="flex items-start gap-3 border-b border-[var(--line)] px-3.5 py-3 sm:items-center sm:px-4 sm:py-3.5">
-                              <SportsLogo
-                                src={cardLogoSrc}
-                                alt={cardLogoAlt}
-                                fallbackCode={cardLogoCode}
-                                color={isNbaCard ? '#1D428A' : '#00875F'}
-                                pad
-                                size="md"
-                                rounded="square"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenMarket(firstMarket)}
-                                  className="line-clamp-2 w-full break-words text-left text-[15px] font-extrabold leading-snug text-[var(--text)] hover:underline sm:text-base"
-                                >
-                                  {(groupEvent ? groupEvent.title[locale] : firstMarket.title[locale]).replace(
-                                    /^Rwanda Premier League\s*:\s*/i,
-                                    ''
-                                  )}
-                                </button>
-                                <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] font-medium text-[var(--muted)]">
-                                  {isLive ? (
-                                    <span className="whitespace-nowrap font-extrabold text-[#EF4444]">
-                                      LIVE{hasScore ? ` ${gameMeta!.homeScore}-${gameMeta!.awayScore}` : ''}
-                                    </span>
-                                  ) : isFinal && hasScore ? (
-                                    <span className="whitespace-nowrap font-bold text-[var(--text)]">
-                                      Final {gameMeta!.homeScore}-{gameMeta!.awayScore}
-                                    </span>
-                                  ) : (
-                                    <span className="whitespace-nowrap">{cardLeagueText}</span>
-                                  )}
-                                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                                    <span aria-hidden="true">·</span>
-                                    <span>{formatKigaliDate(firstMarket.closesAt, locale)}</span>
-                                  </span>
-                                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums">
-                                    <span aria-hidden="true">·</span>
-                                    <span>{formatVolumeContracts(grp.totalVolume, locale)}</span>
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="divide-y divide-[var(--line)]">
-                              {groupMarkets.map((m, idx) => {
-                                const selected = activeSportsMarket?.id === m.id;
-                                const snap = getMarketPrices(state, m);
-                                const yAsk = snap.bestYesAsk;
-                                const nAsk = snap.bestNoAsk;
-                                const isMultiOutcomeGroup = groupMarkets.length > 1;
-                                const barColor =
-                                  m.seriesColor ??
-                                  (idx === 0
-                                    ? 'var(--series-1)'
-                                    : idx === 1
-                                      ? 'var(--series-2)'
-                                      : 'var(--series-3)');
-                                const rowLabel = m.shortLabel ? m.shortLabel[locale] : m.title[locale];
-                                const clubLogo =
-                                  getTicketOutcomeLogo(m, rowLabel) ??
-                                  getClubLogoMeta(rowLabel);
-                                return (
-                                  <div
-                                    key={m.id}
-                                    onClick={() => {
-                                      setSelectedSportsMarketId(m.id);
-                                      setSportsTicketSide('yes');
-                                    }}
-                                    className={`flex cursor-pointer flex-wrap items-center justify-between gap-3 px-4 py-3.5 transition-colors sm:flex-nowrap ${
-                                      selected ? 'bg-[var(--field)]/60' : 'hover:bg-[var(--field)]/35'
-                                    }`}
-                                  >
-                                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                                      <SportsLogo
-                                        src={clubLogo?.src}
-                                        alt={rowLabel}
-                                        fallbackCode={clubLogo?.code || (m.shortLabel?.en ?? m.title.en).slice(0, 3)}
-                                        color={clubLogo?.color ?? barColor}
-                                        pad={clubLogo?.pad}
-                                        size="md"
-                                        rounded={clubLogo?.rounded ?? 'full'}
-                                      />
-                                      <div className="min-w-0 flex-1">
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onOpenMarket(m);
-                                          }}
-                                          className="line-clamp-2 w-full break-words text-left text-sm font-extrabold leading-snug text-[var(--text)] hover:underline sm:truncate"
-                                        >
-                                          {m.shortLabel ? m.shortLabel[locale] : m.title[locale]}
-                                        </button>
-                                        <div className="mt-1.5 h-[3px] w-full max-w-[240px] overflow-hidden rounded-full bg-[var(--field)]">
-                                          <div
-                                            className="h-full rounded-full"
-                                            style={{
-                                              width: `${snap.chancePct !== null ? Math.max(4, snap.chancePct) : 0}%`,
-                                              backgroundColor: barColor,
-                                            }}
-                                          />
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    <div
-                                      className={`flex shrink-0 items-center gap-2 ${
-                                        !isMultiOutcomeGroup ? 'w-full sm:w-auto' : ''
-                                      }`}
-                                    >
-                                      <span className="hidden text-xs font-medium tabular-nums text-[var(--muted)] sm:inline">
-                                        {yAsk !== null ? formatMult(yAsk) : '—'}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setSelectedSportsMarketId(m.id);
-                                          setSportsTicketSide('yes');
-                                          if (window.innerWidth < 1024) onQuickTrade(m, 'yes');
-                                        }}
-                                        className={`flex h-9 items-center justify-center gap-1 rounded-[7px] bg-[var(--yes-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--yes)] hover:bg-[var(--yes-bg-hover)] sm:h-8 ${
-                                          !isMultiOutcomeGroup ? 'flex-1 sm:flex-none sm:min-w-[72px]' : 'min-w-[76px]'
-                                        }`}
-                                      >
-                                        <span className="truncate max-w-[110px] sm:max-w-none">
-                                          {isMultiOutcomeGroup
-                                            ? m.shortLabel
-                                              ? m.shortLabel[locale]
-                                              : m.yesLabel?.[locale] || yesWord
-                                            : yesWord}
-                                        </span>
-                                        <span className="shrink-0">{yAsk !== null ? yAsk : '—'}</span>
-                                      </button>
-                                      {!isMultiOutcomeGroup && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelectedSportsMarketId(m.id);
-                                            setSportsTicketSide('no');
-                                            if (window.innerWidth < 1024) onQuickTrade(m, 'no');
-                                          }}
-                                          className="flex h-9 flex-1 items-center justify-center gap-1 rounded-[7px] bg-[var(--no-bg)] px-2.5 text-xs font-extrabold tabular-nums text-[var(--no)] hover:bg-[var(--no-bg-hover)] sm:h-8 sm:flex-none sm:min-w-[72px]"
-                                        >
-                                          <span>{noWord}</span>
-                                          <span>{nAsk !== null ? nAsk : '—'}</span>
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </section>
-                        );
-                      })}
-                    </div>
+                <div className="space-y-3">
+                  {rplGroups.map((grp) => (
+                    <SportsLandingCard
+                      key={grp.key}
+                      group={grp}
+                      state={state}
+                      locale={locale}
+                      activeNbaGames={activeNbaGames}
+                      selectedMarketId={activeSportsMarket?.id}
+                      selectedSide={sportsTicketSide}
+                      onOpenMarket={onOpenMarket}
+                      onOpenNbaGame={openNbaGameDetail}
+                      onSelectOutcome={(m, side, openMobileSheet) => {
+                        setSelectedSportsMarketId(m.id);
+                        setSportsTicketSide(side);
+                        if (isNbaGameMarket(m)) {
+                          const g = findNbaGameForMarket(m, activeNbaGames);
+                          if (g) {
+                            setNbaSelection(makeNbaGameSelection(g, side === 'no' ? 'away' : 'home'));
+                            if (openMobileSheet) {
+                              setNbaMobileSheetOpen(true);
+                              return;
+                            }
+                          }
+                        }
+                        if (openMobileSheet) onQuickTrade(m, side);
+                      }}
+                    />
+                  ))}
+                </div>
               )}
 
               {/* Featured chart carousel underneath */}
@@ -2383,99 +2241,130 @@ export const HomeView: React.FC<HomeViewProps> = ({
           })()}
 
           {/* RIGHT-RAIL INLINE BET TICKET */}
-          <aside className={`hidden lg:sticky lg:block lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-2 ${isGameDetailView ? 'lg:top-[124px]' : 'lg:top-[128px]'}`}>
-            {sportsLeagueId !== 'rpl' && sportsLeagueId !== 'all' ? (
-              isBackendMode && sportsLeagueId !== 'nba' ? (
-                <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5 text-center">
-                  <p className="text-sm font-bold text-[var(--text)]">No live market selected</p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    Markets for this league will appear here once a feed or operator creates them.
-                  </p>
-                </div>
-              ) : isBackendMode && sportsLeagueId === 'nba' && !nbaSelection.backendGameId ? (
-                <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5 text-center">
-                  <p className="text-sm font-bold text-[var(--text)]">No NBA game available</p>
-                  <p className="mt-1 text-xs text-[var(--muted)]">
-                    Select a backend-fed NBA game once the feed has live or scheduled fixtures.
-                  </p>
-                </div>
-              ) : (
-                (() => {
-                  const ticketMarketId =
-                    sportsLeagueId === 'nba' ? nbaSelection.backendMarketId : undefined;
-                  const ticketMarket = ticketMarketId
-                    ? state.markets.find((m) => m.id === ticketMarketId)
-                    : undefined;
-                  const pos = ticketMarketId ? getPosition(state, ticketMarketId) : null;
-                  const prices = ticketMarket
-                    ? getMarketPrices(state, ticketMarket, nbaSelection.side)
-                    : null;
-                  const bid = prices ? prices.sideBid : null;
-                  const ask = prices ? prices.sideAsk : null;
-                  return (
-                <NbaTradeTicket
-                  selection={nbaSelection}
-                  comboLegs={nbaComboLegs}
-                  availableCash={availableCash}
-                  locale={locale}
-                  sampleDataOnly={sportsLeagueId !== 'nba'}
-                  marketStatus={
-                    sportsLeagueId === 'nba' && nbaSelection.backendMarketId
-                      ? (state.markets.find((m) => m.id === nbaSelection.backendMarketId)?.status ??
-                          backendNbaGames.find((g) => g.backendMarketId === nbaSelection.backendMarketId)?.marketStatus)
-                      : undefined
-                  }
-                  heldYes={pos?.yes}
-                  heldNo={pos?.no}
-                  heldYesCostInclFee={(pos?.yesCostInclFee ?? pos?.yesCostTotal) ?? undefined}
-                  heldNoCostInclFee={(pos?.noCostInclFee ?? pos?.noCostTotal) ?? undefined}
-                  bestBid={bid}
-                  bestAsk={ask}
-                  onChangeSide={(side) => setNbaSelection((prev) => ({ ...prev, side }))}
-                  onToggleComboLeg={(leg) =>
-                    setNbaComboLegs((prev) =>
-                      prev.some((l) => l.selectionId === leg.selectionId)
-                        ? prev.filter((l) => l.selectionId !== leg.selectionId)
-                        : [...prev, leg]
+          {(() => {
+            const activeSportsNbaGame =
+              (sportsLeagueId === 'all' || sportsLeagueId === 'rpl') &&
+              activeSportsMarket &&
+              isNbaGameMarket(activeSportsMarket)
+                ? findNbaGameForMarket(activeSportsMarket, activeNbaGames)
+                : null;
+            const usingLandingNbaTicket = Boolean(activeSportsNbaGame);
+            const activeTicketSelection =
+              usingLandingNbaTicket && activeSportsNbaGame
+                ? makeNbaGameSelection(
+                    activeSportsNbaGame,
+                    sportsTicketSide === 'no' ? 'away' : 'home'
+                  )
+                : nbaSelection;
+            const showNbaTicket =
+              (sportsLeagueId !== 'rpl' && sportsLeagueId !== 'all') || usingLandingNbaTicket;
+
+            return (
+              <>
+                <aside className={`hidden lg:sticky lg:block lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-2 ${isGameDetailView ? 'lg:top-[124px]' : 'lg:top-[128px]'}`}>
+                  {showNbaTicket ? (
+                    !usingLandingNbaTicket && isBackendMode && sportsLeagueId !== 'nba' ? (
+                      <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5 text-center">
+                        <p className="text-sm font-bold text-[var(--text)]">No live market selected</p>
+                        <p className="mt-1 text-xs text-[var(--muted)]">
+                          Markets for this league will appear here once a feed or operator creates them.
+                        </p>
+                      </div>
+                    ) : !usingLandingNbaTicket && isBackendMode && sportsLeagueId === 'nba' && !nbaSelection.backendGameId ? (
+                      <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-5 text-center">
+                        <p className="text-sm font-bold text-[var(--text)]">No NBA game available</p>
+                        <p className="mt-1 text-xs text-[var(--muted)]">
+                          Select a backend-fed NBA game once the feed has live or scheduled fixtures.
+                        </p>
+                      </div>
+                    ) : (
+                      (() => {
+                        const ticketMarketId =
+                          sportsLeagueId === 'nba' || usingLandingNbaTicket
+                            ? activeTicketSelection.backendMarketId
+                            : undefined;
+                        const ticketMarket = ticketMarketId
+                          ? state.markets.find((m) => m.id === ticketMarketId)
+                          : undefined;
+                        const pos = ticketMarketId ? getPosition(state, ticketMarketId) : null;
+                        const prices = ticketMarket
+                          ? getMarketPrices(state, ticketMarket, activeTicketSelection.side)
+                          : null;
+                        const bid = prices ? prices.sideBid : null;
+                        const ask = prices ? prices.sideAsk : null;
+                        return (
+                          <NbaTradeTicket
+                            selection={activeTicketSelection}
+                            comboLegs={nbaComboLegs}
+                            availableCash={availableCash}
+                            locale={locale}
+                            sampleDataOnly={sportsLeagueId !== 'nba' && !usingLandingNbaTicket}
+                            marketStatus={
+                              ticketMarketId
+                                ? (ticketMarket?.status ??
+                                    backendNbaGames.find((g) => g.backendMarketId === ticketMarketId)?.marketStatus)
+                                : undefined
+                            }
+                            heldYes={pos?.yes}
+                            heldNo={pos?.no}
+                            heldYesCostInclFee={(pos?.yesCostInclFee ?? pos?.yesCostTotal) ?? undefined}
+                            heldNoCostInclFee={(pos?.noCostInclFee ?? pos?.noCostTotal) ?? undefined}
+                            bestBid={bid}
+                            bestAsk={ask}
+                            onChangeSide={(side) => {
+                              if (usingLandingNbaTicket) setSportsTicketSide(side);
+                              setNbaSelection((prev) => ({ ...prev, side }));
+                            }}
+                            onToggleComboLeg={(leg) =>
+                              setNbaComboLegs((prev) =>
+                                prev.some((l) => l.selectionId === leg.selectionId)
+                                  ? prev.filter((l) => l.selectionId !== leg.selectionId)
+                                  : [...prev, leg]
+                              )
+                            }
+                            onRemoveComboLeg={(id) =>
+                              setNbaComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
+                            }
+                            onClearCombo={() => setNbaComboLegs([])}
+                            onOpenComboBuilder={() => setComboBuilderOpen(true)}
+                            onSubmitOrder={(summary) => onNotify?.(summary)}
+                          />
+                        );
+                      })()
                     )
-                  }
-                  onRemoveComboLeg={(id) =>
-                    setNbaComboLegs((prev) => prev.filter((l) => l.selectionId !== id))
-                  }
-                  onClearCombo={() => setNbaComboLegs([])}
-                  onOpenComboBuilder={() => setComboBuilderOpen(true)}
-                  onSubmitOrder={(summary) => onNotify?.(summary)}
-                />
-                  );
-                })()
-              )
-            ) : (
-              activeSportsMarket && (
-                <div className="space-y-3">
-                  <ComboLaunchButton
-                    legCount={nbaComboLegs.length}
-                    onClick={() => setComboBuilderOpen(true)}
-                  />
-                  <BetTicket
-                    state={state}
-                    market={activeSportsMarket}
-                    locale={locale}
-                    initialSide={sportsTicketSide}
-                    onTrade={onTrade}
-                  />
-                </div>
-              )
-            )}
-          </aside>
+                  ) : (
+                    activeSportsMarket && (
+                      <div className="space-y-3">
+                        <ComboLaunchButton
+                          legCount={nbaComboLegs.length}
+                          onClick={() => setComboBuilderOpen(true)}
+                        />
+                        <BetTicket
+                          state={state}
+                          market={activeSportsMarket}
+                          locale={locale}
+                          initialSide={sportsTicketSide}
+                          onTrade={onTrade}
+                        />
+                      </div>
+                    )
+                  )}
+                </aside>
+              </>
+            );
+          })()}
         </div>
 
         {/* MOBILE PREVIEW TRADE SHEET (for NBA, BK Pro, BAL, Volleyball, EPL & other sports) */}
         <AnimatePresence>
-          {sportsLeagueId !== 'rpl' &&
+          {(sportsLeagueId !== 'rpl' &&
             sportsLeagueId !== 'all' &&
             nbaMobileSheetOpen &&
             !(isBackendMode && sportsLeagueId !== 'nba') &&
-            !(isBackendMode && sportsLeagueId === 'nba' && !nbaSelection.backendGameId) && (
+            !(isBackendMode && sportsLeagueId === 'nba' && !nbaSelection.backendGameId)) ||
+          ((sportsLeagueId === 'all' || sportsLeagueId === 'rpl') &&
+            nbaMobileSheetOpen &&
+            Boolean(nbaSelection.backendMarketId)) ? (
             <div className="fixed inset-0 z-50 flex items-end justify-center lg:hidden">
               <motion.div
                 initial={{ opacity: 0 }}
@@ -2493,7 +2382,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               >
                 {(() => {
                   const ticketMarketId =
-                    sportsLeagueId === 'nba' ? nbaSelection.backendMarketId : undefined;
+                    sportsLeagueId === 'nba' || sportsLeagueId === 'all' || sportsLeagueId === 'rpl'
+                      ? nbaSelection.backendMarketId
+                      : undefined;
                   const ticketMarket = ticketMarketId
                     ? state.markets.find((m) => m.id === ticketMarketId)
                     : undefined;
@@ -2510,11 +2401,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   availableCash={availableCash}
                   locale={locale}
                   isSheet
-                  sampleDataOnly={sportsLeagueId !== 'nba'}
+                  sampleDataOnly={
+                    sportsLeagueId !== 'nba' && sportsLeagueId !== 'all' && sportsLeagueId !== 'rpl'
+                  }
                   marketStatus={
-                    sportsLeagueId === 'nba' && nbaSelection.backendMarketId
-                      ? (state.markets.find((m) => m.id === nbaSelection.backendMarketId)?.status ??
-                          backendNbaGames.find((g) => g.backendMarketId === nbaSelection.backendMarketId)?.marketStatus)
+                    ticketMarketId
+                      ? (ticketMarket?.status ??
+                          backendNbaGames.find((g) => g.backendMarketId === ticketMarketId)?.marketStatus)
                       : undefined
                   }
                   heldYes={pos?.yes}
@@ -2523,7 +2416,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   heldNoCostInclFee={(pos?.noCostInclFee ?? pos?.noCostTotal) ?? undefined}
                   bestBid={bid}
                   bestAsk={ask}
-                  onChangeSide={(side) => setNbaSelection((prev) => ({ ...prev, side }))}
+                  onChangeSide={(side) => {
+                    if (sportsLeagueId === 'all' || sportsLeagueId === 'rpl') {
+                      setSportsTicketSide(side);
+                    }
+                    setNbaSelection((prev) => ({ ...prev, side }));
+                  }}
                   onToggleComboLeg={(leg) =>
                     setNbaComboLegs((prev) =>
                       prev.some((l) => l.selectionId === leg.selectionId)
@@ -2549,7 +2447,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 })()}
               </motion.div>
             </div>
-          )}
+          ) : null}
         </AnimatePresence>
 
         <ComboBuilderModal

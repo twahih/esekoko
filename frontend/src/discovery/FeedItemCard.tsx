@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bookmark,
+  ExternalLink,
   Flag,
   Heart,
   Landmark,
@@ -10,7 +11,14 @@ import {
   Share2,
 } from 'lucide-react';
 import type { Locale } from '../i18n';
-import { resolveClusterImageSrc, resolveClusterLogoSrc } from './mediaUrl';
+import type { ExchangeState } from '../types';
+import { SwipeableCardCarousel } from './ClusterArticlesCarousel';
+import {
+  resolveClusterImageSrc,
+  resolveClusterLogoSrc,
+  resolveContentImageSrc,
+  resolveSourceLogoSrc,
+} from './mediaUrl';
 import { PredictionCard } from './PredictionCard';
 import { SourceLogo } from './SourceLogo';
 import { YouTubeEmbedPlayer } from './YouTubeEmbedPlayer';
@@ -19,10 +27,11 @@ import {
   formatFullRelativeTime,
   formatLanguageLabel,
   getDiscoveryCopy,
-  isPredictionCardVisible,
+  isPredictionCardRenderable,
   pickLocalizedText,
 } from './predictionMath';
 import type {
+  DiscoveryContentItem,
   DiscoveryPredictionCard,
   DiscoveryPredictionOption,
   DiscoveryStoryCluster,
@@ -49,6 +58,13 @@ export interface FeedItemCardProps {
     possibleReturn: number;
     possibleLoss: number;
   }) => void | Promise<void>;
+  exchangeState?: ExchangeState | null;
+  onSelectPredictionOutcome?: (params: {
+    card: DiscoveryPredictionCard;
+    option: DiscoveryPredictionOption;
+    marketId: string;
+    side: 'yes' | 'no';
+  }) => void;
   onOpenMarket?: (card: DiscoveryPredictionCard) => void;
   requirePhoneVerification?: boolean;
   onVerifyPhone?: () => void;
@@ -92,12 +108,14 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
   onReportStory,
   onShare,
   onConfirmPrediction,
+  exchangeState,
+  onSelectPredictionOutcome,
   onOpenMarket,
   requirePhoneVerification = false,
   onVerifyPhone,
 }) => {
   const copy = getDiscoveryCopy(locale);
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
@@ -105,33 +123,38 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
   const [reportDone, setReportDone] = useState(false);
   const [shareFeedback, setShareFeedback] = useState(false);
 
-  const primaryItem = cluster.items?.[0];
+  const items = cluster.items ?? [];
+  const primaryItem = items[0];
+  const hasMultipleSlides = items.length > 1;
+
   const ytItem = useMemo(
     () =>
-      cluster.items?.find(
-        (it) => it.item_type === 'youtube_video' && it.youtube_video_id
-      ) ?? null,
-    [cluster.items]
+      items.find((it) => it.item_type === 'youtube_video' && it.youtube_video_id) ?? null,
+    [items]
   );
 
-  const imageUrl = useMemo(() => resolveClusterImageSrc(cluster), [cluster]);
-  const publisherLogoUrl = useMemo(() => resolveClusterLogoSrc(cluster), [cluster]);
+  const leadImageUrl = useMemo(() => resolveClusterImageSrc(cluster), [cluster]);
+  const leadLogoUrl = useMemo(() => resolveClusterLogoSrc(cluster), [cluster]);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [imageUrl]);
+    setFailedImages({});
+  }, [cluster.id]);
+
+  const markImageFailed = (key: string) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  };
 
   const rawPublisher =
     primaryItem?.publisher_name || cluster.publishers?.[0] || copy.publisherFallback;
   const publisherName = cleanPublisherLabel(rawPublisher, primaryItem?.item_type);
-  const editorialGradient =
+  const leadGradient =
     EDITORIAL_ACCENTS[hashIndex(`${cluster.id}-${publisherName}`, EDITORIAL_ACCENTS.length)];
 
   const relativeTime = formatFullRelativeTime(cluster.published_at || cluster.last_updated_at, locale);
   const langLabel = formatLanguageLabel(primaryItem?.language || locale, locale);
   const isVideo = Boolean(ytItem);
   const isOfficial = primaryItem?.item_type === 'official_data';
-  const multiSourceCount = Number(cluster.source_count || 0);
+  const multiSourceCount = Number(cluster.source_count || items.length || 0);
 
   // Clean unboxed single-line subline (no YouTube label on non-video articles)
   const sublineParts = [
@@ -162,11 +185,10 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
   const visiblePrediction = useMemo(() => {
     if (cluster.sensitive_blocked) return null;
     return (
-      cluster.prediction_cards?.find((c) => isPredictionCardVisible(c)) ?? null
+      cluster.prediction_cards?.find((c) => isPredictionCardRenderable(c)) ?? null
     );
   }, [cluster.prediction_cards, cluster.sensitive_blocked]);
 
-  const videoKey = ytItem ? `story-${cluster.id}-yt-${ytItem.id}` : '';
   const likesCount = cluster.likes_count ?? 0;
   const commentsCount = cluster.comments_count ?? cluster.community_posts?.length ?? 0;
   const liked = Boolean(cluster.liked_by_me);
@@ -206,59 +228,90 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
     }
   };
 
-  return (
-    <article
-      className="overflow-hidden rounded-[16px] border border-[var(--line)] bg-[var(--surface)]"
-      data-testid={`story-card-${cluster.id}`}
+  const renderMediaPlaceholder = (params: {
+    name: string;
+    logoUrl: string | null;
+    sourceId?: number | null;
+    gradient: string;
+    official: boolean;
+    xPost?: boolean;
+    xHandle?: string | null;
+    label: string;
+    openLabel: string;
+    testId?: string;
+    dataSaverNote?: boolean;
+  }) => (
+    <button
+      type="button"
+      onClick={() => onOpenStory(String(cluster.id))}
+      aria-label={`${copy.openStory}: ${params.openLabel}`}
+      data-testid={params.testId}
+      className={`group relative flex aspect-video w-full flex-col items-center justify-center gap-3 overflow-hidden border-y border-[var(--line)]/60 bg-gradient-to-br ${params.gradient} px-6 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset`}
     >
-      {/* Header: real publisher/channel logo with automatic monogram fallback */}
-      <header className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-[0.07]"
+        style={{
+          backgroundImage:
+            'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+        }}
+      />
+      <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10 shadow-sm transition-transform duration-300 group-hover:scale-[1.04]">
+        {params.xPost ? (
+          <span className="text-xl font-black text-white" aria-hidden="true">
+            𝕏
+          </span>
+        ) : params.logoUrl ? (
           <SourceLogo
-            name={publisherName}
-            logoUrl={publisherLogoUrl}
-            sourceId={primaryItem?.data_source_id}
+            name={params.name}
+            logoUrl={params.logoUrl}
+            sourceId={params.sourceId}
             size="md"
           />
-          <div className="min-w-0">
-            <p className="truncate text-[15px] font-extrabold leading-tight text-[var(--text)]">
-              {publisherName}
-            </p>
-            <p className="mt-0.5 truncate text-[12.5px] leading-tight text-[var(--muted)]">
-              {subline}
-            </p>
-          </div>
-        </div>
+        ) : params.official ? (
+          <Landmark className="h-6 w-6 text-[#2EE6A6]" />
+        ) : (
+          <Newspaper className="h-6 w-6 text-[#2EE6A6]" />
+        )}
+      </div>
+      <div className="relative z-10 space-y-0.5">
+        <p className="text-[13.5px] font-extrabold tracking-tight text-white">
+          {params.name}
+        </p>
+        <p className="text-[11px] font-medium text-white/70">
+          {params.dataSaverNote
+            ? copy.dataSaver
+            : params.xHandle
+              ? `${params.xHandle} · ${params.label}`
+              : params.label}
+        </p>
+      </div>
+    </button>
+  );
 
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-label={copy.moreActions}
-            aria-expanded={menuOpen}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--field)] hover:text-[var(--text)]"
-          >
-            <MoreHorizontal className="h-5 w-5" />
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-11 z-20 min-w-[168px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-1 shadow-lg">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setReportOpen(true);
-                }}
-                className="flex min-h-[44px] w-full items-center gap-2.5 rounded-[8px] px-3 text-left text-sm font-semibold text-[var(--text)] hover:bg-[var(--field)]"
-              >
-                <Flag className="h-4 w-4 text-[var(--muted)]" />
-                <span>{copy.report}</span>
-              </button>
-            </div>
-          )}
+  // Slide 0: preserves the exact landing article view (cluster title, summary, hero media)
+  const leadVideoKey = ytItem ? `story-${cluster.id}-yt-${ytItem.id}` : '';
+  const leadImgKey = `lead-${cluster.id}`;
+  const leadSlide = (
+    <div className="flex h-full flex-col">
+      <header className="flex h-[68px] items-center gap-3 px-4 pr-14">
+        <SourceLogo
+          name={publisherName}
+          logoUrl={leadLogoUrl}
+          sourceId={primaryItem?.data_source_id}
+          size="md"
+        />
+        <div className="min-w-0">
+          <p className="truncate text-[15px] font-extrabold leading-tight text-[var(--text)]">
+            {publisherName}
+          </p>
+          <p className="mt-0.5 truncate text-[12.5px] leading-tight text-[var(--muted)]">
+            {subline}
+          </p>
         </div>
       </header>
 
-      {/* Media Slot: full-bleed 16:9 video OR real article image; compact editorial strip when no image */}
       {ytItem ? (
         <YouTubeEmbedPlayer
           videoId={ytItem.youtube_video_id}
@@ -271,8 +324,8 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
           embeddable={ytItem.embeddable !== false}
           dataSaver={dataSaver}
           inlineMode
-          active={activeVideoKey === videoKey}
-          onActivate={() => onActivateVideo?.(videoKey)}
+          active={activeVideoKey === leadVideoKey}
+          onActivate={() => onActivateVideo?.(leadVideoKey)}
           onWatchInFull={
             onOpenWatch
               ? (sec) =>
@@ -285,7 +338,7 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
           }
           testId={`feed-yt-player-${cluster.id}`}
         />
-      ) : imageUrl && !imgFailed && !dataSaver ? (
+      ) : leadImageUrl && !failedImages[leadImgKey] && !dataSaver ? (
         <button
           type="button"
           onClick={() => onOpenStory(String(cluster.id))}
@@ -293,89 +346,40 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
           className="group relative block aspect-video w-full overflow-hidden bg-[var(--field)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset"
         >
           <img
-            src={imageUrl}
+            src={leadImageUrl}
             alt={title}
             loading="lazy"
             referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
+            onError={() => markImageFailed(leadImgKey)}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
           />
         </button>
       ) : isOfficial ? (
-        <button
-          type="button"
-          onClick={() => onOpenStory(String(cluster.id))}
-          aria-label={`${copy.openStory}: ${title}`}
-          className={`flex aspect-video w-full flex-col items-center justify-center gap-3 border-y border-[var(--line)]/60 bg-gradient-to-br ${editorialGradient} px-6 text-center text-white/95 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset`}
-          data-testid={`editorial-placeholder-${cluster.id}`}
-        >
-          <div className="flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10 shadow-sm">
-            {publisherLogoUrl ? (
-              <SourceLogo
-                name={publisherName}
-                logoUrl={publisherLogoUrl}
-                sourceId={primaryItem?.data_source_id}
-                size="md"
-              />
-            ) : (
-              <Landmark className="h-6 w-6 text-[#2EE6A6]" />
-            )}
-          </div>
-          <div className="space-y-0.5">
-            <p className="text-[13px] font-extrabold tracking-tight text-white">
-              {publisherName}
-            </p>
-            <p className="text-[11px] font-medium text-white/70">
-              {copy.officialDataBadge}
-            </p>
-          </div>
-        </button>
-      ) : dataSaver && imageUrl ? (
-        <div className="mx-4 mt-1 flex items-center gap-2 border-t border-[var(--line)]/50 pt-2 text-[11.5px] font-medium text-[var(--muted)]">
-          <span>{copy.dataSaver}</span>
-        </div>
+        renderMediaPlaceholder({
+          name: publisherName,
+          logoUrl: leadLogoUrl,
+          sourceId: primaryItem?.data_source_id,
+          gradient: leadGradient,
+          official: true,
+          label: copy.officialDataBadge,
+          openLabel: title,
+          testId: `editorial-placeholder-${cluster.id}`,
+        })
       ) : (
-        <button
-          type="button"
-          onClick={() => onOpenStory(String(cluster.id))}
-          aria-label={`${copy.openStory}: ${title}`}
-          data-testid={`editorial-placeholder-${cluster.id}`}
-          className={`group relative flex aspect-video w-full flex-col items-center justify-center gap-3 overflow-hidden border-y border-[var(--line)]/60 bg-gradient-to-br ${editorialGradient} px-6 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset`}
-        >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-[0.07]"
-            style={{
-              backgroundImage:
-                'linear-gradient(to right, rgba(255,255,255,0.6) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.6) 1px, transparent 1px)',
-              backgroundSize: '28px 28px',
-            }}
-          />
-          <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-[14px] border border-white/15 bg-white/10 shadow-sm transition-transform duration-300 group-hover:scale-[1.04]">
-            {publisherLogoUrl ? (
-              <SourceLogo
-                name={publisherName}
-                logoUrl={publisherLogoUrl}
-                sourceId={primaryItem?.data_source_id}
-                size="md"
-              />
-            ) : (
-              <Newspaper className="h-6 w-6 text-[#2EE6A6]" />
-            )}
-          </div>
-          <div className="relative z-10 space-y-0.5">
-            <p className="text-[13.5px] font-extrabold tracking-tight text-white">
-              {publisherName}
-            </p>
-            <p className="text-[11px] font-medium text-white/65">
-              {cluster.category || 'News'}
-            </p>
-          </div>
-        </button>
+        renderMediaPlaceholder({
+          name: publisherName,
+          logoUrl: leadLogoUrl,
+          sourceId: primaryItem?.data_source_id,
+          gradient: leadGradient,
+          official: false,
+          label: cluster.category || 'News',
+          openLabel: title,
+          testId: `editorial-placeholder-${cluster.id}`,
+          dataSaverNote: Boolean(dataSaver && leadImageUrl),
+        })
       )}
 
-      {/* Content block: bold 2-line headline + clean summary + inline PredictionCard */}
-      <div className="px-4 pb-3 pt-3.5">
+      <div className={`px-4 pt-3.5 ${hasMultipleSlides ? 'pb-2' : 'pb-1'}`}>
         <h2
           className="line-clamp-2 text-[20px] font-extrabold leading-[1.22] tracking-[-0.025em] text-[var(--text)]"
           style={{ textWrap: 'balance' }}
@@ -390,7 +394,10 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
         </h2>
 
         {cleanSummary && (
-          <p className="mt-1.5 line-clamp-2 text-[14px] leading-relaxed text-[var(--muted)]">
+          <p
+            onClick={() => onOpenStory(String(cluster.id))}
+            className="mt-1.5 line-clamp-2 cursor-pointer text-[14px] leading-relaxed text-[var(--muted)]"
+          >
             {cleanSummary}
           </p>
         )}
@@ -400,67 +407,273 @@ export const FeedItemCard: React.FC<FeedItemCardProps> = ({
             {copy.aiAssistedBadge}
           </p>
         )}
+      </div>
+    </div>
+  );
 
-        {visiblePrediction && (
-          <div className="mt-3.5">
+  // Slides 1..N-1: each corresponding attributed article with its own header, image, headline & excerpt
+  const renderSourceSlide = (item: DiscoveryContentItem) => {
+    const itemPublisher = cleanPublisherLabel(item.publisher_name || copy.publisherFallback, item.item_type);
+    const itemLogoUrl = resolveSourceLogoSrc(item.source_logo_url, item.data_source_id);
+    const itemImgUrl = resolveContentImageSrc(item);
+    const itemImgKey = `item-${item.id}`;
+    const itemRel = formatFullRelativeTime(item.published_at, locale);
+    const itemLang = formatLanguageLabel(item.language || locale, locale);
+    const itemIsVideo = item.item_type === 'youtube_video' && Boolean(item.youtube_video_id);
+    const itemIsOfficial = item.item_type === 'official_data';
+    const itemIsX = item.item_type === 'x_post';
+    const itemVideoKey = itemIsVideo ? `story-${cluster.id}-yt-${item.id}` : '';
+    const itemGradient =
+      EDITORIAL_ACCENTS[hashIndex(`${item.id}-${itemPublisher}`, EDITORIAL_ACCENTS.length)];
+    const itemExcerpt = stripNoiseSummary(item.excerpt || '');
+    const safeUrl =
+      item.canonical_url &&
+      (itemIsX
+        ? /^https:\/\/(www\.|mobile\.)?(x|twitter)\.com\//i.test(item.canonical_url)
+        : /^https?:\/\//i.test(item.canonical_url))
+        ? item.canonical_url
+        : null;
+
+    const itemSubline = [
+      ...(itemIsVideo ? ['YouTube'] : []),
+      ...(itemIsX ? [copy.xPostBadge] : []),
+      ...(itemRel ? [itemRel] : []),
+      itemLang,
+    ].join(' · ');
+
+    return (
+      <div className="flex h-full flex-col">
+        <header className="flex h-[68px] items-center gap-3 px-4 pr-14">
+          <SourceLogo
+            name={itemPublisher}
+            logoUrl={itemLogoUrl}
+            sourceId={item.data_source_id}
+            size="md"
+          />
+          <div className="min-w-0">
+            <p className="truncate text-[15px] font-extrabold leading-tight text-[var(--text)]">
+              {itemPublisher}
+            </p>
+            <p className="mt-0.5 truncate text-[12.5px] leading-tight text-[var(--muted)]">
+              {itemSubline}
+            </p>
+          </div>
+        </header>
+
+        {itemIsVideo ? (
+          <YouTubeEmbedPlayer
+            videoId={item.youtube_video_id}
+            title={item.title}
+            channelName={itemPublisher}
+            canonicalUrl={item.canonical_url}
+            durationSeconds={item.duration_seconds}
+            thumbnailUrl={item.thumbnail_proxy_url || item.thumbnail_url}
+            locale={locale}
+            embeddable={item.embeddable !== false}
+            dataSaver={dataSaver}
+            inlineMode
+            active={activeVideoKey === itemVideoKey}
+            onActivate={() => onActivateVideo?.(itemVideoKey)}
+            onWatchInFull={
+              onOpenWatch
+                ? (sec) =>
+                    onOpenWatch(
+                      String(item.id),
+                      item.youtube_video_id ?? undefined,
+                      sec > 0 ? sec : undefined
+                    )
+                : undefined
+            }
+            testId={`feed-yt-player-${cluster.id}-${item.id}`}
+          />
+        ) : itemImgUrl && !failedImages[itemImgKey] && !dataSaver ? (
+          <button
+            type="button"
+            onClick={() => onOpenStory(String(cluster.id))}
+            aria-label={`${copy.openStory}: ${item.title}`}
+            className="group relative block aspect-video w-full overflow-hidden bg-[var(--field)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-inset"
+          >
+            <img
+              src={itemImgUrl}
+              alt={item.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => markImageFailed(itemImgKey)}
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.015]"
+            />
+          </button>
+        ) : (
+          renderMediaPlaceholder({
+            name: itemPublisher,
+            logoUrl: itemLogoUrl,
+            sourceId: item.data_source_id,
+            gradient: itemIsX ? 'from-[#181f24] to-[#0a0f12]' : itemGradient,
+            official: itemIsOfficial,
+            xPost: itemIsX,
+            xHandle: itemIsX ? item.author : null,
+            label: itemIsOfficial
+              ? copy.officialDataBadge
+              : itemIsX
+                ? copy.xPostBadge
+                : cluster.category || 'News',
+            openLabel: item.title,
+            dataSaverNote: Boolean(dataSaver && itemImgUrl),
+          })
+        )}
+
+        <div className="flex flex-1 flex-col px-4 pb-2 pt-3.5">
+          <h2
+            className="line-clamp-2 text-[20px] font-extrabold leading-[1.22] tracking-[-0.025em] text-[var(--text)]"
+            style={{ textWrap: 'balance' }}
+          >
+            <button
+              type="button"
+              onClick={() => onOpenStory(String(cluster.id))}
+              className="text-left hover:text-[var(--primary)] focus-visible:outline-none focus-visible:underline"
+            >
+              {item.title}
+            </button>
+          </h2>
+
+          {itemExcerpt && (
+            <p
+              onClick={() => onOpenStory(String(cluster.id))}
+              className="mt-1.5 line-clamp-2 cursor-pointer text-[14px] leading-relaxed text-[var(--muted)]"
+            >
+              {itemExcerpt}
+            </p>
+          )}
+
+          {safeUrl && (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="mt-auto inline-flex min-h-[32px] w-fit items-center gap-1 pt-1.5 text-[12px] font-bold text-[var(--primary)] hover:underline"
+            >
+              <span>{itemIsX ? 'View on X' : copy.readSource}</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const slides = hasMultipleSlides
+    ? [leadSlide, ...items.slice(1).map((it) => renderSourceSlide(it))]
+    : [leadSlide];
+  const slideKeys = hasMultipleSlides
+    ? [primaryItem?.id ?? `lead-${cluster.id}`, ...items.slice(1).map((it) => it.id)]
+    : [primaryItem?.id ?? `lead-${cluster.id}`];
+
+  return (
+    <article
+      className="relative overflow-hidden rounded-[16px] border border-[var(--line)] bg-[var(--surface)]"
+      data-testid={`story-card-${cluster.id}`}
+    >
+      {/* Pinned more-actions menu button (stays fixed across all swiped slides) */}
+      <div className="absolute right-3 top-3 z-30">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-label={copy.moreActions}
+          aria-expanded={menuOpen}
+          className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--field)] hover:text-[var(--text)]"
+        >
+          <MoreHorizontal className="h-5 w-5" />
+        </button>
+        {menuOpen && (
+          <div className="absolute right-0 top-11 z-30 min-w-[168px] rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-1 shadow-lg">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                setReportOpen(true);
+              }}
+              className="flex min-h-[44px] w-full items-center gap-2.5 rounded-[8px] px-3 text-left text-sm font-semibold text-[var(--text)] hover:bg-[var(--field)]"
+            >
+              <Flag className="h-4 w-4 text-[var(--muted)]" />
+              <span>{copy.report}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Whole-card horizontal swipe when multiple clustered articles exist; plain slide when single */}
+      <SwipeableCardCarousel
+        slides={slides}
+        slideKeys={slideKeys}
+        locale={locale}
+        testId={`feed-card-carousel-${cluster.id}`}
+        resetKey={cluster.id}
+        mediaOverlayTopClass="top-[68px]"
+        dotsClassName="pb-2.5 pt-1"
+      />
+
+      {/* Stationary card footer extras: PredictionCard + report feedback/form */}
+      {(visiblePrediction || reportDone || reportOpen) ? (
+        <div className={`px-4 pb-3 ${hasMultipleSlides ? 'pt-0.5' : 'pt-2.5'}`}>
+          {visiblePrediction && (
             <PredictionCard
               card={visiblePrediction}
               locale={locale}
-              inlineFeed
-              requirePhoneVerification={requirePhoneVerification}
-              onVerifyPhone={onVerifyPhone}
-              onConfirmOption={onConfirmPrediction}
+              exchangeState={exchangeState}
+              onSelectOutcome={onSelectPredictionOutcome}
               onOpenMarket={onOpenMarket}
             />
-          </div>
-        )}
+          )}
 
-        {reportDone && (
-          <p className="mt-2.5 text-xs font-semibold text-[var(--primary)]">
-            {copy.reportSubmitted}
-          </p>
-        )}
+          {reportDone && (
+            <p className={`${visiblePrediction ? 'mt-2.5' : ''} text-xs font-semibold text-[var(--primary)]`}>
+              {copy.reportSubmitted}
+            </p>
+          )}
 
-        {reportOpen && (
-          <form
-            onSubmit={(e) => void handleReportSubmit(e)}
-            className="mt-3 space-y-2 rounded-[12px] border border-[var(--line)] bg-[var(--field)] p-3"
-          >
-            <label className="sr-only" htmlFor={`report-story-${cluster.id}`}>
-              {copy.reportReasonPlaceholder}
-            </label>
-            <textarea
-              id={`report-story-${cluster.id}`}
-              value={reportReason}
-              onChange={(e) => setReportReason(e.target.value)}
-              rows={2}
-              minLength={3}
-              maxLength={400}
-              placeholder={copy.reportReasonPlaceholder}
-              className="w-full rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--primary)] focus:outline-none"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setReportOpen(false);
-                  setReportReason('');
-                }}
-                className="min-h-[40px] rounded-[8px] px-3 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--surface)]"
-              >
-                {copy.cancel}
-              </button>
-              <button
-                type="submit"
-                disabled={reportBusy || reportReason.trim().length < 3}
-                className="min-h-[40px] rounded-[8px] bg-[var(--primary)] px-3.5 text-xs font-bold text-[var(--on-primary)] disabled:opacity-50"
-              >
-                {copy.submitReport}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+          {reportOpen && (
+            <form
+              onSubmit={(e) => void handleReportSubmit(e)}
+              className={`${visiblePrediction ? 'mt-3' : ''} space-y-2 rounded-[12px] border border-[var(--line)] bg-[var(--field)] p-3`}
+            >
+              <label className="sr-only" htmlFor={`report-story-${cluster.id}`}>
+                {copy.reportReasonPlaceholder}
+              </label>
+              <textarea
+                id={`report-story-${cluster.id}`}
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                rows={2}
+                minLength={3}
+                maxLength={400}
+                placeholder={copy.reportReasonPlaceholder}
+                className="w-full rounded-[8px] border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[var(--muted)] focus:border-[var(--primary)] focus:outline-none"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportOpen(false);
+                    setReportReason('');
+                  }}
+                  className="min-h-[40px] rounded-[8px] px-3 text-xs font-semibold text-[var(--muted)] hover:bg-[var(--surface)]"
+                >
+                  {copy.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={reportBusy || reportReason.trim().length < 3}
+                  className="min-h-[40px] rounded-[8px] bg-[var(--primary)] px-3.5 text-xs font-bold text-[var(--on-primary)] disabled:opacity-50"
+                >
+                  {copy.submitReport}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      ) : (
+        !hasMultipleSlides && <div className="h-2" />
+      )}
 
       {/* Bottom 4-action bar (>= 44px touch targets, tabular-nums, zero overflow at 360px) */}
       <footer className="grid grid-cols-4 border-t border-[var(--line)] px-1">

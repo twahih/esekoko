@@ -9,6 +9,7 @@ import {
 import type { ExchangeServices } from '../api/services';
 import { getCategoryLabel } from '../categoryConfig';
 import type { Locale } from '../i18n';
+import type { ExchangeState } from '../types';
 import { CommentsBottomSheet } from './CommentsBottomSheet';
 import { FeedItemCard } from './FeedItemCard';
 import {
@@ -37,6 +38,13 @@ export interface FollowingViewProps {
   onOpenMarkets: () => void;
   onOpenMarketById?: (marketId: number) => void;
   onOpenWatch?: (itemId?: string, videoId?: string, startSeconds?: number) => void;
+  exchangeState?: ExchangeState | null;
+  onSelectPredictionOutcome?: (params: {
+    card: DiscoveryPredictionCard;
+    option: DiscoveryPredictionOption;
+    marketId: string;
+    side: 'yes' | 'no';
+  }) => void;
   onConfirmPrediction?: (params: {
     card: DiscoveryPredictionCard;
     option: DiscoveryPredictionOption;
@@ -59,6 +67,8 @@ export const FollowingView: React.FC<FollowingViewProps> = ({
   onOpenStory,
   onOpenMarketById,
   onOpenWatch,
+  exchangeState,
+  onSelectPredictionOutcome,
   onConfirmPrediction,
   requirePhoneVerification = false,
   onVerifyPhone,
@@ -528,6 +538,8 @@ export const FollowingView: React.FC<FollowingViewProps> = ({
                 onToggleSave={handleToggleSave}
                 onReportStory={handleReportStory}
                 onConfirmPrediction={onConfirmPrediction}
+                exchangeState={exchangeState}
+                onSelectPredictionOutcome={onSelectPredictionOutcome}
                 onOpenMarket={
                   onOpenMarketById
                     ? (card) => {

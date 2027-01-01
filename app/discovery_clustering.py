@@ -201,9 +201,9 @@ def score_cluster_pair(
     if in_window and not conflict and len(tok_a) >= 2 and len(tok_b) >= 2:
         if jacc >= JACCARD_MATCH_THRESHOLD and same_cat:
             matched = True
-        elif shared_ents and jacc >= 0.25 and score >= 0.38:
+        elif shared_ents and jacc >= 0.25 and score >= 0.38 and same_cat:
             matched = True
-        elif len(shared_ents) >= 2 and jacc >= 0.20:
+        elif len(shared_ents) >= 2 and jacc >= 0.32 and same_cat:
             matched = True
 
     return {
@@ -550,13 +550,18 @@ def merge_clusters(
         (target_cluster_id, source_cluster_id),
     )
 
-    # Preserve non-duplicate soft links on the target cluster
+    # Preserve non-duplicate soft links on the target cluster.
+    # CRITICAL: Never carry over approved market/event prediction_card links automatically
+    # during cluster merge — a merge between related stories must not silently attach
+    # another story's match/market question without fresh human editorial approval.
     src_links = con.execute(
         "SELECT * FROM content_links WHERE source_type='cluster' AND source_id=?",
         (source_cluster_id,),
     ).fetchall()
     links_moved = 0
     for ln in src_links:
+        if ln["target_type"] in ("market", "event"):
+            continue
         dup = con.execute(
             "SELECT id FROM content_links "
             "WHERE source_type='cluster' AND source_id=? AND target_type=? AND target_id=? LIMIT 1",

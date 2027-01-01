@@ -354,7 +354,7 @@ export const BrowseMarketsView: React.FC<BrowseMarketsViewProps> = ({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="pb-14"
+      className="pb-24 lg:pb-14"
     >
       {/* Header row: Browse Markets title + Kalshi-style unified pill toolbar */}
       <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

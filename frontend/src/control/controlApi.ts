@@ -253,6 +253,7 @@ export interface PageEnvelope<T = Record<string, unknown>> {
   };
   sort: string;
   filters: Record<string, unknown>;
+  status_counts?: Record<string, number>;
 }
 
 export interface MarketCatalogRow {
@@ -276,6 +277,10 @@ export interface MarketCatalogRow {
   created: number;
   wording_complete?: boolean;
   wording_reviewed?: boolean;
+  translations_complete?: boolean;
+  close_time_valid?: boolean;
+  publish_ready?: boolean;
+  publish_blockers?: string[];
 }
 
 export interface MarketDetailResponse {
@@ -345,7 +350,7 @@ export interface MarketDetailResponse {
 }
 
 export interface BulkMarketLifecycleResponse {
-  action: 'pause' | 'resume' | 'close';
+  action: 'publish' | 'pause' | 'resume' | 'close';
   processed: Array<{
     market_id: number;
     from_status: string;
@@ -1667,6 +1672,22 @@ export class ControlApi {
     return this.http.post(`/api/admin/markets/${marketId}/schedule`, body);
   }
 
+  publishMarket(
+    marketId: number,
+    body?: {
+      publish_mode?: 'open_now' | 'schedule';
+      opens_at?: number;
+      closes_at?: number;
+      review_wording?: boolean;
+    }
+  ): Promise<{ status: string; open_at?: number; closes_at?: number }> {
+    return this.http.post(`/api/admin/markets/${marketId}/publish`, body ?? { publish_mode: 'open_now' });
+  }
+
+  suggestMarketWording(marketId: number): Promise<{ market_id: number; suggestion: Record<string, string> }> {
+    return this.http.get(`/api/admin/markets/${marketId}/wording-suggestion`);
+  }
+
   updateMarketWording(
     marketId: number,
     body: {
@@ -1705,7 +1726,7 @@ export class ControlApi {
 
   bulkMarketLifecycle(body: {
     market_ids: number[];
-    action: 'pause' | 'resume' | 'close';
+    action: 'publish' | 'pause' | 'resume' | 'close';
     reason?: string;
   }): Promise<BulkMarketLifecycleResponse> {
     return this.http.post<BulkMarketLifecycleResponse>('/api/admin/v2/markets/bulk-lifecycle', body);

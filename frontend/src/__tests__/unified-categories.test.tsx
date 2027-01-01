@@ -268,4 +268,60 @@ describe('Unified category pages & Sports Kalshi sort popover', () => {
     expect(html).toContain('aria-label="Display options"');
     expect(html).toContain('Al Hilal vs Rayon Sports');
   });
+
+  it('renders NBA and multi-outcome cards on Sports landing in unified focused NBA/Kalshi format', () => {
+    const base = createInitialState();
+    const nbaMarket: Market = {
+      ...makeMarket({
+        id: 'nba-home-1',
+        category: 'Sports',
+        titleEn: 'Who will win the NBA game: San Antonio Spurs vs Washington Wizards?',
+        source: 'NBA.com',
+      }),
+      yesLabel: { en: 'Washington Wizards', fr: 'Washington Wizards', rw: 'Washington Wizards' },
+      noLabel: { en: 'San Antonio Spurs', fr: 'San Antonio Spurs', rw: 'San Antonio Spurs' },
+      askYes: 53,
+      askNo: 49,
+      bestYesBid: 51,
+      bestNoBid: 47,
+      midpointYes: 52,
+      lastYesPrice: 52,
+      volumeContracts: 0,
+    };
+    const state: ExchangeState = { ...base, markets: [nbaMarket], events: [] };
+    const mockBridge = { services: { core: { kind: 'backend' as const } } };
+
+    const html = renderToStaticMarkup(
+      <ExchangeServicesProvider value={mockBridge as never}>
+        <HomeView
+          state={state}
+          locale="en"
+          selectedCategory="Sports"
+          searchQuery=""
+          viewMode="prediction"
+          watchlist={[]}
+          onSelectCategory={() => {}}
+          onClearSearch={() => {}}
+          onSetViewMode={() => {}}
+          onToggleWatch={() => {}}
+          onOpenMarket={() => {}}
+          onQuickTrade={() => {}}
+          onTrade={() => {}}
+          onGoToWallet={() => {}}
+          onOpenDeposit={() => {}}
+          onGoToSuggestions={() => {}}
+          onOpenAuth={() => {}}
+        />
+      </ExchangeServicesProvider>
+    );
+
+    expect(html).toContain('/assets/sports/leagues/nba.png');
+    expect(html.includes('/assets/sports/leagues/nba.svg')).toBe(false);
+    expect(html).toContain('SA Spurs');
+    expect(html).toContain('WAS Wizards');
+    expect(html).toContain('Lines &amp; props →');
+    expect(html).toContain('48%');
+    expect(html).toContain('52%');
+    expect(html).toContain('NEW');
+  });
 });

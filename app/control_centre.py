@@ -38,7 +38,7 @@ class EvidenceVerifyRequest(BaseModel):
 
 class BulkMarketLifecycleRequest(BaseModel):
     market_ids: list[int] = Field(min_length=1, max_length=50)
-    action: Literal["pause", "resume", "close"]
+    action: Literal["publish", "pause", "resume", "close"]
     reason: str = Field(default="Batch market lifecycle action", min_length=3, max_length=400)
 
 
@@ -757,7 +757,8 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
             order_sql = "m.id DESC"
 
         rows = con.execute(
-            "SELECT m.id,m.event_id,m.category,m.title,m.source,m.status,m.outcome,"
+            "SELECT m.id,m.event_id,m.category,m.title,m.title_rw,m.title_en,m.title_fr,"
+            "m.rules_rw,m.rules_en,m.rules_fr,m.source,m.status,m.outcome,"
             "m.open_at,m.closes_at,m.expected_publication_at,m.latest_determination_at,"
             "m.contract_type,m.line,m.game_id,m.real_money_eligible,m.created,"
             "m.yes_label_en,m.yes_label_fr,m.yes_label_rw,"
@@ -795,17 +796,55 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
             "yes_condition_en", "yes_condition_fr", "yes_condition_rw",
             "no_condition_en", "no_condition_fr", "no_condition_rw",
         )
+        translation_cols = ("title_en", "title_fr", "title_rw", "rules_en", "rules_fr", "rules_rw")
+        now_ts = time.time()
         items = []
         for r in rows:
             item = dict(r)
             item["real_money_eligible"] = bool(r["real_money_eligible"])
             item["open_order_count"] = open_order_counts.get(int(r["id"]), 0)
             item["trade_volume_contracts"] = trade_counts.get(int(r["id"]), 0)
-            item["wording_complete"] = all(
+            wording_ok = all(
                 isinstance(r[c], str) and r[c].strip() for c in wording_cols
             )
-            item["wording_reviewed"] = bool(r["wording_reviewed"]) if r["wording_reviewed"] else False
+            translations_ok = all(
+                isinstance(r[c], str) and r[c].strip() for c in translation_cols
+            )
+            close_valid = float(r["closes_at"] or 0) > now_ts
+            reviewed = bool(r["wording_reviewed"]) if r["wording_reviewed"] else False
+            blockers: list[str] = []
+            if not close_valid:
+                blockers.append("closes_in_past")
+            if not translations_ok:
+                blockers.append("translations_missing")
+            if not wording_ok:
+                blockers.append("wording_missing")
+            elif not reviewed:
+                blockers.append("wording_unreviewed")
+            item["wording_complete"] = wording_ok
+            item["wording_reviewed"] = reviewed
+            item["translations_complete"] = translations_ok
+            item["close_time_valid"] = close_valid
+            item["publish_blockers"] = blockers
+            item["publish_ready"] = (
+                str(r["status"]) in ("draft", "scheduled")
+                and close_valid
+                and translations_ok
+                and wording_ok
+            )
+            # Strip raw translation blobs to keep catalog payload compact
+            for c in translation_cols:
+                item.pop(c, None)
             items.append(item)
+
+        status_counts: dict[str, int] = {st: 0 for st in valid_statuses}
+        total_all = 0
+        for sc_row in con.execute("SELECT status, COUNT(*) AS cnt FROM markets GROUP BY status").fetchall():
+            st_key = str(sc_row["status"])
+            cnt = int(sc_row["cnt"])
+            status_counts[st_key] = cnt
+            total_all += cnt
+        status_counts["all"] = total_all
 
         next_cursor = None
         if has_more and rows:
@@ -815,7 +854,7 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
                 if sort in ("closes_asc", "closes_desc")
                 else {"id": int(tail["id"])}
             )
-        return _page_envelope(
+        envelope = _page_envelope(
             items,
             limit=limit,
             has_more=has_more,
@@ -833,6 +872,8 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
                 "closes_to": closes_to,
             },
         )
+        envelope["status_counts"] = status_counts
+        return envelope
 
     # ------------------------------------------------------------------
     # 3. Global Orders & Trades Supervision
@@ -2969,7 +3010,7 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
             lifecycle.process_due(con, settings.dispute_window_seconds)
             for market_id in market_ids:
                 market = con.execute(
-                    "SELECT id, status FROM markets WHERE id=?",
+                    "SELECT * FROM markets WHERE id=?",
                     (market_id,),
                 ).fetchone()
                 if not market:
@@ -2977,7 +3018,104 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
                     continue
 
                 cur_status = str(market["status"])
-                if body.action == "pause":
+                if body.action == "publish":
+                    if cur_status not in ("draft", "scheduled"):
+                        skipped.append({
+                            "market_id": market_id,
+                            "status": cur_status,
+                            "reason": "Only draft or scheduled markets can be published",
+                        })
+                        continue
+                    now_ts = time.time()
+                    if float(market["closes_at"] or 0) <= now_ts:
+                        skipped.append({
+                            "market_id": market_id,
+                            "status": cur_status,
+                            "reason": "Close time is in the past",
+                        })
+                        continue
+                    if not all((market[f"title_{loc}"] or "").strip() and (market[f"rules_{loc}"] or "").strip() for loc in db.LOCALES):
+                        skipped.append({
+                            "market_id": market_id,
+                            "status": cur_status,
+                            "reason": "Complete title and rules in EN, FR, and RW first",
+                        })
+                        continue
+                    wording_cols = (
+                        "yes_label_en", "yes_label_fr", "yes_label_rw",
+                        "no_label_en", "no_label_fr", "no_label_rw",
+                        "yes_condition_en", "yes_condition_fr", "yes_condition_rw",
+                        "no_condition_en", "no_condition_fr", "no_condition_rw",
+                    )
+                    if not all(isinstance(market[c], str) and market[c].strip() for c in wording_cols):
+                        skipped.append({
+                            "market_id": market_id,
+                            "status": cur_status,
+                            "reason": "Complete EN/FR/RW outcome labels & win conditions first",
+                        })
+                        continue
+                    if market["event_id"] is not None:
+                        ev = con.execute("SELECT * FROM events WHERE id=?", (market["event_id"],)).fetchone()
+                        if not ev or not all((ev[f"title_{loc}"] or "").strip() for loc in db.LOCALES):
+                            skipped.append({
+                                "market_id": market_id,
+                                "status": cur_status,
+                                "reason": "Complete linked event title in EN, FR, and RW",
+                            })
+                            continue
+                    if market["expected_publication_at"] is not None and market["expected_publication_at"] < market["closes_at"]:
+                        skipped.append({
+                            "market_id": market_id,
+                            "status": cur_status,
+                            "reason": "Closes after expected publication time",
+                        })
+                        continue
+                    game = con.execute(
+                        "SELECT g.id,g.status,g.status_text FROM market_links ml "
+                        "JOIN games g ON g.id=ml.entity_id "
+                        "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+                        (market_id,),
+                    ).fetchone()
+                    if game and (
+                        engine.nba_game_halted(game["status"], game["status_text"])
+                        or not engine.nba_game_quote_allowed(con, market_id)
+                    ):
+                        skipped.append({
+                            "market_id": market_id,
+                            "status": cur_status,
+                            "reason": "Linked sports fixture is outside a safe trading window",
+                        })
+                        continue
+                    open_ts = now_ts if (not market["open_at"] or float(market["open_at"]) > now_ts) else float(market["open_at"])
+                    con.execute("UPDATE markets SET open_at=? WHERE id=?", (open_ts, market_id))
+                    lifecycle.transition(
+                        con,
+                        market_id,
+                        cur_status,
+                        "open",
+                        "market-published",
+                        user["id"],
+                        {"bulk": True, "reason": reason_text, "opens_at": open_ts},
+                    )
+                    _write_audit(
+                        con,
+                        user["id"],
+                        "market-published",
+                        "market",
+                        market_id,
+                        {"bulk": True, "opens_at": open_ts},
+                        reason=reason_text,
+                        before={"status": cur_status},
+                        after={"status": "open"},
+                        request_id=req_id,
+                    )
+                    processed.append({
+                        "market_id": market_id,
+                        "from_status": cur_status,
+                        "to_status": "open",
+                        "orders_cancelled": 0,
+                    })
+                elif body.action == "pause":
                     if cur_status != "open":
                         skipped.append({
                             "market_id": market_id,
@@ -3862,7 +4000,22 @@ def register_control_routes(app, conn, admin_roles, settings) -> None:
             matchweek=matchweek,
         )
 
-        if sort == "schedule_asc":
+        if sort == "actionable":
+            def _actionable_key(x: dict[str, Any]):
+                elig = x.get("eligibility_status") or ""
+                # 0: ready/has_markets upcoming or live, 1: missing_schedule, 2: finished/cancelled
+                if elig in ("ready", "has_markets"):
+                    bucket = 0
+                    ts_key = x["start_time"] if x["start_time"] is not None else float("inf")
+                elif elig == "missing_schedule":
+                    bucket = 1
+                    ts_key = -(x["updated"] or 0)
+                else:
+                    bucket = 2
+                    ts_key = -(x["start_time"] or 0)
+                return (bucket, ts_key, -x["entity_id"])
+            filtered.sort(key=_actionable_key)
+        elif sort == "schedule_asc":
             filtered.sort(key=lambda x: (x["start_time"] is None, x["start_time"] or 0, -x["entity_id"]))
         elif sort == "schedule_desc":
             filtered.sort(key=lambda x: (x["start_time"] is None, -(x["start_time"] or 0), -x["entity_id"]))

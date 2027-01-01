@@ -87,8 +87,7 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
     route.view === 'legal' ||
     route.view === 'account';
 
-  const isExploreActive =
-    !isSecondaryMore && !isLiveActive && (route.view === 'home' || route.view === 'browse');
+  const isExploreActive = !isSecondaryMore && !isLiveActive && route.view === 'browse';
   const isPortfolioActive =
     !isSecondaryMore && (route.view === 'portfolio' || route.view === 'wallet');
 

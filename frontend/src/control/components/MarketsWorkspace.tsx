@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Plus, RefreshCw, Search, Upload, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Plus,
+  RefreshCw,
+  Rocket,
+  Search,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   ControlApi,
   formatApiError,
@@ -15,7 +25,6 @@ import {
   formatEpoch,
   formatShortEpoch,
   humanizeStatus,
-  MARKET_STATUSES,
   sideTextTone,
   statusTextTone,
 } from '../format';
@@ -38,7 +47,45 @@ const MARKET_TABS = [
   { label: 'Templates', path: '/control/markets/templates', section: 'templates' },
 ];
 
-type MarketPreset = 'all' | 'open' | 'closing_soon' | 'paused' | 'draft' | 'settled';
+type MarketPreset =
+  | 'all'
+  | 'draft'
+  | 'scheduled'
+  | 'open'
+  | 'closing_soon'
+  | 'paused'
+  | 'closed'
+  | 'settled';
+
+function presetFromStatus(raw: string): MarketPreset {
+  const s = raw.trim().toLowerCase();
+  if (
+    s === 'draft' ||
+    s === 'scheduled' ||
+    s === 'open' ||
+    s === 'paused' ||
+    s === 'closed' ||
+    s === 'settled'
+  ) {
+    return s;
+  }
+  return 'all';
+}
+
+function formatPublishBlocker(code: string): string {
+  switch (code) {
+    case 'closes_in_past':
+      return 'Close time passed';
+    case 'translations_missing':
+      return 'Missing EN/FR/RW copy';
+    case 'wording_missing':
+      return 'Outcome wording missing';
+    case 'wording_unreviewed':
+      return 'Wording needs review';
+    default:
+      return humanizeStatus(code);
+  }
+}
 
 export function MarketsWorkspace({
   route,
@@ -57,6 +104,7 @@ export function MarketsWorkspace({
       api={api}
       canMutate={canMutate}
       initialQuery={route.query.get('q') ?? ''}
+      initialStatus={route.query.get('status') ?? ''}
       onNavigate={onNavigate}
       onDataChanged={onDataChanged}
     />
@@ -104,6 +152,7 @@ export function MarketsWorkspace({
         <MarketDetailView
           marketId={marketId}
           initialTab={route.query.get('tab') ?? 'overview'}
+          initialOpenPublish={route.query.get('publish') === '1'}
           api={api}
           canMutate={canMutate}
           onNavigate={onNavigate}
@@ -152,17 +201,19 @@ function MarketsCatalogView({
   api,
   canMutate,
   initialQuery,
+  initialStatus,
   onNavigate,
   onDataChanged,
 }: {
   api: ControlApi;
   canMutate: boolean;
   initialQuery: string;
+  initialStatus: string;
   onNavigate: (path: string) => void;
   onDataChanged: () => void;
 }) {
-  const [preset, setPreset] = useState<MarketPreset>('all');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [preset, setPreset] = useState<MarketPreset>(() => presetFromStatus(initialStatus));
+  const [statusFilter, setStatusFilter] = useState(() => initialStatus.trim().toLowerCase());
   const [categoryFilter, setCategoryFilter] = useState('');
   const [sort, setSort] = useState<'id_desc' | 'closes_asc' | 'closes_desc'>('id_desc');
   const [searchInput, setSearchInput] = useState(initialQuery);
@@ -170,6 +221,7 @@ function MarketsCatalogView({
 
   const [rows, setRows] = useState<MarketCatalogRow[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -184,33 +236,59 @@ function MarketsCatalogView({
   const [csvError, setCsvError] = useState<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [bulkAction, setBulkAction] = useState<'pause' | 'resume' | 'close' | null>(null);
+  const [bulkAction, setBulkAction] = useState<'publish' | 'pause' | 'resume' | 'close' | null>(null);
   const [bulkReason, setBulkReason] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkNotice, setBulkNotice] = useState<string | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
+
+  const [rowActionBusyId, setRowActionBusyId] = useState<number | null>(null);
+  const [quickPublishRow, setQuickPublishRow] = useState<MarketCatalogRow | null>(null);
+  const [qpMode, setQpMode] = useState<'open_now' | 'schedule'>('open_now');
+  const [qpOpens, setQpOpens] = useState('');
+  const [qpCloses, setQpCloses] = useState('');
+  const [qpReviewWording, setQpReviewWording] = useState(true);
+  const [qpBusy, setQpBusy] = useState(false);
+  const [qpError, setQpError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSearchInput(initialQuery);
+    setAppliedQuery(initialQuery);
+  }, [initialQuery]);
+
+  useEffect(() => {
+    if (initialStatus) {
+      const normalized = initialStatus.trim().toLowerCase();
+      setPreset(presetFromStatus(normalized));
+      setStatusFilter(normalized);
+      setSort('id_desc');
+    }
+  }, [initialStatus]);
 
   function applyPreset(next: MarketPreset) {
     setPreset(next);
     if (next === 'all') {
       setStatusFilter('');
       setSort('id_desc');
-    } else if (next === 'open') {
-      setStatusFilter('open');
-      setSort('id_desc');
     } else if (next === 'closing_soon') {
       setStatusFilter('open');
       setSort('closes_asc');
-    } else if (next === 'paused') {
-      setStatusFilter('paused');
-      setSort('id_desc');
-    } else if (next === 'draft') {
-      setStatusFilter('draft');
-      setSort('id_desc');
-    } else if (next === 'settled') {
-      setStatusFilter('settled');
+    } else {
+      setStatusFilter(next);
       setSort('id_desc');
     }
+  }
+
+  function openQuickPublishModal(row: MarketCatalogRow) {
+    const now = Math.floor(Date.now() / 1000);
+    const defaultOpen = now + 300;
+    const defaultClose = row.closes_at > now + 60 ? row.closes_at : now + 86400;
+    setQuickPublishRow(row);
+    setQpMode(row.status === 'scheduled' ? 'open_now' : 'open_now');
+    setQpOpens(epochToDatetimeLocal(row.open_at > defaultOpen ? row.open_at : defaultOpen));
+    setQpCloses(epochToDatetimeLocal(defaultClose));
+    setQpReviewWording(true);
+    setQpError(null);
   }
 
   const fetchPage = useCallback(
@@ -234,6 +312,7 @@ function MarketsCatalogView({
         });
         setRows((prev) => (append ? [...prev, ...res.items] : res.items));
         if (typeof res.page.total === 'number') setTotal(res.page.total);
+        if (res.status_counts) setStatusCounts(res.status_counts);
         setHasMore(res.page.has_more);
         setNextCursor(res.page.next_cursor);
       } catch (err) {
@@ -331,9 +410,16 @@ function MarketsCatalogView({
       });
       const processedCount = res.processed.length;
       const skippedCount = res.skipped.length;
+      const skipPreview =
+        skippedCount > 0
+          ? ` — ${res.skipped
+              .slice(0, 2)
+              .map((s) => `#${s.market_id}: ${s.reason}`)
+              .join('; ')}${skippedCount > 2 ? ` (+${skippedCount - 2} more)` : ''}`
+          : '';
       setBulkNotice(
         `Batch ${bulkAction}: ${processedCount} updated${
-          skippedCount > 0 ? `, ${skippedCount} skipped` : ''
+          skippedCount > 0 ? `, ${skippedCount} skipped${skipPreview}` : ''
         }.`
       );
       setBulkAction(null);
@@ -348,14 +434,73 @@ function MarketsCatalogView({
     }
   }
 
-  const presetItems: Array<{ id: MarketPreset; label: string }> = [
-    { id: 'all', label: 'All' },
-    { id: 'open', label: 'Open' },
+  async function handleRowOpenScheduled(m: MarketCatalogRow) {
+    setRowActionBusyId(m.id);
+    setBulkError(null);
+    setBulkNotice(null);
+    try {
+      await api.openMarket(m.id);
+      setBulkNotice(`Opened scheduled market #${m.id} for live trading.`);
+      await fetchPage();
+      onDataChanged();
+    } catch (err) {
+      setBulkError(`#${m.id}: ${formatApiError(err)}`);
+    } finally {
+      setRowActionBusyId(null);
+    }
+  }
+
+  async function handleQuickPublishSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!quickPublishRow) return;
+    const closesAt = datetimeLocalToEpoch(qpCloses);
+    if (!closesAt) {
+      setQpError('Enter a valid closing timestamp.');
+      return;
+    }
+    const opensAt = qpMode === 'schedule' ? datetimeLocalToEpoch(qpOpens) : undefined;
+    if (qpMode === 'schedule' && !opensAt) {
+      setQpError('Enter a valid scheduled opening timestamp.');
+      return;
+    }
+    setQpBusy(true);
+    setQpError(null);
+    setBulkNotice(null);
+    try {
+      const res = await api.publishMarket(quickPublishRow.id, {
+        publish_mode: qpMode,
+        opens_at: opensAt ?? undefined,
+        closes_at: closesAt,
+        review_wording: qpReviewWording,
+      });
+      const publishedId = quickPublishRow.id;
+      setQuickPublishRow(null);
+      setBulkNotice(
+        res.status === 'scheduled'
+          ? `Market #${publishedId} scheduled to open automatically.`
+          : `Market #${publishedId} is now open for trading.`
+      );
+      await fetchPage();
+      onDataChanged();
+    } catch (err) {
+      setQpError(formatApiError(err));
+    } finally {
+      setQpBusy(false);
+    }
+  }
+
+  const presetItems: Array<{ id: MarketPreset; label: string; count?: number }> = [
+    { id: 'all', label: 'All', count: statusCounts.all },
+    { id: 'draft', label: 'Drafts', count: statusCounts.draft },
+    { id: 'scheduled', label: 'Scheduled', count: statusCounts.scheduled },
+    { id: 'open', label: 'Open', count: statusCounts.open },
     { id: 'closing_soon', label: 'Closing soonest' },
-    { id: 'paused', label: 'Paused' },
-    { id: 'draft', label: 'Drafts' },
-    { id: 'settled', label: 'Settled' },
+    { id: 'paused', label: 'Paused', count: statusCounts.paused },
+    { id: 'closed', label: 'Closed', count: statusCounts.closed },
+    { id: 'settled', label: 'Settled', count: statusCounts.settled },
   ];
+
+  const hasFilters = Boolean(appliedQuery.trim() || statusFilter || categoryFilter || sort !== 'id_desc');
 
   return (
     <div className="space-y-4">
@@ -379,7 +524,7 @@ function MarketsCatalogView({
                   setCsvError(null);
                   setCsvOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 h-8 px-3 cc-btn-secondary text-[12px] font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-8 px-3 cc-btn-secondary text-[12px] font-semibold whitespace-nowrap cursor-pointer"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Import CSV
@@ -387,7 +532,7 @@ function MarketsCatalogView({
               <button
                 type="button"
                 onClick={() => onNavigate('/control/markets/new')}
-                className="inline-flex items-center gap-1.5 h-8 px-3 cc-btn-primary text-[12px] cursor-pointer cc-transition"
+                className="inline-flex items-center gap-1.5 h-8 px-3 cc-btn-primary text-[12px] whitespace-nowrap cursor-pointer cc-transition"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Create market
@@ -398,7 +543,7 @@ function MarketsCatalogView({
             type="button"
             onClick={() => fetchPage()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 h-8 px-3 cc-btn-secondary text-[12px] font-semibold disabled:opacity-60 cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-8 px-3 cc-btn-secondary text-[12px] font-semibold disabled:opacity-60 whitespace-nowrap cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
@@ -414,13 +559,16 @@ function MarketsCatalogView({
               key={p.id}
               type="button"
               onClick={() => applyPreset(p.id)}
-              className={`h-7 px-2.5 rounded-[5px] text-[11px] font-semibold cursor-pointer cc-transition ${
+              className={`h-7 px-2.5 rounded-[5px] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer cc-transition ${
                 preset === p.id
                   ? 'bg-[var(--cc-accent-bg)] text-[var(--cc-primary)] border border-[var(--cc-accent-border)]'
                   : 'text-[var(--cc-muted)] hover:bg-[var(--cc-surface-subtle)] border border-transparent'
               }`}
             >
-              {p.label}
+              <span>{p.label}</span>
+              {typeof p.count === 'number' && (
+                <span className="cc-mono text-[10px] opacity-80 tabular-nums">({p.count})</span>
+              )}
             </button>
           ))}
         </div>
@@ -452,23 +600,6 @@ function MarketsCatalogView({
           </form>
 
           <select
-            aria-label="Status filter"
-            value={statusFilter}
-            onChange={(e) => {
-              setPreset('all');
-              setStatusFilter(e.target.value);
-            }}
-            className="h-8 px-2.5 cc-input text-[12px]"
-          >
-            <option value="">All statuses</option>
-            {MARKET_STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {humanizeStatus(st)}
-              </option>
-            ))}
-          </select>
-
-          <select
             aria-label="Category filter"
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
@@ -486,7 +617,6 @@ function MarketsCatalogView({
             aria-label="Sort order"
             value={sort}
             onChange={(e) => {
-              setPreset('all');
               setSort(e.target.value as 'id_desc' | 'closes_asc' | 'closes_desc');
             }}
             className="h-8 px-2.5 cc-input text-[12px]"
@@ -495,8 +625,40 @@ function MarketsCatalogView({
             <option value="closes_asc">Closing soonest</option>
             <option value="closes_desc">Closing latest</option>
           </select>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchInput('');
+                setAppliedQuery('');
+                setCategoryFilter('');
+                applyPreset('all');
+              }}
+              className="text-[12px] text-[var(--cc-muted)] hover:text-[var(--cc-ink)] px-1.5 whitespace-nowrap cursor-pointer"
+            >
+              Clear
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Clear draft-to-live guide when inspecting drafts */}
+      {statusFilter === 'draft' && (
+        <div className="cc-card-subtle px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--cc-muted)]">
+            <span className="font-semibold text-[var(--cc-ink)]">How drafts publish:</span>
+            <span>1. EN/FR/RW copy &amp; outcome wording</span>
+            <span className="text-[var(--cc-subtle)]">→</span>
+            <span>2. Future closing time</span>
+            <span className="text-[var(--cc-subtle)]">→</span>
+            <span>3. Publish live now or Schedule</span>
+          </div>
+          <span className="text-[11px] text-[var(--cc-subtle)]">
+            Select ready drafts to bulk-publish, or click Publish on any row.
+          </span>
+        </div>
+      )}
 
       {denied && (
         <div className="px-4 py-3 cc-card-subtle text-[12px] text-[var(--cc-muted)]">
@@ -517,6 +679,17 @@ function MarketsCatalogView({
             </span>
             {canMutate && (
               <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkError(null);
+                    setBulkAction('publish');
+                  }}
+                  className="h-7 px-2.5 cc-btn-primary text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <Rocket className="h-3 w-3" />
+                  Publish selected
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -601,7 +774,7 @@ function MarketsCatalogView({
         </div>
       )}
 
-      {/* Table: tight column proportions so zero desktop clipping occurs */}
+      {/* Table: clean columns sized for 1280px–1440px viewports with inline publish action */}
       <section className="cc-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
@@ -616,94 +789,166 @@ function MarketsCatalogView({
                     className="h-3.5 w-3.5 accent-[var(--cc-primary)] cursor-pointer"
                   />
                 </th>
-                <th className="px-3 h-9 w-[58px]">ID</th>
-                <th className="px-3 h-9">Contract</th>
-                <th className="px-3 h-9 whitespace-nowrap">Category</th>
-                <th className="px-3 h-9 whitespace-nowrap">Status</th>
-                <th className="px-3 h-9 whitespace-nowrap">Closes (CAT)</th>
-                <th className="px-3 h-9 whitespace-nowrap">Source</th>
-                <th className="px-3 h-9 text-right whitespace-nowrap">Orders / Vol</th>
-                <th className="px-3 h-9 text-right whitespace-nowrap">Eligibility</th>
+                <th className="px-2.5 h-9 w-[54px]">ID</th>
+                <th className="px-2.5 h-9">Contract</th>
+                <th className="px-2.5 h-9 whitespace-nowrap">Category</th>
+                <th className="px-2.5 h-9 whitespace-nowrap">Status</th>
+                <th className="px-2.5 h-9 whitespace-nowrap">Closes (CAT)</th>
+                <th className="px-2.5 h-9 text-right whitespace-nowrap">Orders / Vol</th>
+                <th className="pl-2.5 pr-3 h-9 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="cc-table-body text-[12px]">
               {loading && rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-[var(--cc-subtle)]">
+                  <td colSpan={8} className="px-4 py-8 text-center text-[var(--cc-subtle)]">
                     Loading markets…
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-8 text-center text-[var(--cc-subtle)]">
+                  <td colSpan={8} className="px-4 py-8 text-center text-[var(--cc-subtle)]">
                     No markets match these filters.
                   </td>
                 </tr>
               ) : (
-                rows.map((m) => (
-                  <tr
-                    key={m.id}
-                    onClick={() => onNavigate(`/control/markets/${m.id}`)}
-                    className="h-10 cc-table-row cursor-pointer"
-                  >
-                    <td
-                      className="pl-3 pr-1"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                      }}
+                rows.map((m) => {
+                  const isPreLive = m.status === 'draft' || m.status === 'scheduled';
+                  const blockers = m.publish_blockers ?? [];
+                  return (
+                    <tr
+                      key={m.id}
+                      onClick={() => onNavigate(`/control/markets/${m.id}`)}
+                      className="cc-table-row cursor-pointer"
                     >
-                      <input
-                        type="checkbox"
-                        aria-label={`Select market #${m.id}`}
-                        checked={selectedIds.includes(m.id)}
-                        onChange={() => toggleSelect(m.id)}
-                        className="h-3.5 w-3.5 accent-[var(--cc-primary)] cursor-pointer"
-                      />
-                    </td>
-                    <td className="px-3 cc-mono text-[var(--cc-subtle)] whitespace-nowrap">
-                      #{m.id}
-                    </td>
-                    <td className="px-3 font-medium text-[var(--cc-ink)] max-w-[280px]">
-                      <div className="truncate">{m.title}</div>
-                      {(m.wording_complete === false || m.wording_reviewed === false) && (
-                        <span className="mt-0.5 inline-block text-[10px] font-semibold text-[var(--cc-warning)]">
-                          {m.wording_complete === false ? 'Wording missing' : 'Wording needs review'}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 text-[var(--cc-muted)] whitespace-nowrap">
-                      {m.category}
-                    </td>
-                    <td
-                      className={`px-3 font-semibold whitespace-nowrap ${statusTextTone(
-                        m.status
-                      )}`}
-                    >
-                      {humanizeStatus(m.status)}
-                    </td>
-                    <td className="px-3 cc-mono text-[var(--cc-muted)] whitespace-nowrap">
-                      {formatShortEpoch(m.closes_at)}
-                    </td>
-                    <td className="px-3 text-[var(--cc-muted)] max-w-[140px] truncate">
-                      {m.source}
-                    </td>
-                    <td className="px-3 text-right cc-mono text-[var(--cc-ink)] whitespace-nowrap">
-                      {m.open_order_count} /{' '}
-                      <span className="text-[var(--cc-muted)]">{m.trade_volume_contracts}</span>
-                    </td>
-                    <td className="px-3 text-right text-[11px] font-medium whitespace-nowrap">
-                      <span
-                        className={
-                          m.real_money_eligible
-                            ? 'text-[var(--cc-nominal)]'
-                            : 'text-[var(--cc-subtle)]'
-                        }
+                      <td
+                        className="pl-3 pr-1 py-2.5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
                       >
-                        {m.real_money_eligible ? 'Real money' : 'Simulation'}
-                      </span>
-                    </td>
-                  </tr>
-                ))
+                        <input
+                          type="checkbox"
+                          aria-label={`Select market #${m.id}`}
+                          checked={selectedIds.includes(m.id)}
+                          onChange={() => toggleSelect(m.id)}
+                          className="h-3.5 w-3.5 accent-[var(--cc-primary)] cursor-pointer"
+                        />
+                      </td>
+                      <td className="px-2.5 py-2.5 cc-mono text-[var(--cc-subtle)] whitespace-nowrap">
+                        #{m.id}
+                      </td>
+                      <td className="px-2.5 py-2.5 max-w-[360px]">
+                        <div className="font-medium text-[var(--cc-ink)] truncate">{m.title}</div>
+                        <div className="mt-0.5 text-[11px] flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[var(--cc-subtle)]">
+                          <span className="truncate max-w-[180px]">{m.source}</span>
+                          <span>·</span>
+                          <span
+                            className={
+                              m.real_money_eligible
+                                ? 'text-[var(--cc-nominal)]'
+                                : 'text-[var(--cc-subtle)]'
+                            }
+                          >
+                            {m.real_money_eligible ? 'Real money' : 'Simulation'}
+                          </span>
+                          {isPreLive && m.publish_ready && (
+                            <>
+                              <span>·</span>
+                              <span className="font-semibold text-[var(--cc-nominal)]">
+                                {blockers.includes('wording_unreviewed')
+                                  ? 'Ready (confirm wording)'
+                                  : 'Ready to publish'}
+                              </span>
+                            </>
+                          )}
+                          {isPreLive && !m.publish_ready && blockers.length > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="font-semibold text-[var(--cc-warning)]">
+                                {blockers.map(formatPublishBlocker).join(' · ')}
+                              </span>
+                            </>
+                          )}
+                          {!isPreLive &&
+                            (m.wording_complete === false || m.wording_reviewed === false) && (
+                              <>
+                                <span>·</span>
+                                <span className="font-semibold text-[var(--cc-warning)]">
+                                  {m.wording_complete === false
+                                    ? 'Wording missing'
+                                    : 'Wording needs review'}
+                                </span>
+                              </>
+                            )}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2.5 text-[var(--cc-muted)] whitespace-nowrap">
+                        {m.category}
+                      </td>
+                      <td
+                        className={`px-2.5 py-2.5 font-semibold whitespace-nowrap ${statusTextTone(
+                          m.status
+                        )}`}
+                      >
+                        {humanizeStatus(m.status)}
+                      </td>
+                      <td
+                        className={`px-2.5 py-2.5 cc-mono whitespace-nowrap ${
+                          isPreLive && m.close_time_valid === false
+                            ? 'text-[var(--cc-warning)] font-semibold'
+                            : 'text-[var(--cc-muted)]'
+                        }`}
+                      >
+                        {formatShortEpoch(m.closes_at)}
+                        {isPreLive && m.close_time_valid === false && (
+                          <span className="ml-1.5 font-sans text-[10px]">Past</span>
+                        )}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-right cc-mono text-[var(--cc-ink)] whitespace-nowrap">
+                        {m.open_order_count} /{' '}
+                        <span className="text-[var(--cc-muted)]">{m.trade_volume_contracts}</span>
+                      </td>
+                      <td
+                        className="pl-2.5 pr-3 py-2.5 text-right whitespace-nowrap"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                        }}
+                      >
+                        {canMutate && m.status === 'draft' ? (
+                          <button
+                            type="button"
+                            onClick={() => openQuickPublishModal(m)}
+                            className={
+                              m.publish_ready
+                                ? 'cc-btn-primary h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 cursor-pointer'
+                                : 'cc-btn-secondary h-7 px-2.5 text-[11px] font-semibold text-[var(--cc-warning)] whitespace-nowrap shrink-0 cursor-pointer'
+                            }
+                          >
+                            {m.publish_ready ? 'Publish' : 'Fix & publish'}
+                          </button>
+                        ) : canMutate && m.status === 'scheduled' ? (
+                          <button
+                            type="button"
+                            disabled={rowActionBusyId === m.id}
+                            onClick={() => void handleRowOpenScheduled(m)}
+                            className="cc-btn-primary h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                          >
+                            {rowActionBusyId === m.id ? 'Opening…' : 'Open now'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(`/control/markets/${m.id}`)}
+                            className="text-[11px] font-medium text-[var(--cc-muted)] hover:text-[var(--cc-ink)] whitespace-nowrap cursor-pointer"
+                          >
+                            Inspect →
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -726,6 +971,250 @@ function MarketsCatalogView({
           )}
         </div>
       </section>
+
+      {/* Quick Publish Draft Modal */}
+      {quickPublishRow && (
+        <div
+          className="cc-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Publish draft market #${quickPublishRow.id}`}
+          onClick={() => setQuickPublishRow(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleQuickPublishSubmit}
+            className="cc-glass-modal w-full max-w-[520px] overflow-hidden rounded-[12px] shadow-xl"
+          >
+            <div className="px-5 py-3.5 cc-card-header flex items-center justify-between gap-3">
+              <h2 className="text-[15px] font-bold text-[var(--cc-ink)]">
+                Publish draft #{quickPublishRow.id}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setQuickPublishRow(null)}
+                aria-label="Close publish modal"
+                className="p-1 text-[var(--cc-subtle)] hover:text-[var(--cc-ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-[12px]">
+              <div className="p-3 cc-card-subtle space-y-1">
+                <div className="font-semibold text-[var(--cc-ink)]">{quickPublishRow.title}</div>
+                <div className="text-[11px] text-[var(--cc-muted)]">
+                  {quickPublishRow.category} · {quickPublishRow.source}
+                </div>
+              </div>
+
+              {qpError && <div className="px-3 py-2 cc-banner-error text-[12px]">{qpError}</div>}
+
+              {/* Readiness checklist */}
+              <div className="space-y-2 border border-[var(--cc-border)] rounded-[8px] p-3">
+                <div className="text-[11px] font-semibold text-[var(--cc-subtle)]">
+                  Publish readiness checks
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--cc-ink)]">
+                    {quickPublishRow.translations_complete !== false ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--cc-nominal)] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cc-warning)] shrink-0" />
+                    )}
+                    Title &amp; rules (EN / FR / RW)
+                  </span>
+                  {quickPublishRow.translations_complete !== false ? (
+                    <span className="text-[11px] font-semibold text-[var(--cc-nominal)]">Complete</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = quickPublishRow.id;
+                        setQuickPublishRow(null);
+                        onNavigate(`/control/markets/${targetId}?publish=1`);
+                      }}
+                      className="text-[11px] font-semibold text-[var(--cc-warning)] hover:underline cursor-pointer"
+                    >
+                      Edit copy →
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--cc-ink)]">
+                    {quickPublishRow.wording_complete !== false ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--cc-nominal)] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cc-warning)] shrink-0" />
+                    )}
+                    Outcome labels &amp; win conditions
+                  </span>
+                  {quickPublishRow.wording_complete !== false ? (
+                    <span className="text-[11px] font-semibold text-[var(--cc-nominal)]">
+                      {quickPublishRow.wording_reviewed ? 'Reviewed' : 'Complete'}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = quickPublishRow.id;
+                        setQuickPublishRow(null);
+                        onNavigate(`/control/markets/${targetId}?publish=1`);
+                      }}
+                      className="text-[11px] font-semibold text-[var(--cc-warning)] hover:underline cursor-pointer"
+                    >
+                      Fill wording →
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--cc-ink)]">
+                    {quickPublishRow.close_time_valid !== false ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--cc-nominal)] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cc-warning)] shrink-0" />
+                    )}
+                    Future closing time
+                  </span>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      quickPublishRow.close_time_valid !== false
+                        ? 'text-[var(--cc-nominal)]'
+                        : 'text-[var(--cc-warning)]'
+                    }`}
+                  >
+                    {quickPublishRow.close_time_valid !== false
+                      ? 'Valid'
+                      : 'Expired — updated below'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQpMode('open_now')}
+                  className={`p-2.5 text-left rounded-[6px] border cursor-pointer ${
+                    qpMode === 'open_now'
+                      ? 'border-[var(--cc-primary)] bg-[var(--cc-accent-bg)] text-[var(--cc-ink)]'
+                      : 'border-[var(--cc-border)] text-[var(--cc-muted)]'
+                  }`}
+                >
+                  <div className="font-semibold">Publish live now</div>
+                  <div className="text-[11px] text-[var(--cc-subtle)] mt-0.5">
+                    Opens immediately for trading.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQpMode('schedule')}
+                  className={`p-2.5 text-left rounded-[6px] border cursor-pointer ${
+                    qpMode === 'schedule'
+                      ? 'border-[var(--cc-primary)] bg-[var(--cc-accent-bg)] text-[var(--cc-ink)]'
+                      : 'border-[var(--cc-border)] text-[var(--cc-muted)]'
+                  }`}
+                >
+                  <div className="font-semibold">Schedule opening</div>
+                  <div className="text-[11px] text-[var(--cc-subtle)] mt-0.5">
+                    Auto-opens at set time.
+                  </div>
+                </button>
+              </div>
+
+              <div className={qpMode === 'schedule' ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+                {qpMode === 'schedule' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-[var(--cc-muted)] mb-1">
+                      Opens (CAT)
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={qpOpens}
+                      onChange={(e) => setQpOpens(e.target.value)}
+                      required
+                      className="w-full h-9 px-2.5 cc-input text-[12px] cc-mono"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="block text-[11px] font-semibold text-[var(--cc-muted)] mb-1">
+                    Closes (CAT)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={qpCloses}
+                    onChange={(e) => setQpCloses(e.target.value)}
+                    required
+                    className="w-full h-9 px-2.5 cc-input text-[12px] cc-mono"
+                  />
+                </div>
+              </div>
+
+              {quickPublishRow.wording_complete !== false && !quickPublishRow.wording_reviewed && (
+                <label className="inline-flex items-center gap-2 text-[var(--cc-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={qpReviewWording}
+                    onChange={(e) => setQpReviewWording(e.target.checked)}
+                    className="accent-[var(--cc-primary)]"
+                  />
+                  Mark outcome wording as reviewed
+                </label>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--cc-border)]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = quickPublishRow.id;
+                    setQuickPublishRow(null);
+                    onNavigate(`/control/markets/${targetId}`);
+                  }}
+                  className="text-[11px] font-semibold text-[var(--cc-primary)] hover:underline cursor-pointer"
+                >
+                  Open full market page →
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuickPublishRow(null)}
+                    className="h-8 px-3 cc-btn-secondary text-[12px] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  {quickPublishRow.translations_complete === false ||
+                  quickPublishRow.wording_complete === false ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = quickPublishRow.id;
+                        setQuickPublishRow(null);
+                        onNavigate(`/control/markets/${targetId}?publish=1`);
+                      }}
+                      className="h-8 px-3.5 cc-btn-primary text-[12px] cursor-pointer"
+                    >
+                      Fix copy &amp; wording →
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={qpBusy}
+                      className="h-8 px-3.5 cc-btn-primary text-[12px] disabled:opacity-50 cursor-pointer"
+                    >
+                      {qpBusy
+                        ? 'Publishing…'
+                        : qpMode === 'schedule'
+                          ? 'Schedule market'
+                          : 'Publish live now'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* CSV Import Modal */}
       {csvOpen && (
@@ -813,6 +1302,7 @@ function normalizeDetailTab(raw: string): DetailTabId {
 function MarketDetailView({
   marketId,
   initialTab,
+  initialOpenPublish,
   api,
   canMutate,
   onNavigate,
@@ -820,6 +1310,7 @@ function MarketDetailView({
 }: {
   marketId: number;
   initialTab: string;
+  initialOpenPublish?: boolean;
   api: ControlApi;
   canMutate: boolean;
   onNavigate: (path: string) => void;
@@ -833,6 +1324,7 @@ function MarketDetailView({
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<DetailTabId>(() => normalizeDetailTab(initialTab));
   const [wordingOpen, setWordingOpen] = useState(false);
+  const [wordingAutoBusy, setWordingAutoBusy] = useState(false);
   const [wordingForm, setWordingForm] = useState({
     yes_label_en: '',
     yes_label_fr: '',
@@ -856,10 +1348,13 @@ function MarketDetailView({
   // Impact modal for pause / close
   const [impactAction, setImpactAction] = useState<'pause' | 'close' | null>(null);
 
-  // Schedule & clone dialogs
+  // Unified Publish / Schedule & clone dialogs
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [publishMode, setPublishMode] = useState<'open_now' | 'schedule'>('open_now');
   const [schedOpens, setSchedOpens] = useState('');
   const [schedCloses, setSchedCloses] = useState('');
+  const [pubReviewWording, setPubReviewWording] = useState(true);
+  const [pubError, setPubError] = useState<string | null>(null);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [cloneOpens, setCloneOpens] = useState('');
   const [cloneCloses, setCloneCloses] = useState('');
@@ -906,6 +1401,56 @@ function MarketDetailView({
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (initialOpenPublish && market && market.status === 'draft' && canMutate) {
+      setPublishMode('open_now');
+      setPubError(null);
+      setScheduleOpen(true);
+    }
+  }, [initialOpenPublish, market?.id, market?.status, canMutate]);
+
+  function openWordingModalForMarket(m: MarketDetailResponse) {
+    setWordingError(null);
+    setWordingForm({
+      yes_label_en: m.yes_label?.en || '',
+      yes_label_fr: m.yes_label?.fr || '',
+      yes_label_rw: m.yes_label?.rw || '',
+      no_label_en: m.no_label?.en || '',
+      no_label_fr: m.no_label?.fr || '',
+      no_label_rw: m.no_label?.rw || '',
+      yes_condition_en: m.yes_condition?.en || '',
+      yes_condition_fr: m.yes_condition?.fr || '',
+      yes_condition_rw: m.yes_condition?.rw || '',
+      no_condition_en: m.no_condition?.en || '',
+      no_condition_fr: m.no_condition?.fr || '',
+      no_condition_rw: m.no_condition?.rw || '',
+    });
+    setWordingOpen(true);
+  }
+
+  function openEditModalForMarket(m: MarketDetailResponse) {
+    const now = Math.floor(Date.now() / 1000);
+    setEditError(null);
+    setEditCategory(m.category || 'Economy');
+    setEditTitle(m.title_en || m.title || '');
+    setEditTitleRw(m.title_rw || '');
+    setEditTitleFr(m.title_fr || '');
+    setEditRules(m.rules_en || m.rules || '');
+    setEditRulesRw(m.rules_rw || '');
+    setEditRulesFr(m.rules_fr || '');
+    setEditSource(m.source || '');
+    setEditCloses(epochToDatetimeLocal(m.closes_at > now + 60 ? m.closes_at : now + 86400));
+    setEditRealMoney(Boolean(m.real_money_eligible));
+    setEditOpen(true);
+  }
+
+  function openPublishModal(mode: 'open_now' | 'schedule') {
+    setPublishMode(mode);
+    setPubReviewWording(true);
+    setPubError(null);
+    setScheduleOpen(true);
+  }
 
   async function runSimpleAction(label: string, fn: () => Promise<unknown>) {
     setActionError(null);
@@ -1009,24 +1554,7 @@ function MarketDetailView({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => {
-                  setWordingError(null);
-                  setWordingForm({
-                    yes_label_en: market.yes_label?.en || '',
-                    yes_label_fr: market.yes_label?.fr || '',
-                    yes_label_rw: market.yes_label?.rw || '',
-                    no_label_en: market.no_label?.en || '',
-                    no_label_fr: market.no_label?.fr || '',
-                    no_label_rw: market.no_label?.rw || '',
-                    yes_condition_en: market.yes_condition?.en || '',
-                    yes_condition_fr: market.yes_condition?.fr || '',
-                    yes_condition_rw: market.yes_condition?.rw || '',
-                    no_condition_en: market.no_condition?.en || '',
-                    no_condition_fr: market.no_condition?.fr || '',
-                    no_condition_rw: market.no_condition?.rw || '',
-                  });
-                  setWordingOpen(true);
-                }}
+                onClick={() => openWordingModalForMarket(market)}
                 className={`h-8 px-3 text-[12px] cursor-pointer ${
                   market.wording_complete === false || market.wording_reviewed === false
                     ? 'rounded-[6px] border border-[var(--cc-warning)] text-[var(--cc-warning)] font-semibold hover:opacity-90'
@@ -1045,20 +1573,7 @@ function MarketDetailView({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => {
-                    setEditError(null);
-                    setEditCategory(market.category || 'Economy');
-                    setEditTitle(market.title_en || market.title || '');
-                    setEditTitleRw(market.title_rw || '');
-                    setEditTitleFr(market.title_fr || '');
-                    setEditRules(market.rules_en || market.rules || '');
-                    setEditRulesRw(market.rules_rw || '');
-                    setEditRulesFr(market.rules_fr || '');
-                    setEditSource(market.source || '');
-                    setEditCloses(epochToDatetimeLocal(market.closes_at));
-                    setEditRealMoney(Boolean(market.real_money_eligible));
-                    setEditOpen(true);
-                  }}
+                  onClick={() => openEditModalForMarket(market)}
                   className="h-8 px-3 cc-btn-secondary text-[12px] cursor-pointer"
                 >
                   Edit draft
@@ -1066,10 +1581,19 @@ function MarketDetailView({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setScheduleOpen(true)}
-                  className="h-8 px-3 cc-btn-primary text-[12px] cursor-pointer"
+                  onClick={() => openPublishModal('schedule')}
+                  className="h-8 px-3 cc-btn-secondary text-[12px] cursor-pointer"
                 >
                   Schedule
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openPublishModal('open_now')}
+                  className="h-8 px-3 cc-btn-primary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Rocket className="h-3.5 w-3.5" />
+                  Publish
                 </button>
               </>
             )}
@@ -1242,6 +1766,174 @@ function MarketDetailView({
           ))}
         </div>
       </div>
+
+      {/* Draft & Scheduled Publishing Readiness Checklist */}
+      {(market.status === 'draft' || market.status === 'scheduled') && (() => {
+        const nowEpoch = Math.floor(Date.now() / 1000);
+        const missingLocales = (['en', 'fr', 'rw'] as const).filter(
+          (loc) =>
+            !(market[`title_${loc}`] || '').trim() || !(market[`rules_${loc}`] || '').trim()
+        );
+        const translationsOk = missingLocales.length === 0;
+        const wordingOk = market.wording_complete !== false;
+        const wordingReviewed = Boolean(market.wording_reviewed);
+        const closeValid = market.closes_at > nowEpoch;
+        const allReady = translationsOk && wordingOk && closeValid;
+
+        return (
+          <section className="cc-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[14px] font-semibold text-[var(--cc-ink)]">
+                  {market.status === 'draft'
+                    ? 'Draft publishing checklist'
+                    : 'Scheduled opening checklist'}
+                </h2>
+                <p className="text-[12px] text-[var(--cc-muted)]">
+                  {market.status === 'scheduled'
+                    ? `Scheduled to open at ${formatEpoch(market.open_at)} and close at ${formatEpoch(market.closes_at)}.`
+                    : allReady
+                      ? 'All required copy, wording, and schedule checks pass. Ready to publish live or schedule.'
+                      : 'Complete the items marked below before this draft can go live.'}
+                </p>
+              </div>
+              {canMutate && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {market.status === 'draft' ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openPublishModal('schedule')}
+                        className="h-8 px-3 cc-btn-secondary text-[12px] cursor-pointer"
+                      >
+                        Schedule for later
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => openPublishModal('open_now')}
+                        className="h-8 px-3.5 cc-btn-primary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Rocket className="h-3.5 w-3.5" />
+                        Publish live now
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => runSimpleAction('Market opened.', () => api.openMarket(market.id))}
+                      className="h-8 px-3.5 cc-btn-primary text-[12px] cursor-pointer"
+                    >
+                      Open now
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-[12px]">
+              <div className="p-3 cc-card-subtle flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[var(--cc-ink)] flex items-center gap-1.5">
+                    {translationsOk ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--cc-nominal)] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cc-warning)] shrink-0" />
+                    )}
+                    1. EN / FR / RW title &amp; rules
+                  </div>
+                  <div
+                    className={`text-[11px] ${
+                      translationsOk ? 'text-[var(--cc-nominal)]' : 'text-[var(--cc-warning)]'
+                    }`}
+                  >
+                    {translationsOk
+                      ? 'All 3 languages filled'
+                      : `Missing: ${missingLocales.map((l) => l.toUpperCase()).join(', ')}`}
+                  </div>
+                </div>
+                {canMutate && (
+                  <button
+                    type="button"
+                    onClick={() => openEditModalForMarket(market)}
+                    className="text-[11px] font-semibold text-[var(--cc-primary)] hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    {translationsOk ? 'Edit' : 'Complete'}
+                  </button>
+                )}
+              </div>
+
+              <div className="p-3 cc-card-subtle flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[var(--cc-ink)] flex items-center gap-1.5">
+                    {wordingOk ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--cc-nominal)] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cc-warning)] shrink-0" />
+                    )}
+                    2. Outcome labels &amp; conditions
+                  </div>
+                  <div
+                    className={`text-[11px] ${
+                      wordingOk && wordingReviewed
+                        ? 'text-[var(--cc-nominal)]'
+                        : 'text-[var(--cc-warning)]'
+                    }`}
+                  >
+                    {!wordingOk
+                      ? `Missing ${market.wording_missing?.length ?? ''} field(s)`
+                      : wordingReviewed
+                        ? 'Complete & reviewed'
+                        : 'Complete — confirm wording'}
+                  </div>
+                </div>
+                {canMutate && (
+                  <button
+                    type="button"
+                    onClick={() => openWordingModalForMarket(market)}
+                    className="text-[11px] font-semibold text-[var(--cc-primary)] hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    {!wordingOk ? 'Fill wording' : wordingReviewed ? 'Edit' : 'Review'}
+                  </button>
+                )}
+              </div>
+
+              <div className="p-3 cc-card-subtle flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[var(--cc-ink)] flex items-center gap-1.5">
+                    {closeValid ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[var(--cc-nominal)] shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 text-[var(--cc-warning)] shrink-0" />
+                    )}
+                    3. Future closing schedule
+                  </div>
+                  <div
+                    className={`text-[11px] cc-mono ${
+                      closeValid ? 'text-[var(--cc-nominal)]' : 'text-[var(--cc-warning)]'
+                    }`}
+                  >
+                    {closeValid
+                      ? `Closes ${formatShortEpoch(market.closes_at)}`
+                      : `Past: ${formatShortEpoch(market.closes_at)}`}
+                  </div>
+                </div>
+                {canMutate && market.status === 'draft' && (
+                  <button
+                    type="button"
+                    onClick={() => openPublishModal('open_now')}
+                    className="text-[11px] font-semibold text-[var(--cc-primary)] hover:underline whitespace-nowrap cursor-pointer"
+                  >
+                    {closeValid ? 'Adjust' : 'Set time'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Overview Tab */}
       {tab === 'overview' && (
@@ -1657,12 +2349,50 @@ function MarketDetailView({
             }}
             className="w-full max-w-[680px] max-h-[88vh] overflow-y-auto cc-card p-5 space-y-4 shadow-xl"
           >
-            <h2 className="text-[16px] font-bold text-[var(--cc-ink)]">
-              Outcome labels & win conditions — #{market.id}
-            </h2>
-            <p className="text-[12px] text-[var(--cc-muted)]">
-              Required in English, French, and Kinyarwanda before publishing. Write short plain conditions (for example: &ldquo;if the measure is above 10% for Q4&rdquo;).
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-[16px] font-bold text-[var(--cc-ink)]">
+                  Outcome labels &amp; win conditions — #{market.id}
+                </h2>
+                <p className="text-[12px] text-[var(--cc-muted)] mt-0.5">
+                  Required in English, French, and Kinyarwanda before publishing. Write short plain conditions (for example: &ldquo;if the measure is above 10% for Q4&rdquo;).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={wordingAutoBusy}
+                onClick={async () => {
+                  setWordingAutoBusy(true);
+                  setWordingError(null);
+                  try {
+                    const res = await api.suggestMarketWording(market.id);
+                    const sug = res.suggestion ?? {};
+                    setWordingForm((prev) => ({
+                      yes_label_en: prev.yes_label_en.trim() || sug.yes_label_en || '',
+                      yes_label_fr: prev.yes_label_fr.trim() || sug.yes_label_fr || '',
+                      yes_label_rw: prev.yes_label_rw.trim() || sug.yes_label_rw || '',
+                      no_label_en: prev.no_label_en.trim() || sug.no_label_en || '',
+                      no_label_fr: prev.no_label_fr.trim() || sug.no_label_fr || '',
+                      no_label_rw: prev.no_label_rw.trim() || sug.no_label_rw || '',
+                      yes_condition_en: prev.yes_condition_en.trim() || sug.yes_condition_en || '',
+                      yes_condition_fr: prev.yes_condition_fr.trim() || sug.yes_condition_fr || '',
+                      yes_condition_rw: prev.yes_condition_rw.trim() || sug.yes_condition_rw || '',
+                      no_condition_en: prev.no_condition_en.trim() || sug.no_condition_en || '',
+                      no_condition_fr: prev.no_condition_fr.trim() || sug.no_condition_fr || '',
+                      no_condition_rw: prev.no_condition_rw.trim() || sug.no_condition_rw || '',
+                    }));
+                  } catch (err) {
+                    setWordingError(formatApiError(err));
+                  } finally {
+                    setWordingAutoBusy(false);
+                  }
+                }}
+                className="h-7 px-2.5 cc-btn-secondary text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                {wordingAutoBusy ? 'Suggesting…' : 'Auto-fill empty fields'}
+              </button>
+            </div>
             {wordingError && <div className="px-3 py-2 cc-banner-error text-[12px]">{wordingError}</div>}
             {(['en', 'fr', 'rw'] as const).map((loc) => (
               <div key={loc} className="space-y-2 pt-2 border-t border-[var(--cc-border)]">
@@ -1726,14 +2456,14 @@ function MarketDetailView({
                 disabled={busy}
                 className="h-8 px-3 cc-btn-primary text-[12px] cursor-pointer"
               >
-                Save & mark reviewed
+                Save &amp; mark reviewed
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* Schedule Modal */}
+      {/* Unified Publish / Schedule Modal */}
       {scheduleOpen && (
         <div
           className="cc-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -1745,40 +2475,102 @@ function MarketDetailView({
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
-              const opensAt = datetimeLocalToEpoch(schedOpens);
+              setPubError(null);
               const closesAt = datetimeLocalToEpoch(schedCloses);
-              if (!opensAt || !closesAt) {
-                setActionError('Enter valid opening and closing timestamps.');
+              const opensAt = publishMode === 'schedule' ? datetimeLocalToEpoch(schedOpens) : undefined;
+              if (!closesAt || (publishMode === 'schedule' && !opensAt)) {
+                setPubError('Enter valid opening and closing timestamps.');
                 return;
               }
-              setScheduleOpen(false);
-              await runSimpleAction('Market scheduled.', () =>
-                api.scheduleMarket(market.id, { opens_at: opensAt, closes_at: closesAt })
-              );
+              setBusy(true);
+              setActionError(null);
+              setActionNotice(null);
+              try {
+                const res = await api.publishMarket(market.id, {
+                  publish_mode: publishMode,
+                  opens_at: opensAt ?? undefined,
+                  closes_at: closesAt,
+                  review_wording: pubReviewWording,
+                });
+                setScheduleOpen(false);
+                setActionNotice(
+                  res.status === 'scheduled'
+                    ? 'Market scheduled for automatic opening.'
+                    : 'Market published and now open for trading.'
+                );
+                await load();
+                onDataChanged();
+              } catch (err) {
+                setPubError(formatApiError(err));
+              } finally {
+                setBusy(false);
+              }
             }}
-            className="w-full max-w-[420px] cc-card p-5 space-y-4 shadow-xl"
+            className="w-full max-w-[460px] cc-card p-5 space-y-4 shadow-xl"
           >
-            <h2 className="text-[16px] font-bold text-[var(--cc-ink)]">
-              Schedule market #{market.id}
-            </h2>
-            <p className="text-[12px] text-[var(--cc-muted)]">
-              All three languages (English, Kinyarwanda, French) must be filled before scheduling.
-            </p>
-            <div>
-              <label className="block text-[11px] font-semibold text-[var(--cc-muted)] mb-1">
-                Opens
-              </label>
-              <input
-                type="datetime-local"
-                value={schedOpens}
-                onChange={(e) => setSchedOpens(e.target.value)}
-                required
-                className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
-              />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[16px] font-bold text-[var(--cc-ink)]">
+                Publish market #{market.id}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setScheduleOpen(false)}
+                className="p-1 text-[var(--cc-subtle)] hover:text-[var(--cc-ink)] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
+            <p className="text-[12px] text-[var(--cc-muted)]">
+              Requires complete EN/FR/RW copy, 12 wording fields, and a future closing time.
+            </p>
+            {pubError && <div className="px-3 py-2 cc-banner-error text-[12px]">{pubError}</div>}
+            <div className="grid grid-cols-2 gap-2 text-[12px]">
+              <button
+                type="button"
+                onClick={() => setPublishMode('open_now')}
+                className={`p-2.5 text-left rounded-[6px] border cursor-pointer ${
+                  publishMode === 'open_now'
+                    ? 'border-[var(--cc-primary)] bg-[var(--cc-accent-bg)] text-[var(--cc-ink)]'
+                    : 'border-[var(--cc-border)] text-[var(--cc-muted)]'
+                }`}
+              >
+                <div className="font-semibold">Publish live now</div>
+                <div className="text-[11px] text-[var(--cc-subtle)] mt-0.5">
+                  Open immediately for trading.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPublishMode('schedule')}
+                className={`p-2.5 text-left rounded-[6px] border cursor-pointer ${
+                  publishMode === 'schedule'
+                    ? 'border-[var(--cc-primary)] bg-[var(--cc-accent-bg)] text-[var(--cc-ink)]'
+                    : 'border-[var(--cc-border)] text-[var(--cc-muted)]'
+                }`}
+              >
+                <div className="font-semibold">Schedule opening</div>
+                <div className="text-[11px] text-[var(--cc-subtle)] mt-0.5">
+                  Auto-open at set date/time.
+                </div>
+              </button>
+            </div>
+            {publishMode === 'schedule' && (
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--cc-muted)] mb-1">
+                  Opens (CAT)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={schedOpens}
+                  onChange={(e) => setSchedOpens(e.target.value)}
+                  required
+                  className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
+                />
+              </div>
+            )}
             <div>
               <label className="block text-[11px] font-semibold text-[var(--cc-muted)] mb-1">
-                Closes
+                Closes (CAT)
               </label>
               <input
                 type="datetime-local"
@@ -1788,7 +2580,18 @@ function MarketDetailView({
                 className="w-full h-9 px-3 cc-input text-[12px] cc-mono"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            {market.wording_complete !== false && !market.wording_reviewed && (
+              <label className="inline-flex items-center gap-2 text-[12px] text-[var(--cc-muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pubReviewWording}
+                  onChange={(e) => setPubReviewWording(e.target.checked)}
+                  className="accent-[var(--cc-primary)]"
+                />
+                Mark outcome wording as reviewed
+              </label>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setScheduleOpen(false)}
@@ -1796,8 +2599,16 @@ function MarketDetailView({
               >
                 Cancel
               </button>
-              <button type="submit" className="h-8 px-3 cc-btn-primary text-[12px] cursor-pointer">
-                Confirm schedule
+              <button
+                type="submit"
+                disabled={busy}
+                className="h-8 px-3.5 cc-btn-primary text-[12px] disabled:opacity-50 cursor-pointer"
+              >
+                {busy
+                  ? 'Publishing…'
+                  : publishMode === 'schedule'
+                    ? 'Confirm schedule'
+                    : 'Publish live now'}
               </button>
             </div>
           </form>
@@ -2013,6 +2824,11 @@ function MarketDetailView({
                   rules_fr: editRulesFr.trim(),
                   source: editSource.trim(),
                   closes_at: closesAt,
+                  opens_at:
+                    market.open_at && market.open_at > 0 && market.open_at < closesAt
+                      ? market.open_at
+                      : 0,
+                  event_id: market.event_id ?? null,
                   real_money_eligible: editRealMoney,
                 });
                 setEditOpen(false);
@@ -2027,18 +2843,37 @@ function MarketDetailView({
             }}
             className="w-full max-w-[640px] max-h-[90vh] overflow-y-auto cc-card p-5 space-y-3 shadow-xl"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-[16px] font-bold text-[var(--cc-ink)]">
                 Edit draft market #{market.id}
               </h2>
-              <button
-                type="button"
-                onClick={() => setEditOpen(false)}
-                className="p-1 text-[var(--cc-subtle)] hover:text-[var(--cc-ink)] cursor-pointer"
-                aria-label="Close edit draft modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {(!editTitleRw.trim() ||
+                  !editTitleFr.trim() ||
+                  !editRulesRw.trim() ||
+                  !editRulesFr.trim()) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!editTitleRw.trim()) setEditTitleRw(editTitle.trim());
+                      if (!editTitleFr.trim()) setEditTitleFr(editTitle.trim());
+                      if (!editRulesRw.trim()) setEditRulesRw(editRules.trim());
+                      if (!editRulesFr.trim()) setEditRulesFr(editRules.trim());
+                    }}
+                    className="h-7 px-2.5 cc-btn-secondary text-[11px] cursor-pointer"
+                  >
+                    Copy EN to empty FR/RW
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setEditOpen(false)}
+                  className="p-1 text-[var(--cc-subtle)] hover:text-[var(--cc-ink)] cursor-pointer"
+                  aria-label="Close edit draft modal"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             {editError && <div className="px-3 py-2 cc-banner-error text-[12px]">{editError}</div>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">

@@ -18,7 +18,7 @@ from io import StringIO
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -315,6 +315,13 @@ class MarketImport(BaseModel):
 class ScheduleMarket(BaseModel):
     opens_at: float
     closes_at: float
+
+
+class PublishMarketRequest(BaseModel):
+    publish_mode: Literal["open_now", "schedule"] = "open_now"
+    opens_at: float | None = None
+    closes_at: float | None = None
+    review_wording: bool = False
 
 
 class MarketWording(BaseModel):
@@ -7159,12 +7166,48 @@ def create_app(settings=None):
                             user["id"], {"wording_reviewed": True})
         return {"status": "ok", "wording_complete": True, "wording_reviewed": True}
 
+    def _validate_market_publish_ready(con, market, *, opens_at: float, closes_at: float, require_future_open: bool):
+        now = time.time()
+        if require_future_open and opens_at < now:
+            raise HTTPException(400, "Opening must be now or later, and before closing")
+        if closes_at <= now:
+            raise HTTPException(400, "Closing time must be in the future before publishing")
+        if closes_at <= opens_at:
+            raise HTTPException(400, "Opening must precede closing")
+        if not all((market[f"title_{locale}"] or "").strip()
+                   and (market[f"rules_{locale}"] or "").strip() for locale in db.LOCALES):
+            raise HTTPException(400, "Complete the market title and rules in all three languages")
+        w_meta = _market_wording_meta(market)
+        if not w_meta["wording_complete"]:
+            raise HTTPException(
+                400,
+                f"Complete outcome labels and win conditions in EN, FR, and RW before publishing: {', '.join(w_meta['wording_missing'])}",
+            )
+        if market["event_id"] is not None:
+            event = con.execute("SELECT * FROM events WHERE id=?", (market["event_id"],)).fetchone()
+            if not event or not all((event[f"title_{locale}"] or "").strip() for locale in db.LOCALES):
+                raise HTTPException(400, "Complete the event title in all three languages")
+            if (event["description_en"] or "").strip() and not all(
+                (event[f"description_{locale}"] or "").strip() for locale in db.LOCALES
+            ):
+                raise HTTPException(400, "Complete the event description in all three languages")
+        if (market["expected_publication_at"] is not None
+                and market["expected_publication_at"] < closes_at):
+            raise HTTPException(400, "Market must close before the expected result publication")
+
+    @app.get("/api/admin/markets/{market_id}/wording-suggestion")
+    def suggest_market_wording(market_id: int, user=Depends(admin_roles("market_creator")),
+                               con=Depends(conn)):
+        market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+        if not market:
+            raise HTTPException(404, "No such market")
+        from . import market_copy
+        suggested = market_copy.backfill_market_wording_dict(dict(market), con=con)
+        return {"market_id": market_id, "suggestion": suggested}
+
     @app.post("/api/admin/markets/{market_id}/schedule")
     def schedule_market(market_id: int, body: ScheduleMarket,
                         user=Depends(admin_roles("market_creator")), con=Depends(conn)):
-        now = time.time()
-        if body.opens_at < now or body.closes_at <= body.opens_at:
-            raise HTTPException(400, "Opening must be now or later, and before closing")
         with db.tx(con):
             lifecycle.process_due(con, s.dispute_window_seconds)
             market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
@@ -7172,26 +7215,9 @@ def create_app(settings=None):
                 raise HTTPException(404, "No such market")
             if market["status"] != "draft":
                 raise HTTPException(409, "Only a draft market can be scheduled")
-            if not all(market[f"title_{locale}"].strip()
-                       and market[f"rules_{locale}"].strip() for locale in db.LOCALES):
-                raise HTTPException(400, "Complete the market title and rules in all three languages")
-            w_meta = _market_wording_meta(market)
-            if not w_meta["wording_complete"]:
-                raise HTTPException(
-                    400,
-                    f"Complete outcome labels and win conditions in EN, FR, and RW before publishing: {', '.join(w_meta['wording_missing'])}",
-                )
-            if market["event_id"] is not None:
-                event = con.execute("SELECT * FROM events WHERE id=?", (market["event_id"],)).fetchone()
-                if not event or not all(event[f"title_{locale}"].strip() for locale in db.LOCALES):
-                    raise HTTPException(400, "Complete the event title in all three languages")
-                if event["description_en"].strip() and not all(
-                    event[f"description_{locale}"].strip() for locale in db.LOCALES
-                ):
-                    raise HTTPException(400, "Complete the event description in all three languages")
-            if (market["expected_publication_at"] is not None
-                    and market["expected_publication_at"] < body.closes_at):
-                raise HTTPException(400, "Market must close before the expected result publication")
+            _validate_market_publish_ready(
+                con, market, opens_at=body.opens_at, closes_at=body.closes_at, require_future_open=True
+            )
             con.execute(
                 "UPDATE markets SET open_at=?, closes_at=?, latest_determination_at=MAX("
                 "COALESCE(latest_determination_at,0),?,COALESCE(expected_publication_at,0)) WHERE id=?",
@@ -7227,6 +7253,113 @@ def create_app(settings=None):
             lifecycle.transition(con, market_id, "scheduled", "open", "market-opened",
                                  user["id"], {"opened_at": time.time()})
         return {"status": "open"}
+
+    @app.post("/api/admin/markets/{market_id}/publish")
+    def publish_market(market_id: int, body: PublishMarketRequest,
+                       user=Depends(admin_roles("market_creator")), con=Depends(conn)):
+        with db.tx(con):
+            lifecycle.process_due(con, s.dispute_window_seconds)
+            market = con.execute("SELECT * FROM markets WHERE id=?", (market_id,)).fetchone()
+            if not market:
+                raise HTTPException(404, "No such market")
+            cur_status = str(market["status"])
+            if cur_status == "open":
+                return {
+                    "status": "open",
+                    "open_at": market["open_at"],
+                    "closes_at": market["closes_at"],
+                }
+            if cur_status not in ("draft", "scheduled"):
+                raise HTTPException(409, f"Cannot publish market from '{cur_status}' status")
+
+            now = time.time()
+            target_closes = float(body.closes_at) if body.closes_at is not None else float(market["closes_at"])
+            raw_expected_pub = market["expected_publication_at"]
+            effective_expected_pub = raw_expected_pub
+            if (
+                body.closes_at is not None
+                and raw_expected_pub is not None
+                and float(raw_expected_pub) < now
+                and float(raw_expected_pub) < target_closes
+            ):
+                effective_expected_pub = target_closes + 3600
+
+            if body.publish_mode == "schedule":
+                target_opens = float(body.opens_at) if body.opens_at is not None else float(market["open_at"] or (now + 300))
+                if target_opens < now:
+                    target_opens = now + 60
+                _validate_market_publish_ready(
+                    con,
+                    {**dict(market), "expected_publication_at": effective_expected_pub},
+                    opens_at=target_opens,
+                    closes_at=target_closes,
+                    require_future_open=True,
+                )
+            else:
+                target_opens = float(body.opens_at) if body.opens_at is not None else now
+                if target_opens > now:
+                    target_opens = now
+                _validate_market_publish_ready(
+                    con,
+                    {**dict(market), "expected_publication_at": effective_expected_pub},
+                    opens_at=target_opens,
+                    closes_at=target_closes,
+                    require_future_open=False,
+                )
+
+            game = con.execute(
+                "SELECT ml.market_id,g.status,g.status_text FROM market_links ml "
+                "JOIN games g ON g.id=ml.entity_id "
+                "WHERE ml.market_id=? AND ml.entity_type='game' LIMIT 1",
+                (market_id,)).fetchone()
+            if body.publish_mode == "open_now" and game and (
+                engine.nba_game_halted(game["status"], game["status_text"])
+                or not engine.nba_game_quote_allowed(con, market_id)
+            ):
+                raise HTTPException(409, "This linked sports fixture is not in a safe trading window")
+
+            con.execute(
+                "UPDATE markets SET open_at=?, closes_at=?, expected_publication_at=?, "
+                "latest_determination_at=MAX(COALESCE(latest_determination_at,0),?,COALESCE(?,0)), "
+                "wording_reviewed=CASE WHEN ? THEN 1 ELSE wording_reviewed END "
+                "WHERE id=?",
+                (
+                    target_opens,
+                    target_closes,
+                    effective_expected_pub,
+                    target_closes,
+                    effective_expected_pub,
+                    1 if body.review_wording else 0,
+                    market_id,
+                ),
+            )
+
+            next_status = "scheduled" if body.publish_mode == "schedule" else "open"
+            action_name = "market-scheduled" if next_status == "scheduled" else "market-published"
+            if cur_status == next_status:
+                lifecycle.audit(con, market_id, action_name, cur_status, next_status,
+                                user["id"], {"opens_at": target_opens, "closes_at": target_closes})
+            else:
+                lifecycle.transition(con, market_id, cur_status, next_status, action_name,
+                                     user["id"], {"opens_at": target_opens, "closes_at": target_closes})
+            audit_admin(
+                con,
+                user["id"],
+                action_name,
+                "market",
+                market_id,
+                {"publish_mode": body.publish_mode, "opens_at": target_opens, "closes_at": target_closes},
+                before={"status": cur_status},
+                after={"status": next_status},
+            )
+            if next_status == "open" and game and s.mode == "play":
+                bot_flag = con.execute("SELECT value FROM meta WHERE key='liquidity_bot_enabled'").fetchone()
+                if bot_flag and bot_flag["value"] == "1":
+                    try:
+                        engine.refresh_liquidity(con, market_id, s.fee_per_contract)
+                    except Exception:
+                        pass
+            return {"status": next_status, "open_at": target_opens, "closes_at": target_closes}
 
     @app.post("/api/admin/markets/{market_id}/pause")
     def pause_market(market_id: int, user=Depends(admin_roles("market_creator")),

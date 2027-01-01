@@ -94,7 +94,94 @@ def _normalize_to_100(values: list[int]) -> list[int]:
     return floors
 
 
+_SPORTS_STOP_TOKENS = frozenset({
+    "fc", "sc", "ac", "as", "cf", "bc", "club", "team", "united", "city",
+    "rwanda", "kigali", "sport", "sports", "the", "al", "el",
+})
+_MATCH_VS_RE = re.compile(
+    r"^\s*(?P<a>.+?)\s+(?:vs\.?|v\.?)\s+(?P<b>[^—–\-]+?)(?:\s*[—–\-]\s*(?P<rest>.+))?\s*$",
+    re.I,
+)
+
+
+def _significant_team_tokens(name: str) -> set[str]:
+    tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9]{2,}", (name or "").lower())
+        if tok not in _SPORTS_STOP_TOKENS
+    }
+    return tokens
+
+
+def _team_mentioned_in_text(team_name: str, story_text_lower: str) -> bool:
+    if not team_name or not story_text_lower:
+        return False
+    clean_name = re.sub(r"\s+", " ", team_name.strip().lower())
+    if len(clean_name) >= 3 and re.search(rf"(?<![a-z0-9]){re.escape(clean_name)}(?![a-z0-9])", story_text_lower):
+        return True
+    sig = _significant_team_tokens(clean_name)
+    if not sig:
+        return False
+    # Every significant token of the club/team name must appear (e.g. "hilal" for "Al Hilal SC")
+    return all(
+        re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", story_text_lower)
+        for tok in sig
+    )
+
+
+def _classify_sports_match(
+    *,
+    category: str,
+    title: str,
+    story_text: str,
+) -> dict[str, Any] | None:
+    """For sports match markets/events only: extract teams and verify story relevance."""
+    if (category or "").strip().lower() != "sports":
+        return None
+    m = _MATCH_VS_RE.match(title or "")
+    if not m:
+        return None
+    team_a = m.group("a").strip()
+    team_b = m.group("b").strip()
+    if not team_a or not team_b or len(team_a) > 60 or len(team_b) > 60:
+        return None
+    lower_story = (story_text or "").lower()
+    if not lower_story.strip():
+        relevance = "match"
+    else:
+        has_a = _team_mentioned_in_text(team_a, lower_story)
+        has_b = _team_mentioned_in_text(team_b, lower_story)
+        if has_a and has_b:
+            relevance = "match"
+        elif has_a or has_b:
+            relevance = "team_next_match"
+        else:
+            relevance = "none"
+    is_90 = bool(re.search(r"\b90\s*min", title or "", re.I))
+    if relevance == "team_next_match":
+        ctx_en, ctx_fr, ctx_rw = "Next match", "Prochain match", "Umukino utaha"
+    else:
+        suffix_en = ", 90 minutes" if is_90 else ""
+        suffix_fr = ", 90 minutes" if is_90 else ""
+        suffix_rw = ", iminota 90" if is_90 else ""
+        ctx_en = f"{team_a} vs {team_b}{suffix_en}"
+        ctx_fr = f"{team_a} vs {team_b}{suffix_fr}"
+        ctx_rw = f"{team_a} na {team_b}{suffix_rw}"
+    return {
+        "team_a": team_a,
+        "team_b": team_b,
+        "relevance": relevance,
+        "question_en": "Who do you think will win?",
+        "question_fr": "Qui pensez-vous va gagner ?",
+        "question_rw": "Utekereza ko ari inde uri butsinde?",
+        "context_line_en": ctx_en,
+        "context_line_fr": ctx_fr,
+        "context_line_rw": ctx_rw,
+    }
+
+
 def _market_quote_snapshot(con, row, fee_per_contract: int) -> dict[str, Any]:
+    """Single source of truth matching app/main.py:3649-3658. Never defaults missing prices to 50."""
     mid = int(row["id"])
     b = engine.book(con, mid)
     best_yes_bid = b["yes"][0][0] if b["yes"] else None
@@ -110,13 +197,31 @@ def _market_quote_snapshot(con, row, fee_per_contract: int) -> dict[str, Any]:
         "SELECT yes_price FROM trades WHERE market_id=? ORDER BY id DESC LIMIT 1", (mid,)
     ).fetchone()
     last_yes = int(last_row["yes_price"]) if last_row else None
-    raw_prob = midpoint_yes if midpoint_yes is not None else last_yes
-    if raw_prob is None:
-        raw_prob = ask_yes if ask_yes is not None else (best_yes_bid if best_yes_bid is not None else 50)
-    raw_prob = max(1, min(99, int(raw_prob)))
+
+    if midpoint_yes is not None:
+        raw_prob: int | None = int(midpoint_yes)
+        price_source = "midpoint"
+    elif last_yes is not None:
+        raw_prob = int(last_yes)
+        price_source = "last_trade"
+    elif ask_yes is not None:
+        raw_prob = int(ask_yes)
+        price_source = "ask"
+    elif ask_no is not None:
+        raw_prob = int(100 - ask_no)
+        price_source = "ask"
+    else:
+        raw_prob = None
+        price_source = "none"
+
+    if raw_prob is not None:
+        raw_prob = max(1, min(99, raw_prob))
+
     keys = set(row.keys())
     return {
         "market_id": mid,
+        "event_id": int(row["event_id"]) if "event_id" in keys and row["event_id"] is not None else None,
+        "status": str(row["status"] or "open"),
         "title_en": (row["title_en"] if "title_en" in keys and row["title_en"] else row["title"]),
         "title_fr": (row["title_fr"] if "title_fr" in keys and row["title_fr"] else row["title"]),
         "title_rw": (row["title_rw"] if "title_rw" in keys and row["title_rw"] else row["title"]),
@@ -135,6 +240,9 @@ def _market_quote_snapshot(con, row, fee_per_contract: int) -> dict[str, Any]:
         "ask_yes": ask_yes,
         "ask_no": ask_no,
         "midpoint_yes": midpoint_yes,
+        "last_trade_yes": last_yes,
+        "has_price": raw_prob is not None,
+        "price_source": price_source,
         "probability_pct": raw_prob,
         "fee_per_contract": int(fee_per_contract),
     }
@@ -146,13 +254,18 @@ def _build_prediction_cards(
     *,
     now: float,
     fee_per_contract: int,
+    story_text: str = "",
+    allow_inactive: bool = False,
 ) -> list[dict[str, Any]]:
-    """Build Prediction Cards STRICTLY from approved content_links to open markets."""
+    """Build Prediction Cards STRICTLY from approved content_links with live market pricing."""
     cards: list[dict[str, Any]] = []
     seen_targets: set[tuple[str, int]] = set()
 
     for link in approved_links:
         if link.get("status") != "approved":
+            continue
+        link_kind = link.get("link_kind")
+        if link_kind and link_kind != "prediction_card":
             continue
         t_type = link.get("target_type")
         t_id = int(link.get("target_id") or 0)
@@ -162,45 +275,97 @@ def _build_prediction_cards(
             continue
 
         if t_type == "market":
-            m = con.execute(
-                "SELECT * FROM markets WHERE id=? AND status='open' AND closes_at>?",
-                (t_id, now),
-            ).fetchone()
+            if allow_inactive:
+                m = con.execute(
+                    "SELECT * FROM markets WHERE id=? AND status IN ('open','paused','closed','determined','settled','voided')",
+                    (t_id,),
+                ).fetchone()
+            else:
+                m = con.execute(
+                    "SELECT * FROM markets WHERE id=? AND status='open' AND closes_at>?",
+                    (t_id, now),
+                ).fetchone()
             if not m:
                 continue
             snap = _market_quote_snapshot(con, m, fee_per_contract)
+            match_info = _classify_sports_match(
+                category=str(m["category"] or ""),
+                title=snap["title_en"],
+                story_text=story_text,
+            )
+            if match_info and match_info["relevance"] == "none":
+                # Story mentions neither team in this match — never show an unrelated match card.
+                continue
+
+            yes_en = snap["yes_label_en"] or "Yes"
+            yes_fr = snap["yes_label_fr"] or ("Oui" if yes_en.lower() == "yes" else yes_en)
+            yes_rw = snap["yes_label_rw"] or ("Yego" if yes_en.lower() == "yes" else yes_en)
+            no_en = snap["no_label_en"] or "No"
+            no_fr = snap["no_label_fr"] or ("Non" if no_en.lower() == "no" else no_en)
+            no_rw = snap["no_label_rw"] or ("Oya" if no_en.lower() == "no" else no_en)
+            is_yes_no = yes_en.strip().lower() == "yes" and no_en.strip().lower() == "no"
+
+            prob_yes = snap["probability_pct"]
+            prob_no = (100 - prob_yes) if prob_yes is not None else None
             seen_targets.add((t_type, t_id))
+
+            q_en = match_info["question_en"] if match_info else snap["title_en"]
+            q_fr = match_info["question_fr"] if match_info else snap["title_fr"]
+            q_rw = match_info["question_rw"] if match_info else snap["title_rw"]
+            ctx_en = match_info["context_line_en"] if match_info else ""
+            ctx_fr = match_info["context_line_fr"] if match_info else ""
+            ctx_rw = match_info["context_line_rw"] if match_info else ""
+
+            m_status = snap["status"]
+            if m_status == "open" and snap["closes_at"] <= now:
+                m_status = "closed"
+
             cards.append({
                 "link_id": int(link["id"]),
+                "link_status": "approved",
                 "target_type": "market",
                 "target_id": t_id,
+                "event_id": snap["event_id"],
                 "category": m["category"],
+                "market_status": m_status,
                 "title_en": snap["title_en"],
                 "title_fr": snap["title_fr"],
                 "title_rw": snap["title_rw"],
+                "question_en": q_en,
+                "question_fr": q_fr,
+                "question_rw": q_rw,
+                "context_line_en": ctx_en,
+                "context_line_fr": ctx_fr,
+                "context_line_rw": ctx_rw,
+                "is_yes_no": is_yes_no,
+                "link_relevance": match_info["relevance"] if match_info else "direct",
                 "closes_at": snap["closes_at"],
                 "mutually_exclusive": False,
+                "has_price": snap["has_price"],
+                "price_source": snap["price_source"],
                 "fee_per_contract": int(fee_per_contract),
                 "options": [
                     {
                         "market_id": snap["market_id"],
                         "side": "yes",
-                        "label_en": snap["yes_label_en"] or "Yes",
-                        "label_fr": snap["yes_label_fr"] or "Oui",
-                        "label_rw": snap["yes_label_rw"] or "Yego",
-                        "probability_pct": snap["probability_pct"],
-                        "ask_price": snap["ask_yes"] if snap["ask_yes"] is not None else snap["probability_pct"],
+                        "label_en": yes_en,
+                        "label_fr": yes_fr,
+                        "label_rw": yes_rw,
+                        "probability_pct": prob_yes,
+                        "has_price": snap["has_price"],
+                        "ask_price": snap["ask_yes"],
                         "has_resting_ask": snap["ask_yes"] is not None,
                         "fee_per_contract": int(fee_per_contract),
                     },
                     {
                         "market_id": snap["market_id"],
                         "side": "no",
-                        "label_en": snap["no_label_en"] or "No",
-                        "label_fr": snap["no_label_fr"] or "Non",
-                        "label_rw": snap["no_label_rw"] or "Oya",
-                        "probability_pct": 100 - snap["probability_pct"],
-                        "ask_price": snap["ask_no"] if snap["ask_no"] is not None else (100 - snap["probability_pct"]),
+                        "label_en": no_en,
+                        "label_fr": no_fr,
+                        "label_rw": no_rw,
+                        "probability_pct": prob_no,
+                        "has_price": snap["has_price"],
+                        "ask_price": snap["ask_no"],
                         "has_resting_ask": snap["ask_no"] is not None,
                         "fee_per_contract": int(fee_per_contract),
                     },
@@ -210,19 +375,52 @@ def _build_prediction_cards(
             ev = con.execute("SELECT * FROM events WHERE id=?", (t_id,)).fetchone()
             if not ev:
                 continue
-            m_rows = con.execute(
-                "SELECT * FROM markets WHERE event_id=? AND status='open' AND closes_at>? ORDER BY id ASC",
-                (t_id, now),
-            ).fetchall()
+            if allow_inactive:
+                m_rows = con.execute(
+                    "SELECT * FROM markets WHERE event_id=? AND status IN ('open','paused','closed','determined','settled','voided') ORDER BY id ASC",
+                    (t_id,),
+                ).fetchall()
+            else:
+                m_rows = con.execute(
+                    "SELECT * FROM markets WHERE event_id=? AND status='open' AND closes_at>? ORDER BY id ASC",
+                    (t_id, now),
+                ).fetchall()
             if not m_rows:
                 continue
+            ekeys = set(ev.keys())
+            ev_title_en = ev["title_en"] if "title_en" in ekeys and ev["title_en"] else ev["title"]
+            ev_title_fr = ev["title_fr"] if "title_fr" in ekeys and ev["title_fr"] else ev["title"]
+            ev_title_rw = ev["title_rw"] if "title_rw" in ekeys and ev["title_rw"] else ev["title"]
+
+            match_info = _classify_sports_match(
+                category=str(ev["category"] or ""),
+                title=ev_title_en,
+                story_text=story_text,
+            )
+            if match_info and match_info["relevance"] == "none":
+                continue
+
             snaps = [_market_quote_snapshot(con, mr, fee_per_contract) for mr in m_rows]
             is_me = bool(ev["mutually_exclusive"])
-            if is_me and len(snaps) >= 2:
-                norm = _normalize_to_100([s["probability_pct"] for s in snaps])
+            all_priced = all(s["has_price"] and s["probability_pct"] is not None for s in snaps)
+            if is_me and len(snaps) >= 2 and all_priced:
+                norm = _normalize_to_100([int(s["probability_pct"]) for s in snaps])
                 for s, p in zip(snaps, norm):
                     s["probability_pct"] = p
-            ekeys = set(ev.keys())
+
+            any_open = any(s["status"] == "open" and s["closes_at"] > now for s in snaps)
+            statuses = {s["status"] for s in snaps}
+            if any_open:
+                ev_status = "open"
+            elif "paused" in statuses:
+                ev_status = "paused"
+            elif "settled" in statuses or "determined" in statuses:
+                ev_status = "settled"
+            elif "voided" in statuses:
+                ev_status = "voided"
+            else:
+                ev_status = "closed"
+
             seen_targets.add((t_type, t_id))
             options = []
             for s in snaps:
@@ -236,20 +434,41 @@ def _build_prediction_cards(
                     "label_fr": lbl_fr,
                     "label_rw": lbl_rw,
                     "probability_pct": s["probability_pct"],
-                    "ask_price": s["ask_yes"] if s["ask_yes"] is not None else s["probability_pct"],
+                    "has_price": s["has_price"],
+                    "ask_price": s["ask_yes"],
                     "has_resting_ask": s["ask_yes"] is not None,
                     "fee_per_contract": int(fee_per_contract),
                 })
+
+            q_en = match_info["question_en"] if match_info else ev_title_en
+            q_fr = match_info["question_fr"] if match_info else ev_title_fr
+            q_rw = match_info["question_rw"] if match_info else ev_title_rw
+            ctx_en = match_info["context_line_en"] if match_info else ""
+            ctx_fr = match_info["context_line_fr"] if match_info else ""
+            ctx_rw = match_info["context_line_rw"] if match_info else ""
+
             cards.append({
                 "link_id": int(link["id"]),
+                "link_status": "approved",
                 "target_type": "event",
                 "target_id": t_id,
+                "event_id": t_id,
                 "category": ev["category"],
-                "title_en": ev["title_en"] if "title_en" in ekeys and ev["title_en"] else ev["title"],
-                "title_fr": ev["title_fr"] if "title_fr" in ekeys and ev["title_fr"] else ev["title"],
-                "title_rw": ev["title_rw"] if "title_rw" in ekeys and ev["title_rw"] else ev["title"],
+                "market_status": ev_status,
+                "title_en": ev_title_en,
+                "title_fr": ev_title_fr,
+                "title_rw": ev_title_rw,
+                "question_en": q_en,
+                "question_fr": q_fr,
+                "question_rw": q_rw,
+                "context_line_en": ctx_en,
+                "context_line_fr": ctx_fr,
+                "context_line_rw": ctx_rw,
+                "is_yes_no": False,
+                "link_relevance": match_info["relevance"] if match_info else "direct",
                 "closes_at": min(s["closes_at"] for s in snaps),
                 "mutually_exclusive": is_me,
+                "has_price": any(s["has_price"] for s in snaps),
                 "fee_per_contract": int(fee_per_contract),
                 "options": options,
             })
@@ -419,11 +638,19 @@ def _enrich_cluster(
     clean_sum_rw = discovery_text.clean_discovery_text(row["summary_rw"] or row["summary_en"] or "", max_len=320)
 
     sensitive = discovery_text.is_sensitive_story(clean_title_en, clean_sum_en, items)
+    story_text_for_match = " ".join(
+        [clean_title_en, clean_sum_en, *(it.get("title") or "" for it in items[:4])]
+    )
     prediction_cards = (
         []
         if sensitive
         else _build_prediction_cards(
-            con, approved_links, now=now, fee_per_contract=fee_per_contract
+            con,
+            approved_links,
+            now=now,
+            fee_per_contract=fee_per_contract,
+            story_text=story_text_for_match,
+            allow_inactive=include_discussion,
         )
     )
 
@@ -594,11 +821,48 @@ def _attach_social_engagement(con, clusters: list[dict[str, Any]], viewer_id: in
         ).fetchall()
     }
 
+    # Overlay viewer-specific positions (`user_pick`) onto prediction cards without mutating cache
+    market_ids: set[int] = set()
+    for c in clusters:
+        for pc in c.get("prediction_cards") or []:
+            for opt in pc.get("options") or []:
+                mid = int(opt.get("market_id") or 0)
+                if mid > 0:
+                    market_ids.add(mid)
+    pos_map: dict[int, tuple[int, int]] = {}
+    if market_ids:
+        sorted_mids = sorted(market_ids)
+        mph = ",".join("?" for _ in sorted_mids)
+        for pr in con.execute(
+            f"SELECT market_id, yes, no FROM positions WHERE user_id=? AND market_id IN ({mph})",
+            (viewer_id, *sorted_mids),
+        ).fetchall():
+            pos_map[int(pr["market_id"])] = (int(pr["yes"] or 0), int(pr["no"] or 0))
+
     out: list[dict[str, Any]] = []
     for c in clusters:
         cid = int(c["id"])
+        cards_out = []
+        for pc in c.get("prediction_cards") or []:
+            pick = None
+            for opt in pc.get("options") or []:
+                mid = int(opt.get("market_id") or 0)
+                yes_q, no_q = pos_map.get(mid, (0, 0))
+                qty = yes_q if opt.get("side") == "yes" else no_q
+                if qty > 0:
+                    pick = {
+                        "market_id": mid,
+                        "side": opt.get("side"),
+                        "qty": qty,
+                        "label_en": opt.get("label_en"),
+                        "label_fr": opt.get("label_fr"),
+                        "label_rw": opt.get("label_rw"),
+                    }
+                    break
+            cards_out.append({**pc, "user_pick": pick})
         out.append({
             **c,
+            "prediction_cards": cards_out,
             "likes_count": likes_map.get(cid, 0),
             "saves_count": saves_map.get(cid, 0),
             "comments_count": comments_map.get(str(cid), 0),
@@ -1107,6 +1371,59 @@ def register_discovery_public_routes(app, conn, current, settings) -> None:
                         "linked_story_title_rw": f_row["cluster_title_rw"] if linked_story_id else None,
                         "saved_by_me": bool(linked_story_id and linked_story_id in saved_cluster_ids),
                     }
+
+        # Attach prediction cards from linked published clusters so Watch uses the exact same shared component
+        watch_now = time.time()
+        all_watch_items = list(items) + ([focus_item] if focus_item is not None else [])
+        watch_cids = sorted({
+            int(it["linked_story_id"])
+            for it in all_watch_items
+            if it.get("linked_story_id")
+        })
+        watch_cards_by_cid: dict[int, list[dict[str, Any]]] = {}
+        if watch_cids:
+            cph = ",".join("?" for _ in watch_cids)
+            cl_rows = {
+                int(cr["id"]): cr
+                for cr in con.execute(
+                    f"SELECT id, title_en, summary_en FROM story_clusters WHERE id IN ({cph}) AND status='published'",
+                    tuple(watch_cids),
+                ).fetchall()
+            }
+            link_rows_by_cid: dict[int, list[dict[str, Any]]] = {}
+            for lr in con.execute(
+                f"SELECT * FROM content_links WHERE source_type='cluster' AND status='approved' AND source_id IN ({cph}) ORDER BY id ASC",
+                tuple(watch_cids),
+            ).fetchall():
+                link_rows_by_cid.setdefault(int(lr["source_id"]), []).append(dict(lr))
+            tmp_clusters = []
+            for cid in watch_cids:
+                cr = cl_rows.get(cid)
+                if not cr:
+                    continue
+                story_txt = f"{cr['title_en'] or ''} {cr['summary_en'] or ''}"
+                if discovery_text.is_sensitive_story(cr["title_en"] or "", cr["summary_en"] or "", []):
+                    continue
+                pcs = _build_prediction_cards(
+                    con,
+                    link_rows_by_cid.get(cid, []),
+                    now=watch_now,
+                    fee_per_contract=fee_per_contract,
+                    story_text=story_txt,
+                    allow_inactive=True,
+                )
+                if pcs:
+                    tmp_clusters.append({"id": cid, "prediction_cards": pcs})
+            if tmp_clusters:
+                for enriched in _attach_social_engagement(con, tmp_clusters, uid):
+                    watch_cards_by_cid[int(enriched["id"])] = enriched["prediction_cards"]
+
+        for it in items:
+            lid = it.get("linked_story_id")
+            it["prediction_cards"] = watch_cards_by_cid.get(int(lid), []) if lid else []
+        if focus_item is not None:
+            flid = focus_item.get("linked_story_id")
+            focus_item["prediction_cards"] = watch_cards_by_cid.get(int(flid), []) if flid else []
 
         total_count = len(items)
         all_caught_up = total_count > 0 and completed_count >= total_count

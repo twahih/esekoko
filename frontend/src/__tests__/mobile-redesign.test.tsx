@@ -83,6 +83,28 @@ describe('Mobile-First Redesign Components', () => {
     expect(marketsDockHtml).toContain('data-testid="mobile-dock-deposit"');
     expect(marketsDockHtml).toContain('data-testid="mobile-dock-more"');
     expect(marketsDockHtml.includes('Social')).toBe(false);
+    expect(marketsDockHtml.includes('data-testid="mobile-dock-explore" aria-current="page"')).toBe(false);
+
+    const browseDockHtml = renderToStaticMarkup(
+      <MobileScrollChromeProvider>
+        <MobileBottomDock
+          route={{ view: 'browse' }}
+          surface="markets"
+          locale="en"
+          liveEventCount={2}
+          onExplore={() => {}}
+          onLive={() => {}}
+          onDeposit={() => {}}
+          onPortfolio={() => {}}
+          onToday={() => {}}
+          onFollowing={() => {}}
+          onWatch={() => {}}
+          onSearch={() => {}}
+          onMore={() => {}}
+        />
+      </MobileScrollChromeProvider>
+    );
+    expect(browseDockHtml).toContain('data-testid="mobile-dock-explore" aria-current="page"');
 
     const discoverDockHtml = renderToStaticMarkup(
       <MobileScrollChromeProvider>

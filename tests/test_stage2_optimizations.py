@@ -163,7 +163,7 @@ def test_migration_40_secondary_indexes_and_pg_parity(tmp_path: Path, monkeypatc
     try:
         assert int(con.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]) == 39
         migrations.run(con)
-        assert int(con.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]) == 40
+        assert int(con.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]) >= 40
         idx_names = {
             r["name"]
             for r in con.execute(

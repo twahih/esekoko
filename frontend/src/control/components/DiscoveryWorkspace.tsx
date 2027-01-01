@@ -5,15 +5,19 @@ import {
   Archive,
   ArrowLeft,
   Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Clock,
   ExternalLink,
   Eye,
+  FileText,
   Film,
   Gauge,
   GitMerge,
   Globe,
+  History,
   ImagePlus,
   KeyRound,
   Landmark,
@@ -30,6 +34,7 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  TrendingUp,
   Undo2,
   Unlock,
   Upload,
@@ -62,6 +67,14 @@ import {
 import { EXCHANGE_CATEGORIES, formatShortEpoch, humanizeStatus, statusTextTone } from '../format';
 import { hasCapability } from '../roles';
 import type { ParsedControlRoute } from '../routes';
+import {
+  cleanDeskAttribution,
+  EditorialJournalTimeline,
+  GuidedDestructiveDialog,
+  StoryCardLivePreview,
+  storyLifecycleBadge,
+  type GuidedActionKind,
+} from './DiscoveryDeskParts';
 import { StepUpModal } from './StepUpModal';
 import { ModalShell, PageHeader, StatusBanner } from './ui';
 
@@ -278,9 +291,23 @@ export function DiscoveryWorkspace({
   const [decisionReason, setDecisionReason] = useState('Verified source alignment and editorial clarity');
 
   // Soft link builder state
-  const [linkTargetType, setLinkTargetType] = useState<'entity' | 'market'>('entity');
+  const [linkTargetType, setLinkTargetType] = useState<'entity' | 'market'>('market');
   const [linkTargetId, setLinkTargetId] = useState<string>('');
-  const [linkKind, setLinkKind] = useState<'about' | 'official_release' | 'prediction_card'>('about');
+  const [linkKind, setLinkKind] = useState<'about' | 'official_release' | 'prediction_card'>('prediction_card');
+  const [attachMarketSearch, setAttachMarketSearch] = useState('');
+  const [attachMarketApproveNow, setAttachMarketApproveNow] = useState(true);
+  const [entityToAddId, setEntityToAddId] = useState<string>('');
+
+  // Redesigned 2-pane Editorial Desk navigation & guided dialogs
+  const [inspectorTab, setInspectorTab] = useState<'edit' | 'sources' | 'links' | 'journal'>('edit');
+  const [editLang, setEditLang] = useState<'en' | 'fr' | 'rw'>('en');
+  const [systemStatusOpen, setSystemStatusOpen] = useState(false);
+  const [expandedHashes, setExpandedHashes] = useState<Record<number, boolean>>({});
+  const [guidedAction, setGuidedAction] = useState<{
+    kind: GuidedActionKind;
+    itemIds?: number[];
+    title: string;
+  } | null>(null);
 
   // Escalate modal
   const [escalateOpen, setEscalateOpen] = useState(false);
@@ -630,10 +657,49 @@ export function DiscoveryWorkspace({
   useEffect(() => {
     if (linkTargetType === 'entity') {
       setLinkTargetId(entities[0] ? String(entities[0].id) : '');
+      setLinkKind('about');
     } else {
       setLinkTargetId(markets[0] ? String(markets[0].id) : '');
+      setLinkKind('prediction_card');
     }
   }, [linkTargetType, entities, markets]);
+
+  useEffect(() => {
+    if (entities.length > 0 && !entityToAddId) {
+      setEntityToAddId(String(entities[0].id));
+    }
+  }, [entities, entityToAddId]);
+
+  // Keyboard navigation (J / K or ArrowDown / ArrowUp) inside Editorial Queue
+  useEffect(() => {
+    if (activeSection !== null) return;
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (guidedAction || escalateOpen || queueItems.length === 0) return;
+      if (e.key === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const curIdx = queueItems.findIndex((q) => q.id === selectedClusterId);
+        const nextIdx = Math.min(queueItems.length - 1, curIdx < 0 ? 0 : curIdx + 1);
+        setSelectedClusterId(queueItems[nextIdx].id);
+      } else if (e.key === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const curIdx = queueItems.findIndex((q) => q.id === selectedClusterId);
+        const prevIdx = Math.max(0, curIdx <= 0 ? 0 : curIdx - 1);
+        setSelectedClusterId(queueItems[prevIdx].id);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeSection, queueItems, selectedClusterId, guidedAction, escalateOpen]);
 
   async function handleSaveBrief(revert = false) {
     if (!detail) return;
@@ -649,13 +715,15 @@ export function DiscoveryWorkspace({
         summary_fr: summaryFr,
         summary_rw: summaryRw,
         revert_to_excerpt: revert,
-        reason: revert ? 'Reverted summary to attributed verbatim excerpt' : decisionReason || 'Updated trilingual editorial brief',
+        reason: revert
+          ? 'Reverted summary to attributed verbatim excerpt'
+          : decisionReason.trim() || 'Updated trilingual editorial brief',
       });
       setNotice({
         tone: 'ok',
         text: revert ? 'Reverted to verbatim publisher excerpt.' : 'Saved trilingual editorial brief.',
       });
-      await Promise.all([loadWorkspace(), loadClusterDetail(detail.cluster.id)]);
+      await Promise.all([loadWorkspace({ preserveSelection: true }), loadClusterDetail(detail.cluster.id)]);
     } catch (err) {
       setNotice({ tone: 'error', text: formatApiError(err) });
     } finally {
@@ -663,23 +731,85 @@ export function DiscoveryWorkspace({
     }
   }
 
-  async function handleClusterDecision(action: 'approve_publish' | 'hold' | 'reject' | 'retract') {
+  async function handleClusterDecision(
+    action: 'approve_publish' | 'hold' | 'reject' | 'retract',
+    reasonOverride?: string
+  ) {
     if (!detail) return;
     setBusyAction(true);
     setNotice(null);
     try {
-      await api.decideDiscoveryCluster(
-        detail.cluster.id,
-        action,
-        decisionReason.trim() || `Editorial action: ${action}`
-      );
+      const reasonText =
+        reasonOverride?.trim() ||
+        decisionReason.trim() ||
+        `Editorial action: ${action.replace(/_/g, ' ')}`;
+      await api.decideDiscoveryCluster(detail.cluster.id, action, reasonText);
+      setGuidedAction(null);
       setNotice({
         tone: action === 'reject' || action === 'retract' ? 'warn' : 'ok',
-        text: `Cluster #${detail.cluster.id} marked ${action.replace(/_/g, ' ')}.`,
+        text:
+          action === 'approve_publish'
+            ? `Story #${detail.cluster.id} is now live in Discovery.`
+            : action === 'retract'
+            ? `Story #${detail.cluster.id} retracted from public feeds.`
+            : action === 'reject'
+            ? `Story #${detail.cluster.id} moved to Rejected.`
+            : `Story #${detail.cluster.id} placed on hold.`,
       });
-      await loadWorkspace();
+      await loadWorkspace({ preserveSelection: true });
       await loadClusterDetail(detail.cluster.id);
       onDataChanged();
+    } catch (err) {
+      setNotice({ tone: 'error', text: formatApiError(err) });
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleAttachMarketLink(e: FormEvent) {
+    e.preventDefault();
+    if (!detail || !linkTargetId) return;
+    setBusyAction(true);
+    setNotice(null);
+    try {
+      await api.createDiscoverySoftLink(detail.cluster.id, {
+        target_type: 'market',
+        target_id: Number(linkTargetId),
+        link_kind: 'prediction_card',
+        approve_immediately: attachMarketApproveNow,
+        reason: attachMarketApproveNow
+          ? 'Attached and approved prediction card market link'
+          : 'Suggested prediction card market link for review',
+      });
+      setNotice({
+        tone: 'ok',
+        text: attachMarketApproveNow
+          ? 'Market attached and live as a prediction card.'
+          : 'Market link added (awaiting approval).',
+      });
+      await Promise.all([loadClusterDetail(detail.cluster.id), loadWorkspace({ preserveSelection: true })]);
+    } catch (err) {
+      setNotice({ tone: 'error', text: formatApiError(err) });
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleAttachEntityLink(e: FormEvent) {
+    e.preventDefault();
+    if (!detail || !entityToAddId) return;
+    setBusyAction(true);
+    setNotice(null);
+    try {
+      await api.createDiscoverySoftLink(detail.cluster.id, {
+        target_type: 'entity',
+        target_id: Number(entityToAddId),
+        link_kind: 'about',
+        approve_immediately: true,
+        reason: 'Tagged related topic / entity',
+      });
+      setNotice({ tone: 'ok', text: 'Topic tag added to story.' });
+      await Promise.all([loadClusterDetail(detail.cluster.id), loadWorkspace({ preserveSelection: true })]);
     } catch (err) {
       setNotice({ tone: 'error', text: formatApiError(err) });
     } finally {
@@ -696,11 +826,11 @@ export function DiscoveryWorkspace({
       await api.createDiscoverySoftLink(detail.cluster.id, {
         target_type: linkTargetType,
         target_id: Number(linkTargetId),
-        link_kind: linkKind,
+        link_kind: linkTargetType === 'market' ? 'prediction_card' : linkKind,
         approve_immediately: false,
         reason: 'Editorial soft context link added for review',
       });
-      setNotice({ tone: 'ok', text: 'Soft context link added (awaiting approval).' });
+      setNotice({ tone: 'ok', text: 'Link added (awaiting approval).' });
       await loadClusterDetail(detail.cluster.id);
     } catch (err) {
       setNotice({ tone: 'error', text: formatApiError(err) });
@@ -1164,19 +1294,25 @@ export function DiscoveryWorkspace({
     }
   }
 
-  async function handleWithdrawOrRestoreItems(itemIds: number[], action: 'withdraw' | 'restore') {
+  async function handleWithdrawOrRestoreItems(
+    itemIds: number[],
+    action: 'withdraw' | 'restore',
+    reasonOverride?: string
+  ) {
     if (itemIds.length === 0) return;
     setBusyAction(true);
     setNotice(null);
     const reason =
+      reasonOverride?.trim() ||
       withdrawReason.trim() ||
       (action === 'withdraw' ? 'Withdrawn by editorial operator' : 'Restored by editorial operator');
     try {
       if (action === 'withdraw') {
         const res = await api.withdrawDiscoveryItems(itemIds, reason);
+        setGuidedAction(null);
         setNotice({
           tone: 'warn',
-          text: `Withdrew ${res.withdrawn_item_ids.length} item(s) from Today feed, Watch & Search (will not be re-published on refresh).`,
+          text: `Withdrew ${res.withdrawn_item_ids.length} source(s) from Today, Watch & Search.`,
         });
       } else {
         const res = await api.restoreDiscoveryItems(itemIds, reason);
@@ -1191,7 +1327,7 @@ export function DiscoveryWorkspace({
               : '';
         setNotice({
           tone: 'ok',
-          text: `Restored ${res.restored_item_ids.length} item(s).${moveSuffix}`,
+          text: `Restored ${res.restored_item_ids.length} source(s).${moveSuffix}`,
         });
       }
       setSelectedItemIds(new Set());
@@ -1475,11 +1611,11 @@ export function DiscoveryWorkspace({
     <div className="space-y-4">
       <PageHeader
         title="Discovery Desk"
-        subtitle="Manual editorial review, trilingual briefs, copyright-safe source provenance, Watch queue curation, and allowlisted RSS/Atom feeds."
+        subtitle="Review stories, edit headlines, attach markets, and publish or retract with a clear audit trail."
         actions={
           <button
             type="button"
-            onClick={() => void loadWorkspace()}
+            onClick={() => void loadWorkspace({ preserveSelection: true })}
             disabled={loading}
             className="h-8 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -1489,53 +1625,87 @@ export function DiscoveryWorkspace({
         }
       />
 
-      {/* Sub-navigation + Stage 2 AI/X Posture Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {DISCOVERY_TABS.map((tab) => {
-            const active = tab.section === activeSection;
-            return (
-              <button
-                key={tab.path}
-                type="button"
-                onClick={() => onNavigate(tab.path)}
-                className={`h-8 px-3 rounded-[6px] text-[12px] cursor-pointer cc-transition ${
-                  active ? 'cc-tab-active' : 'cc-tab-idle'
+      {/* Clean sub-navigation + compact System & Quotas disclosure */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {DISCOVERY_TABS.map((tab) => {
+              const active = tab.section === activeSection;
+              return (
+                <button
+                  key={tab.path}
+                  type="button"
+                  onClick={() => onNavigate(tab.path)}
+                  className={`h-8 px-3 rounded-[6px] text-[12px] font-medium cursor-pointer cc-transition ${
+                    active ? 'cc-tab-active' : 'cc-tab-idle'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('/control/discovery/ai')}
+              className="h-8 px-2.5 rounded-[6px] border border-[var(--cc-border)] bg-[var(--cc-surface)] text-[11.5px] text-[var(--cc-muted)] hover:text-[var(--cc-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+              title="Configure AI provider, model, and API key"
+            >
+              <Sparkles
+                className={`h-3.5 w-3.5 ${
+                  overview?.ai_posture.ai_enabled ? 'text-[var(--cc-primary)]' : 'text-[var(--cc-subtle)]'
                 }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+              />
+              <span>
+                {overview?.ai_posture.ai_enabled ? 'AI ready' : 'AI off — manual review active'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSystemStatusOpen((o) => !o)}
+              aria-expanded={systemStatusOpen}
+              className="h-8 px-2.5 rounded-[6px] border border-[var(--cc-border)] bg-[var(--cc-surface)] text-[11.5px] text-[var(--cc-muted)] hover:text-[var(--cc-ink)] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Gauge className="h-3.5 w-3.5" />
+              <span>Quotas</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${systemStatusOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-[12px] text-[var(--cc-muted)]">
-          <button
-            type="button"
-            onClick={() => onNavigate('/control/discovery/ai')}
-            className="inline-flex items-center gap-1.5 hover:text-[var(--cc-ink)] cursor-pointer"
-            title="Configure AI provider, model, and API key"
-          >
-            <Sparkles className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
-            <span>{overview?.ai_posture.status_label ?? 'AI off — manual review active'}</span>
-          </button>
-          <span className="cc-mono">
-            AI spend: ${(overview?.ai_posture.monthly_spend_usd ?? 0).toFixed(2)} / $
-            {(overview?.ai_posture.monthly_cap_usd ?? 10).toFixed(2)}
-          </span>
-          <span>X API: {overview?.x_posture.status_label ?? 'Awaiting budget approval (Stage 4)'}</span>
-          <span className="cc-mono">
-            X spend: ${(overview?.x_posture.monthly_spend_usd ?? 0).toFixed(2)} / $
-            {(overview?.x_posture.monthly_cap_usd ?? 12).toFixed(2)}
-          </span>
-          <span className="cc-mono">
-            YouTube API: {overview?.youtube_posture?.api_key_configured ? 'Configured (backend env)' : 'Key unset'}
-          </span>
-          <span className="cc-mono">
-            News RSS: {overview?.source_caps.news_rss_configured ?? 0} /{' '}
-            {overview?.source_caps.news_rss_limit ?? 3}
-          </span>
-        </div>
+        {systemStatusOpen && (
+          <div className="cc-card-subtle px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[11.5px] text-[var(--cc-muted)]">
+            <span>
+              <strong className="text-[var(--cc-ink)]">AI:</strong>{' '}
+              {overview?.ai_posture.status_label ?? 'AI off — manual review active'}
+            </span>
+            <span className="cc-mono">
+              AI spend: ${(overview?.ai_posture.monthly_spend_usd ?? 0).toFixed(2)} / $
+              {(overview?.ai_posture.monthly_cap_usd ?? 10).toFixed(2)}
+            </span>
+            <span>
+              <strong className="text-[var(--cc-ink)]">X API:</strong>{' '}
+              {overview?.x_posture.status_label ?? 'Awaiting budget approval (Stage 4)'}
+            </span>
+            <span className="cc-mono">
+              X spend: ${(overview?.x_posture.monthly_spend_usd ?? 0).toFixed(2)} / $
+              {(overview?.x_posture.monthly_cap_usd ?? 12).toFixed(2)}
+            </span>
+            <span className="cc-mono">
+              YouTube API:{' '}
+              {overview?.youtube_posture?.api_key_configured ? 'Configured' : 'Key unset'}
+            </span>
+            <span className="cc-mono">
+              News RSS: {overview?.source_caps.news_rss_configured ?? 0} /{' '}
+              {overview?.source_caps.news_rss_limit ?? 3}
+            </span>
+          </div>
+        )}
       </div>
 
       {notice && <StatusBanner tone={notice.tone}>{notice.text}</StatusBanner>}
@@ -2621,860 +2791,1274 @@ export function DiscoveryWorkspace({
             </div>
           </div>
         );
-      })() : (
-        /* Editorial Queue: 3-Pane Split Inspector */
-        <div className="space-y-3">
-          {/* Bucket Filters */}
-          <div className="cc-card p-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {QUEUE_BUCKETS.map((b) => {
-                const active = bucket === b.id;
-                const count = bucketCountMap[b.id];
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setBucket(b.id)}
-                    className={`h-8 px-2.5 rounded-[6px] text-[12px] inline-flex items-center gap-1.5 cursor-pointer cc-transition ${
-                      active ? 'cc-tab-active' : 'cc-tab-idle'
-                    }`}
-                  >
-                    <span>{b.label}</span>
-                    <span className="cc-mono text-[11px] opacity-80">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
+      })() : (() => {
+        // Compute quick per-story derived info
+        const detailBadge = detail ? storyLifecycleBadge(detail.cluster.status) : null;
+        const isLive = detail?.cluster.status === 'published' || detail?.cluster.status === 'approved';
+        const isDirty = Boolean(
+          detail &&
+            (editCategory !== (detail.cluster.category || 'Uncategorised') ||
+              titleEn !== (detail.cluster.title_en ?? '') ||
+              titleFr !== (detail.cluster.title_fr ?? '') ||
+              titleRw !== (detail.cluster.title_rw ?? '') ||
+              summaryEn !== (detail.cluster.summary_en ?? '') ||
+              summaryFr !== (detail.cluster.summary_fr ?? '') ||
+              summaryRw !== (detail.cluster.summary_rw ?? ''))
+        );
+        const marketLinks = (detail?.links ?? []).filter((l) => l.target_type === 'market');
+        const entityLinks = (detail?.links ?? []).filter((l) => l.target_type !== 'market');
+        const activeApprovedMarketLink =
+          marketLinks.find((l) => l.status === 'approved' && l.link_kind === 'prediction_card') ??
+          marketLinks.find((l) => l.status === 'approved') ??
+          null;
+        const matchedMarketObj = activeApprovedMarketLink
+          ? markets.find((m) => m.id === activeApprovedMarketLink.target_id) ?? null
+          : null;
+        const filteredMarkets = attachMarketSearch.trim()
+          ? markets.filter((mk) => {
+              const q = attachMarketSearch.trim().toLowerCase();
+              return (
+                mk.title.toLowerCase().includes(q) ||
+                String(mk.id).includes(q) ||
+                mk.category.toLowerCase().includes(q)
+              );
+            })
+          : markets;
+        const previewLeadItem = detail?.items.find((ci) => !ci.withdrawn) ?? detail?.items[0] ?? null;
+        const previewImg =
+          previewLeadItem && previewLeadItem.thumbnail_url
+            ? previewLeadItem.item_type === 'youtube_video'
+              ? previewLeadItem.thumbnail_url
+              : `/api/discovery/media/item/${encodeURIComponent(String(previewLeadItem.id))}`
+            : null;
+        const currentLangTitle = editLang === 'en' ? titleEn : editLang === 'fr' ? titleFr : titleRw;
+        const currentLangSummary = editLang === 'en' ? summaryEn : editLang === 'fr' ? summaryFr : summaryRw;
+        const setCurrentLangTitle =
+          editLang === 'en' ? setTitleEn : editLang === 'fr' ? setTitleFr : setTitleRw;
+        const setCurrentLangSummary =
+          editLang === 'en' ? setSummaryEn : editLang === 'fr' ? setSummaryFr : setSummaryRw;
+        const withdrawnItemsCount = detail ? detail.items.filter((i) => i.withdrawn).length : 0;
+        const pendingLinksCount = (detail?.links ?? []).filter((l) => l.status === 'suggested').length;
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Filter by format"
-                value={itemTypeFilter}
-                onChange={(e) => setItemTypeFilter(e.target.value)}
-                className="h-8 px-2 cc-input text-[12px]"
-              >
-                <option value="">All formats</option>
-                <option value="article">Articles</option>
-                <option value="official_data">Official Data</option>
-                <option value="youtube_video">YouTube</option>
-              </select>
-              <select
-                aria-label="Filter by category"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="h-8 px-2 cc-input text-[12px]"
-              >
-                <option value="">All categories</option>
-                <option value="Uncategorised">Uncategorised</option>
-                {EXCHANGE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter headlines or publisher…"
-                className="h-8 px-2.5 cc-input text-[12px] w-48"
-              />
-              {canReview && (
-                <button
-                  type="button"
-                  disabled={busyAction}
-                  onClick={() => void handleRunClustering()}
-                  className="h-8 px-2.5 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  <GitMerge className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
-                  Re-run clustering
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-            {/* Left Pane — Queue */}
-            <div className="xl:col-span-4 cc-card overflow-hidden">
-              <div className="px-4 py-2.5 cc-card-header flex items-center justify-between">
-                <span className="text-[12px] font-bold text-[var(--cc-ink)]">
-                  Queue ({queueItems.length})
-                </span>
-                <span className="text-[11px] text-[var(--cc-subtle)]">{overview?.counts.entities ?? 0} entities</span>
+        return (
+          /* Editorial Queue: Spacious 2-Pane Master-Detail Newsroom Workbench */
+          <div className="space-y-3" data-testid="discovery-workbench">
+            {/* Compact Queue Filters Bar */}
+            <div className="cc-card px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Story queue buckets">
+                {QUEUE_BUCKETS.map((b) => {
+                  const active = bucket === b.id;
+                  const count = bucketCountMap[b.id];
+                  const label = b.id === 'approved' ? 'Live / Approved' : b.label;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setBucket(b.id)}
+                      className={`h-8 px-2.5 rounded-[6px] text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer cc-transition ${
+                        active ? 'cc-tab-active' : 'cc-tab-idle'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="cc-mono text-[11px] opacity-80">{count}</span>
+                    </button>
+                  );
+                })}
               </div>
 
-              {queueItems.length === 0 ? (
-                <div className="p-6 text-center text-[12px] text-[var(--cc-muted)]">
-                  No clusters in this bucket. Ingest an RSS, Official, or YouTube Atom feed to begin editorial review.
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 text-[var(--cc-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search stories…"
+                    className="h-8 pl-8 pr-2.5 cc-input text-[12px] w-44 sm:w-52"
+                  />
                 </div>
-              ) : (
-                <div className="divide-y divide-[var(--cc-border)] max-h-[720px] overflow-y-auto">
-                  {queueItems.map((item) => {
-                    const selected = selectedClusterId === item.id;
-                    const lead = item.lead_item;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setSelectedClusterId(item.id)}
-                        className={`w-full text-left px-4 py-3 cursor-pointer cc-transition ${
-                          selected
-                            ? 'bg-[var(--cc-accent-bg)] ring-1 ring-inset ring-[var(--cc-primary)]/30'
-                            : 'hover:bg-[var(--cc-surface-hover)]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--cc-muted)]">
-                          <span>
-                            {itemTypeLabel(lead?.item_type)} · {lead?.publisher_name ?? 'Editorial'} ·{' '}
-                            {(lead?.language ?? 'en').toUpperCase()}
-                          </span>
-                          <span className={`font-semibold ${statusTextTone(item.status)}`}>
-                            {humanizeStatus(item.status)}
-                          </span>
-                        </div>
-                        <div className="mt-1 text-[13px] font-semibold text-[var(--cc-ink)] line-clamp-2">
-                          {item.title_en}
-                        </div>
-                        <div className="mt-1.5 text-[11px] text-[var(--cc-subtle)] flex flex-wrap items-center gap-1.5 cc-tabular">
-                          <span>{item.category}</span>
-                          {Boolean(item.category_lock) && (
-                            <span className="font-semibold text-[var(--cc-warning)]">Locked</span>
-                          )}
-                          <span>·</span>
-                          <span>{formatShortEpoch(item.last_updated_at)}</span>
-                          <span>·</span>
-                          <span>{item.source_count} sources</span>
-                          {Number(item.withdrawn_count ?? 0) > 0 && (
-                            <>
-                              <span>·</span>
-                              <span className="text-[var(--cc-warning)] font-medium">
+                <select
+                  aria-label="Filter by format"
+                  value={itemTypeFilter}
+                  onChange={(e) => setItemTypeFilter(e.target.value)}
+                  className="h-8 px-2 cc-input text-[12px]"
+                >
+                  <option value="">All formats</option>
+                  <option value="article">Articles</option>
+                  <option value="official_data">Official Data</option>
+                  <option value="youtube_video">YouTube</option>
+                </select>
+                <select
+                  aria-label="Filter by category"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="h-8 px-2 cc-input text-[12px]"
+                >
+                  <option value="">All categories</option>
+                  <option value="Uncategorised">Uncategorised</option>
+                  {EXCHANGE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                {canReview && (
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleRunClustering()}
+                    title="Re-run story grouping (respects locked sources)"
+                    className="h-8 px-2.5 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <GitMerge className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                    Re-run clustering
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 2-Pane Split: Scannable Queue + Spacious Story Inspector */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Left Pane — Clean Scannable Queue */}
+              <div className="lg:col-span-4 xl:col-span-4 2xl:col-span-3 cc-card overflow-hidden">
+                <div className="px-4 py-2.5 cc-card-header flex items-center justify-between gap-2">
+                  <span className="text-[12px] font-bold text-[var(--cc-ink)]">
+                    Stories ({queueItems.length})
+                  </span>
+                  <span className="text-[10.5px] text-[var(--cc-subtle)] hidden sm:inline">
+                    Use J / K to step
+                  </span>
+                </div>
+
+                {queueItems.length === 0 ? (
+                  <div className="p-8 text-center space-y-1.5">
+                    <div className="text-[12.5px] font-semibold text-[var(--cc-ink)]">
+                      No stories in this view
+                    </div>
+                    <p className="text-[11.5px] text-[var(--cc-muted)]">
+                      Switch tabs above or refresh feeds to bring in new stories.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--cc-border)] max-h-[760px] overflow-y-auto">
+                    {queueItems.map((item) => {
+                      const selected = selectedClusterId === item.id;
+                      const lead = item.lead_item;
+                      const badge = storyLifecycleBadge(item.status);
+                      const marketCount = item.links.filter((l) => l.target_type === 'market').length;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSelectedClusterId(item.id)}
+                          data-testid={`queue-story-${item.id}`}
+                          className={`w-full text-left px-3.5 py-3 cursor-pointer cc-transition flex flex-col gap-1.5 ${
+                            selected
+                              ? 'bg-[var(--cc-accent-bg)] ring-1 ring-inset ring-[var(--cc-primary)]/40'
+                              : 'hover:bg-[var(--cc-surface-hover)]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate text-[var(--cc-muted)]">
+                              <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${badge.dot}`} />
+                              <span className="truncate font-medium">
+                                {cleanDeskAttribution(lead?.publisher_name, lead?.item_type)}
+                              </span>
+                              <span className="text-[var(--cc-subtle)] shrink-0">
+                                {(lead?.language ?? 'en').toUpperCase()}
+                              </span>
+                            </span>
+                            <span className="text-[10.5px] cc-mono text-[var(--cc-subtle)] shrink-0">
+                              {formatShortEpoch(item.last_updated_at)}
+                            </span>
+                          </div>
+
+                          <div className="text-[13px] font-semibold text-[var(--cc-ink)] leading-snug line-clamp-2">
+                            {item.title_en}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-[var(--cc-subtle)]">
+                            <span className="font-medium text-[var(--cc-muted)]">{item.category}</span>
+                            <span>{item.source_count} src</span>
+                            {marketCount > 0 && (
+                              <span className="inline-flex items-center gap-1 font-semibold text-[var(--cc-primary)]">
+                                <TrendingUp className="h-3 w-3" />
+                                {marketCount} mkt
+                              </span>
+                            )}
+                            {Number(item.withdrawn_count ?? 0) > 0 && (
+                              <span className="font-semibold text-[var(--cc-warning)]">
                                 {item.withdrawn_count} withdrawn
                               </span>
-                            </>
-                          )}
-                          <span>·</span>
-                          <span>{item.links.length} links</span>
-                          {item.summary_origin === 'ai_assisted' && (
-                            <>
-                              <span>·</span>
-                              <span className="text-[var(--cc-primary)] font-medium">
-                                Summary assisted · Source verified
-                              </span>
-                            </>
-                          )}
-                          {item.watch_queue_item && (
-                            <>
-                              <span>·</span>
-                              <span className="text-[var(--cc-primary)] font-medium">Watch queued</span>
-                            </>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Center Pane — Evidence & Provenance */}
-            <div className="xl:col-span-4 cc-card overflow-hidden">
-              <div className="px-4 py-2.5 cc-card-header flex items-center justify-between">
-                <span className="text-[12px] font-bold text-[var(--cc-ink)]">
-                  Evidence &amp; Provenance
-                </span>
-                {detail && (
-                  <span className="cc-mono text-[11px] text-[var(--cc-subtle)]">
-                    Cluster #{detail.cluster.id}
-                  </span>
+                            )}
+                            {item.watch_queue_item && (
+                              <span className="font-semibold text-[var(--cc-primary)]">Watch</span>
+                            )}
+                            {item.summary_origin === 'ai_assisted' && (
+                              <span className="text-[var(--cc-primary)] font-medium">AI</span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
-              {!detail ? (
-                <div className="p-6 text-center text-[12px] text-[var(--cc-muted)]">
-                  Select a cluster from the queue to inspect canonical outbound links, attributed excerpts, and SHA-256 archived digests.
-                </div>
-              ) : (
-                <div className="p-4 space-y-4">
-                  {canReview && detail.items.length > 0 && (
-                    <div className="cc-card-subtle px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-[var(--cc-muted)]">
-                        <input
-                          type="checkbox"
-                          checked={
-                            detail.items.length > 0 &&
-                            detail.items.every((ci) => selectedItemIds.has(ci.id))
-                          }
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedItemIds(new Set(detail.items.map((ci) => ci.id)));
-                            } else {
-                              setSelectedItemIds(new Set());
-                            }
-                          }}
-                        />
-                        Select all ({detail.items.length})
-                      </label>
-                      {selectedItemIds.size > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() =>
-                              void handleWithdrawOrRestoreItems(Array.from(selectedItemIds), 'withdraw')
-                            }
-                            className="h-7 px-2.5 cc-btn-danger text-[11px] cursor-pointer disabled:opacity-50"
-                          >
-                            Withdraw selected ({selectedItemIds.size})
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() =>
-                              void handleWithdrawOrRestoreItems(Array.from(selectedItemIds), 'restore')
-                            }
-                            className="h-7 px-2.5 cc-btn-secondary text-[11px] cursor-pointer disabled:opacity-50"
-                          >
-                            Restore selected ({selectedItemIds.size})
-                          </button>
-                        </div>
-                      )}
+              {/* Right Pane — Full-Width Spacious Story Workbench */}
+              <div className="lg:col-span-8 xl:col-span-8 2xl:col-span-9 cc-card overflow-hidden min-w-0">
+                {!detail ? (
+                  <div className="p-12 text-center space-y-2">
+                    <Newspaper className="h-7 w-7 text-[var(--cc-subtle)] mx-auto" />
+                    <div className="text-[14px] font-bold text-[var(--cc-ink)]">
+                      Select a story to review
                     </div>
-                  )}
-                  {detail.items.map((ci) => {
-                    const thumbBroken = Boolean(brokenThumbs[ci.id]);
-                    const isWithdrawn = Boolean(ci.withdrawn);
-                    return (
-                      <div
-                        key={ci.id}
-                        className={`cc-card-subtle p-3.5 space-y-2.5 ${isWithdrawn ? 'opacity-70' : ''}`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2 text-[11px] text-[var(--cc-muted)]">
-                            {canReview && (
-                              <input
-                                type="checkbox"
-                                checked={selectedItemIds.has(ci.id)}
-                                onChange={() =>
-                                  setSelectedItemIds((prev) => {
-                                    const next = new Set(prev);
-                                    if (next.has(ci.id)) next.delete(ci.id);
-                                    else next.add(ci.id);
-                                    return next;
+                    <p className="text-[12.5px] text-[var(--cc-muted)] max-w-md mx-auto">
+                      Edit headlines and summaries, verify sources, attach a live prediction market, or inspect the complete editorial journal.
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    {/* Sticky Action Header — Always Clear What Story You're On & What To Do Next */}
+                    <div className="px-4 sm:px-5 py-3.5 border-b border-[var(--cc-border)] bg-[var(--cc-surface)] space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                        <div className="min-w-0 sm:flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                            {detailBadge && (
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border font-semibold ${detailBadge.classes}`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${detailBadge.dot}`} />
+                                {detailBadge.label}
+                              </span>
+                            )}
+                            <span className="cc-mono text-[var(--cc-subtle)]">
+                              Story #{detail.cluster.id}
+                            </span>
+                            <span className="text-[var(--cc-subtle)]">·</span>
+                            <span className="text-[var(--cc-muted)] font-medium">
+                              {detail.cluster.category}
+                            </span>
+                            <span className="text-[var(--cc-subtle)]">·</span>
+                            <span className="text-[var(--cc-muted)]">
+                              {detail.items.length} source{detail.items.length === 1 ? '' : 's'}
+                            </span>
+                            {isDirty && (
+                              <span className="text-[11px] font-semibold text-[var(--cc-warning)]">
+                                • Unsaved edits
+                              </span>
+                            )}
+                          </div>
+                          <h2 className="text-[16px] sm:text-[18px] font-bold text-[var(--cc-ink)] leading-snug line-clamp-2">
+                            {titleEn || detail.cluster.title_en}
+                          </h2>
+                        </div>
+
+                        {canReview && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {!isLive ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                data-testid="desk-publish-btn"
+                                onClick={() => void handleClusterDecision('approve_publish')}
+                                className="h-9 px-3.5 cc-btn-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                Approve &amp; Publish
+                              </button>
+                            ) : isDirty ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleSaveBrief(false)}
+                                className="h-9 px-3.5 cc-btn-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <Check className="h-4 w-4" />
+                                Save changes
+                              </button>
+                            ) : null}
+
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleClusterDecision('hold')}
+                              className="h-9 px-3 cc-btn-secondary text-[12px] font-medium cursor-pointer disabled:opacity-50"
+                            >
+                              Hold
+                            </button>
+
+                            {isLive ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                data-testid="desk-retract-btn"
+                                onClick={() =>
+                                  setGuidedAction({
+                                    kind: 'retract',
+                                    title: detail.cluster.title_en,
                                   })
                                 }
-                                aria-label={`Select item #${ci.id}`}
-                              />
-                            )}
-                            <span>
-                              {itemTypeLabel(ci.item_type)} · {ci.publisher_name} ·{' '}
-                              {ci.language.toUpperCase()}
-                              {ci.is_test_data ? ' · Test fixture' : ''}
-                              {isWithdrawn ? ' · Withdrawn' : ''}
-                            </span>
-                          </div>
-                          <a
-                            href={ci.canonical_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[11px] font-semibold text-[var(--cc-primary)] inline-flex items-center gap-1 shrink-0 hover:underline"
-                          >
-                            Read source
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        </div>
-
-                        <div className="text-[13px] font-semibold text-[var(--cc-ink)]">{ci.title}</div>
-
-                        {ci.item_type === 'youtube_video' ? (
-                          <div className="overflow-hidden rounded-[6px] border border-[var(--cc-border)] bg-[var(--cc-surface)]">
-                            {ci.thumbnail_url && !thumbBroken ? (
-                              <img
-                                src={ci.thumbnail_url}
-                                alt={ci.title}
-                                referrerPolicy="no-referrer"
-                                onError={() =>
-                                  setBrokenThumbs((prev) => ({ ...prev, [ci.id]: true }))
+                                className="h-9 px-3 cc-btn-danger text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                Retract
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                data-testid="desk-reject-btn"
+                                onClick={() =>
+                                  setGuidedAction({
+                                    kind: 'reject',
+                                    title: detail.cluster.title_en,
+                                  })
                                 }
-                                className="w-full h-36 object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-28 flex flex-col items-center justify-center text-[var(--cc-muted)] gap-1">
-                                <Film className="h-5 w-5" />
-                                <span className="text-[11px]">
-                                  Official YouTube video ID: {ci.external_id ?? 'N/A'}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        ) : ci.item_type === 'article' && (
-                          <div className="overflow-hidden rounded-[6px] border border-[var(--cc-border)] bg-[var(--cc-surface)]">
-                            {ci.thumbnail_url && !thumbBroken ? (
-                              <>
-                                <img
-                                  src={`/api/discovery/media/item/${encodeURIComponent(String(ci.id))}`}
-                                  alt={ci.title}
-                                  referrerPolicy="no-referrer"
-                                  onError={() =>
-                                    setBrokenThumbs((prev) => ({ ...prev, [ci.id]: true }))
-                                  }
-                                  className="w-full h-36 object-cover"
-                                />
-                                <div className="px-2.5 py-1.5 text-[10.5px] text-[var(--cc-ok)] font-medium border-t border-[var(--cc-border)]">
-                                  Article image available
-                                </div>
-                              </>
-                            ) : (
-                              <div className="px-3 py-2 text-[11px] text-[var(--cc-muted)] flex items-center gap-2">
-                                <ImagePlus className="h-3.5 w-3.5 shrink-0" />
-                                <span>
-                                  {thumbBroken
-                                    ? 'Remote image unavailable — editorial placeholder active on Discover'
-                                    : 'No featured image — editorial placeholder active on Discover'}
-                                </span>
-                              </div>
+                                className="h-9 px-3 cc-btn-danger text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
                             )}
                           </div>
                         )}
+                      </div>
 
-                        <p className="text-[12px] text-[var(--cc-muted)] leading-relaxed">
-                          {ci.excerpt || 'No excerpt text supplied by feed.'}
-                        </p>
-
-                        <div className="pt-2 border-t border-[var(--cc-border)] space-y-1 text-[11px] text-[var(--cc-subtle)]">
-                          <div>Attribution: {ci.attribution_text}</div>
-                          <div className="cc-mono">
-                            Archived evidence · SHA-256:{' '}
-                            {ci.payload_sha256 ? `${ci.payload_sha256.slice(0, 16)}…` : 'Manual snapshot'}
-                          </div>
-                          <div>Published: {formatShortEpoch(ci.published_at)}</div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          {ci.cluster_lock === 1 && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--cc-primary)]">
-                              <Lock className="h-3 w-3" />
-                              Locked (cluster_lock=1)
-                            </span>
-                          )}
-                          {canReview && (
+                      {/* Focused 4-Tab Story Navigation (Progressive Disclosure) */}
+                      <div
+                        className="flex items-center gap-1 overflow-x-auto border-t border-[var(--cc-border)]/70 pt-2.5 -mx-1 px-1"
+                        role="tablist"
+                        aria-label="Story workspace sections"
+                      >
+                        {(
+                          [
+                            { id: 'edit', label: 'Edit & Preview', Icon: FileText },
+                            {
+                              id: 'sources',
+                              label: `Sources (${detail.items.length})`,
+                              badge: withdrawnItemsCount > 0 ? `${withdrawnItemsCount} withdrawn` : null,
+                              Icon: Newspaper,
+                            },
+                            {
+                              id: 'links',
+                              label: `Markets & Topics (${detail.links.length})`,
+                              badge: pendingLinksCount > 0 ? `${pendingLinksCount} pending` : null,
+                              Icon: TrendingUp,
+                            },
+                            {
+                              id: 'journal',
+                              label: `Journal (${detail.revisions.length})`,
+                              Icon: History,
+                            },
+                          ] as const
+                        ).map((tab) => {
+                          const active = inspectorTab === tab.id;
+                          const Icon = tab.Icon;
+                          return (
                             <button
+                              key={tab.id}
                               type="button"
-                              disabled={busyAction}
-                              onClick={() => void handleToggleItemLock(ci.id, ci.cluster_lock === 1)}
-                              className="h-7 px-2.5 cc-btn-secondary text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              {ci.cluster_lock === 1 ? (
-                                <>
-                                  <Unlock className="h-3 w-3" />
-                                  Unlock
-                                </>
-                              ) : (
-                                <>
-                                  <Lock className="h-3 w-3" />
-                                  Lock
-                                </>
-                              )}
-                            </button>
-                          )}
-                          {canReview && detail.items.length >= 2 && (
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() => void handleSplitItem(ci.id, ci.title)}
-                              className="h-7 px-2.5 cc-btn-secondary text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                            >
-                              <Scissors className="h-3 w-3" />
-                              Split to new story
-                            </button>
-                          )}
-                          {ci.item_type === 'youtube_video' && canReview && (
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() =>
-                                void handleToggleWatchQueue(ci.id, ci.watch_queue_item?.id)
-                              }
-                              className="h-7 px-2.5 cc-btn-secondary text-[11px] inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Film className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
-                              {ci.watch_queue_item ? 'Remove from Watch Queue' : 'Add to Watch Queue'}
-                            </button>
-                          )}
-                          {canReview && (
-                            <button
-                              type="button"
-                              disabled={busyAction}
-                              onClick={() =>
-                                void handleWithdrawOrRestoreItems([ci.id], isWithdrawn ? 'restore' : 'withdraw')
-                              }
-                              className={`h-7 px-2.5 text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
-                                isWithdrawn ? 'cc-btn-secondary' : 'cc-btn-danger'
+                              role="tab"
+                              aria-selected={active}
+                              data-testid={`inspector-tab-${tab.id}`}
+                              onClick={() => setInspectorTab(tab.id)}
+                              className={`h-8.5 px-3 rounded-[7px] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer cc-transition ${
+                                active ? 'cc-tab-active' : 'cc-tab-idle'
                               }`}
                             >
-                              {isWithdrawn ? 'Restore item' : 'Withdraw'}
+                              <Icon className="h-3.5 w-3.5" />
+                              <span>{tab.label}</span>
+                              {'badge' in tab && tab.badge && (
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--cc-warning-bg)] border border-[var(--cc-warning-border)] text-[var(--cc-warning)]">
+                                  {tab.badge}
+                                </span>
+                              )}
                             </button>
-                          )}
-                        </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Right Pane — Summary, Soft Links & Actions */}
-            <div className="xl:col-span-4 cc-card overflow-hidden">
-              <div className="px-4 py-2.5 cc-card-header flex items-center justify-between">
-                <span className="text-[12px] font-bold text-[var(--cc-ink)]">
-                  Summary, Soft Links &amp; Decision
-                </span>
-                {detail && (
-                  <span className={`text-[11px] font-semibold ${statusTextTone(detail.cluster.status)}`}>
-                    {humanizeStatus(detail.cluster.status)}
-                  </span>
-                )}
-              </div>
-
-              {!detail ? (
-                <div className="p-6 text-center text-[12px] text-[var(--cc-muted)]">
-                  Select a story cluster to edit trilingual briefs, review soft links, or publish/retract.
-                </div>
-              ) : (
-                <div className="p-4 space-y-4">
-                  {/* Trilingual Brief Form */}
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className="text-[11px] font-semibold text-[var(--cc-ink)]">
-                          Category &amp; Trilingual Brief
-                        </label>
-                        {detail.cluster.summary_origin === 'ai_assisted' && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--cc-accent-bg)] text-[var(--cc-primary)]">
-                            Summary assisted · Source verified
-                          </span>
-                        )}
-                      </div>
-                      {canReview && (
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleSaveBrief(true)}
-                          className="text-[11px] text-[var(--cc-muted)] hover:text-[var(--cc-ink)] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          Revert to verbatim excerpt
-                        </button>
-                      )}
                     </div>
 
-                    {canReview && (
-                      <div className="cc-card-subtle p-2.5 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyAction || aiBusy !== 'none' || Boolean(activeDraftJob) || !overview?.ai_posture.ai_enabled}
-                            onClick={() => void handleAiDraftCluster()}
-                            className="h-7 px-2.5 cc-btn-secondary text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            <Sparkles className="h-3 w-3 text-[var(--cc-primary)]" />
-                            {aiBusy === 'draft' || activeDraftJob
-                              ? activeDraftJob?.status === 'running'
-                                ? `Drafting (#${activeDraftJob.job_id})…`
-                                : activeDraftJob
-                                ? `Draft queued (#${activeDraftJob.job_id})…`
-                                : 'Queueing draft…'
-                              : 'Draft EN/FR/RW + Links (AI)'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyAction || aiBusy !== 'none' || Boolean(activeConflictJob) || !overview?.ai_posture.ai_enabled}
-                            onClick={() => void handleAiConflictCheck()}
-                            className="h-7 px-2.5 cc-btn-secondary text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                          >
-                            <ShieldAlert className="h-3 w-3 text-[var(--cc-warning)]" />
-                            {aiBusy === 'conflict' || activeConflictJob
-                              ? activeConflictJob?.status === 'running'
-                                ? `Checking (#${activeConflictJob.job_id})…`
-                                : activeConflictJob
-                                ? `Check queued (#${activeConflictJob.job_id})…`
-                                : 'Queueing check…'
-                              : 'AI Conflict Check'}
-                          </button>
-                        </div>
-                        {aiJobs.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1 text-[10px] text-[var(--cc-muted)]">
-                            {aiJobs.slice(0, 3).map((j) => (
-                              <span
-                                key={j.job_id}
-                                title={j.error ?? `${j.provider ?? ''}/${j.model ?? ''}`}
-                                className={
-                                  j.status === 'failed'
-                                    ? 'text-[var(--cc-danger)] font-semibold'
-                                    : j.status === 'completed'
-                                    ? 'text-[var(--cc-ok)] font-medium'
-                                    : 'text-[var(--cc-warning)] font-medium'
-                                }
+                    {/* Tab Content Area */}
+                    <div className="p-4 sm:p-5">
+                      {inspectorTab === 'edit' && (
+                        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                          {/* Editor Column (Spacious, Full-Width Labeled Fields) */}
+                          <div className="xl:col-span-7 space-y-4">
+                            {/* AI Assistance Strip */}
+                            {canReview && (
+                              <div className="cc-card-subtle px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busyAction ||
+                                      aiBusy !== 'none' ||
+                                      Boolean(activeDraftJob) ||
+                                      !overview?.ai_posture.ai_enabled
+                                    }
+                                    onClick={() => void handleAiDraftCluster()}
+                                    className="h-8 px-3 cc-btn-secondary text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Sparkles className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                                    {aiBusy === 'draft' || activeDraftJob
+                                      ? activeDraftJob?.status === 'running'
+                                        ? `Drafting (#${activeDraftJob.job_id})…`
+                                        : activeDraftJob
+                                        ? `Draft queued (#${activeDraftJob.job_id})…`
+                                        : 'Queueing draft…'
+                                      : 'Draft EN/FR/RW + Links (AI)'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busyAction ||
+                                      aiBusy !== 'none' ||
+                                      Boolean(activeConflictJob) ||
+                                      !overview?.ai_posture.ai_enabled
+                                    }
+                                    onClick={() => void handleAiConflictCheck()}
+                                    className="h-8 px-3 cc-btn-secondary text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <ShieldAlert className="h-3.5 w-3.5 text-[var(--cc-warning)]" />
+                                    {aiBusy === 'conflict' || activeConflictJob
+                                      ? activeConflictJob?.status === 'running'
+                                        ? `Checking (#${activeConflictJob.job_id})…`
+                                        : activeConflictJob
+                                        ? `Check queued (#${activeConflictJob.job_id})…`
+                                        : 'Queueing check…'
+                                      : 'AI Conflict Check'}
+                                  </button>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => void handleSaveBrief(true)}
+                                  className="text-[11px] text-[var(--cc-muted)] hover:text-[var(--cc-ink)] inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  Revert to verbatim excerpt
+                                </button>
+
+                                {!overview?.ai_posture.ai_enabled && (
+                                  <div className="w-full text-[11px] text-[var(--cc-muted)] flex flex-wrap items-center gap-1.5 pt-0.5">
+                                    <span>AI off — configure a model &amp; key to enable drafts.</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => onNavigate('/control/discovery/ai')}
+                                      className="text-[var(--cc-primary)] font-semibold hover:underline cursor-pointer"
+                                    >
+                                      Open AI &amp; LLM setup
+                                    </button>
+                                  </div>
+                                )}
+
+                                {aiJobs.length > 0 && (
+                                  <div className="w-full flex flex-wrap items-center gap-2 pt-1 text-[10.5px] text-[var(--cc-muted)]">
+                                    {aiJobs.slice(0, 2).map((j) => (
+                                      <span
+                                        key={j.job_id}
+                                        title={j.error ?? `${j.provider ?? ''}/${j.model ?? ''}`}
+                                        className={
+                                          j.status === 'failed'
+                                            ? 'text-[var(--cc-critical)] font-semibold'
+                                            : j.status === 'completed'
+                                            ? 'text-[var(--cc-primary)] font-medium'
+                                            : 'text-[var(--cc-warning)] font-medium'
+                                        }
+                                      >
+                                        {j.job_type === 'conflict_check' ? 'Conflict' : 'Draft'} #{j.job_id}:{' '}
+                                        {j.status === 'completed' ? 'Done' : j.status}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {aiConflictResult && (
+                                  <div
+                                    className={`w-full text-[11.5px] pt-1.5 border-t border-[var(--cc-border)] font-medium ${
+                                      aiConflictResult.conflict_detected
+                                        ? 'text-[var(--cc-warning)]'
+                                        : 'text-[var(--cc-primary)]'
+                                    }`}
+                                  >
+                                    {aiConflictResult.summary} ({Math.round(aiConflictResult.confidence * 100)}%)
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Category */}
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="desk-category-select"
+                                className="text-[11.5px] font-semibold text-[var(--cc-ink)]"
                               >
-                                {j.job_type === 'conflict_check' ? 'Conflict' : 'Draft'} #{j.job_id}:{' '}
-                                {j.status === 'pending'
-                                  ? 'Queued'
-                                  : j.status === 'running'
-                                  ? 'Running'
-                                  : j.status === 'completed'
-                                  ? 'Completed'
-                                  : `Failed${j.error ? ` (${j.error.slice(0, 60)})` : ''}`}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {!overview?.ai_posture.ai_enabled && (
-                          <div className="text-[10px] text-[var(--cc-muted)] flex flex-wrap items-center gap-1.5">
-                            <span>AI off — configure a model &amp; key to enable AI drafts.</span>
-                            <button
-                              type="button"
-                              onClick={() => onNavigate('/control/discovery/ai')}
-                              className="text-[var(--cc-primary)] font-semibold hover:underline cursor-pointer"
-                            >
-                              Open AI &amp; LLM setup
-                            </button>
-                          </div>
-                        )}
-                        {aiConflictResult && (
-                          <div className="text-[11px] pt-1 border-t border-[var(--cc-border)] space-y-0.5">
-                            <div
-                              className={
-                                aiConflictResult.conflict_detected
-                                  ? 'text-[var(--cc-warning)] font-semibold'
-                                  : 'text-[var(--cc-ok)] font-semibold'
-                              }
-                            >
-                              {aiConflictResult.summary} ({Math.round(aiConflictResult.confidence * 100)}%)
+                                Category
+                              </label>
+                              <select
+                                id="desk-category-select"
+                                value={editCategory}
+                                disabled={!canReview}
+                                onChange={(e) => setEditCategory(e.target.value)}
+                                className="w-full h-9 px-3 cc-input text-[13px]"
+                              >
+                                <option value="Uncategorised">Uncategorised</option>
+                                {EXCHANGE_CATEGORIES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c}
+                                  </option>
+                                ))}
+                              </select>
+                              {Boolean(detail.cluster.category_lock) && (
+                                <p className="text-[11px] text-[var(--cc-muted)]">
+                                  Category locked by editor — AI drafts will keep this value.
+                                </p>
+                              )}
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
 
-                    <div className="space-y-1">
-                      <select
-                        value={editCategory}
-                        disabled={!canReview}
-                        onChange={(e) => setEditCategory(e.target.value)}
-                        className="w-full h-8 px-2 cc-input text-[12px]"
-                      >
-                        <option value="Uncategorised">Uncategorised</option>
-                        {EXCHANGE_CATEGORIES.map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                      {Boolean(detail?.cluster.category_lock) && (
-                        <p className="text-[11px] font-medium text-[var(--cc-muted)]">
-                          Category locked by editor — AI drafts will keep this value.
-                        </p>
-                      )}
-                    </div>
+                            {/* Language Tabs for Spacious Editing */}
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1 overflow-x-auto" role="tablist" aria-label="Brief language">
+                                  {(
+                                    [
+                                      { code: 'en', label: 'EN', full: 'English', ok: Boolean(titleEn.trim() && summaryEn.trim()) },
+                                      { code: 'fr', label: 'FR', full: 'Français', ok: Boolean(titleFr.trim() && summaryFr.trim()) },
+                                      { code: 'rw', label: 'RW', full: 'Kinyarwanda', ok: Boolean(titleRw.trim() && summaryRw.trim()) },
+                                    ] as const
+                                  ).map((lg) => (
+                                    <button
+                                      key={lg.code}
+                                      type="button"
+                                      role="tab"
+                                      aria-selected={editLang === lg.code}
+                                      title={lg.full}
+                                      onClick={() => setEditLang(lg.code)}
+                                      className={`h-8 px-3 rounded-[7px] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer cc-transition ${
+                                        editLang === lg.code ? 'cc-tab-active' : 'cc-tab-idle'
+                                      }`}
+                                    >
+                                      <span>{lg.full}</span>
+                                      <span
+                                        className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                                          lg.ok ? 'bg-[var(--cc-primary)]' : 'bg-[var(--cc-warning)]'
+                                        }`}
+                                      />
+                                    </button>
+                                  ))}
+                                </div>
 
-                    <div className="space-y-1.5">
-                      <input
-                        type="text"
-                        disabled={!canReview}
-                        value={titleEn}
-                        onChange={(e) => setTitleEn(e.target.value)}
-                        placeholder="Headline (EN)"
-                        className="w-full h-8 px-2.5 cc-input text-[12px]"
-                      />
-                      <textarea
-                        rows={2}
-                        disabled={!canReview}
-                        value={summaryEn}
-                        onChange={(e) => setSummaryEn(e.target.value)}
-                        placeholder="Summary (EN)"
-                        className="w-full p-2 cc-input text-[12px]"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div className="space-y-1">
-                        <input
-                          type="text"
-                          disabled={!canReview}
-                          value={titleFr}
-                          onChange={(e) => setTitleFr(e.target.value)}
-                          placeholder="Titre (FR)"
-                          className="w-full h-8 px-2 cc-input text-[11px]"
-                        />
-                        <textarea
-                          rows={2}
-                          disabled={!canReview}
-                          value={summaryFr}
-                          onChange={(e) => setSummaryFr(e.target.value)}
-                          placeholder="Résumé (FR)"
-                          className="w-full p-2 cc-input text-[11px]"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <input
-                          type="text"
-                          disabled={!canReview}
-                          value={titleRw}
-                          onChange={(e) => setTitleRw(e.target.value)}
-                          placeholder="Umutwe (RW)"
-                          className="w-full h-8 px-2 cc-input text-[11px]"
-                        />
-                        <textarea
-                          rows={2}
-                          disabled={!canReview}
-                          value={summaryRw}
-                          onChange={(e) => setSummaryRw(e.target.value)}
-                          placeholder="Incamake (RW)"
-                          className="w-full p-2 cc-input text-[11px]"
-                        />
-                      </div>
-                    </div>
-
-                    {canReview && (
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => void handleSaveBrief(false)}
-                        className="h-8 px-3 cc-btn-secondary text-[12px] cursor-pointer"
-                      >
-                        Save brief
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Soft Links */}
-                  <div className="pt-3 border-t border-[var(--cc-border)] space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[12px] font-bold text-[var(--cc-ink)] inline-flex items-center gap-1.5">
-                        <Link2 className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
-                        Soft Links ({detail.links.length})
-                      </span>
-                      <span className="text-[11px] text-[var(--cc-subtle)]">
-                        Prediction Card shows only while approved &amp; market is open
-                      </span>
-                    </div>
-
-                    {detail.links.length === 0 ? (
-                      <div className="text-[11px] text-[var(--cc-muted)]">
-                        No soft links attached yet.
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {detail.links.map((lk) => (
-                          <div
-                            key={lk.id}
-                            className="cc-card-subtle px-2.5 py-2 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-[12px] font-medium text-[var(--cc-ink)] truncate">
-                                {lk.target_label ?? `${lk.target_type} #${lk.target_id}`}
+                                {detail.cluster.summary_origin === 'ai_assisted' && (
+                                  <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded border border-[var(--cc-accent-border)] bg-[var(--cc-accent-bg)] text-[var(--cc-primary)] whitespace-nowrap">
+                                    Summary assisted · Source verified
+                                  </span>
+                                )}
                               </div>
-                              <div className="text-[11px] text-[var(--cc-muted)]">
-                                {lk.link_kind} · {lk.origin} ·{' '}
-                                <span className={statusTextTone(lk.status)}>{lk.status}</span>
-                              </div>
+
+                              <label className="block space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[12px] font-semibold text-[var(--cc-ink)]">
+                                    Headline ({editLang.toUpperCase()})
+                                  </span>
+                                  <span className="text-[10.5px] cc-mono text-[var(--cc-subtle)]">
+                                    {currentLangTitle.length} chars
+                                  </span>
+                                </div>
+                                <input
+                                  type="text"
+                                  disabled={!canReview}
+                                  value={currentLangTitle}
+                                  onChange={(e) => setCurrentLangTitle(e.target.value)}
+                                  placeholder={`Write a clear ${editLang.toUpperCase()} headline…`}
+                                  className="w-full h-10 px-3 cc-input text-[13.5px] font-medium"
+                                />
+                              </label>
+
+                              <label className="block space-y-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[12px] font-semibold text-[var(--cc-ink)]">
+                                    Summary ({editLang.toUpperCase()})
+                                  </span>
+                                  <span className="text-[10.5px] cc-mono text-[var(--cc-subtle)]">
+                                    {currentLangSummary.length} chars
+                                  </span>
+                                </div>
+                                <textarea
+                                  rows={4}
+                                  disabled={!canReview}
+                                  value={currentLangSummary}
+                                  onChange={(e) => setCurrentLangSummary(e.target.value)}
+                                  placeholder={`Summarize the story cleanly in ${editLang.toUpperCase()}…`}
+                                  className="w-full p-3 cc-input text-[13px] leading-relaxed"
+                                />
+                              </label>
                             </div>
-                            {canReview && lk.status !== 'approved' && (
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => void handleSoftLinkDecision(lk.id, 'approve')}
-                                  className="h-6.5 px-2 cc-btn-primary text-[11px] cursor-pointer"
-                                >
-                                  Approve link
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyAction}
-                                  onClick={() => void handleSoftLinkDecision(lk.id, 'reject')}
-                                  className="h-6.5 px-2 cc-btn-secondary text-[11px] cursor-pointer"
-                                >
-                                  Reject
-                                </button>
+
+                            {canReview && (
+                              <div className="pt-2 border-t border-[var(--cc-border)] space-y-2.5">
+                                <label className="block space-y-1">
+                                  <span className="text-[11.5px] font-semibold text-[var(--cc-muted)]">
+                                    Journal note (saved with your edit or publish action)
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={decisionReason}
+                                    onChange={(e) => setDecisionReason(e.target.value)}
+                                    placeholder="e.g. Verified source alignment and editorial clarity"
+                                    className="w-full h-9 px-3 cc-input text-[12.5px]"
+                                  />
+                                </label>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() => void handleSaveBrief(false)}
+                                    className="h-9 px-4 cc-btn-primary text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                    Save brief
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectorTab('links')}
+                                    className="h-9 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <TrendingUp className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                                    Manage markets ({marketLinks.length})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectorTab('sources')}
+                                    className="h-9 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Newspaper className="h-3.5 w-3.5 text-[var(--cc-muted)]" />
+                                    Inspect sources ({detail.items.length})
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </div>
-                        ))}
-                      </div>
-                    )}
 
-                    {canReview && (
-                      <form onSubmit={handleCreateSoftLink} className="grid grid-cols-12 gap-1.5 pt-1">
-                        <select
-                          aria-label="Soft link target type"
-                          value={linkTargetType}
-                          onChange={(e) => setLinkTargetType(e.target.value as 'entity' | 'market')}
-                          className="col-span-4 h-8 px-1.5 cc-input text-[11px]"
-                        >
-                          <option value="entity">Entity</option>
-                          <option value="market">Market</option>
-                        </select>
-                        <select
-                          aria-label="Soft link target"
-                          value={linkTargetId}
-                          onChange={(e) => setLinkTargetId(e.target.value)}
-                          className="col-span-5 h-8 px-1.5 cc-input text-[11px]"
-                        >
-                          {linkTargetType === 'entity'
-                            ? entities.map((en) => (
-                                <option key={en.id} value={en.id}>
-                                  {en.name_en} ({en.entity_type})
-                                </option>
-                              ))
-                            : markets.map((mk) => (
-                                <option key={mk.id} value={mk.id}>
-                                  #{mk.id} {mk.title} ({mk.status})
-                                </option>
-                              ))}
-                        </select>
-                        <button
-                          type="submit"
-                          disabled={busyAction || !linkTargetId}
-                          className="col-span-3 h-8 px-2 cc-btn-secondary text-[11px] cursor-pointer"
-                        >
-                          Add link
-                        </button>
-                      </form>
-                    )}
-                  </div>
+                          {/* Live Reader Card Preview Column */}
+                          <div className="xl:col-span-5">
+                            <StoryCardLivePreview
+                              lang={editLang}
+                              headline={currentLangTitle}
+                              summary={currentLangSummary}
+                              category={editCategory}
+                              publisherName={cleanDeskAttribution(
+                                previewLeadItem?.publisher_name,
+                                previewLeadItem?.item_type
+                              )}
+                              sourceCount={detail.items.filter((i) => !i.withdrawn).length || detail.items.length}
+                              summaryOrigin={detail.cluster.summary_origin}
+                              previewImageUrl={previewImg}
+                              linkedMarket={matchedMarketObj}
+                              linkedMarketLabel={activeApprovedMarketLink?.target_label}
+                            />
+                          </div>
+                        </div>
+                      )}
 
-                  {/* Publish / Hold / Reject / Escalate */}
-                  {canReview && (
-                    <div className="pt-3 border-t border-[var(--cc-border)] space-y-2">
-                      <input
-                        type="text"
-                        value={decisionReason}
-                        onChange={(e) => setDecisionReason(e.target.value)}
-                        placeholder="Audit reason for publish / reject / retract…"
-                        className="w-full h-8 px-2.5 cc-input text-[12px]"
-                      />
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleClusterDecision('approve_publish')}
-                          className="h-8 px-3 cc-btn-primary text-[12px] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approve &amp; Publish
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleClusterDecision('hold')}
-                          className="h-8 px-2.5 cc-btn-secondary text-[12px] cursor-pointer"
-                        >
-                          Hold
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleClusterDecision('reject')}
-                          className="h-8 px-2.5 cc-btn-secondary text-[12px] text-[var(--cc-critical)] cursor-pointer"
-                        >
-                          Reject
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleClusterDecision('retract')}
-                          className="h-8 px-2.5 cc-btn-danger text-[12px] cursor-pointer"
-                        >
-                          Retract
-                        </button>
-                      </div>
+                      {inspectorTab === 'sources' && (
+                        <div className="space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-[13px] font-bold text-[var(--cc-ink)]">
+                                Attributed Sources ({detail.items.length})
+                              </h3>
+                              <p className="text-[11.5px] text-[var(--cc-muted)]">
+                                Split unrelated articles into their own story, lock verified assignments, or withdraw outdated sources.
+                              </p>
+                            </div>
+                          </div>
 
-                      {canEscalate && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEscalateTitle(detail.cluster.title_en);
-                            setEscalateCategory(detail.cluster.category || 'Economy');
-                            setEscalateNotes(detail.cluster.summary_en || '');
-                            setEscalateOpen(true);
-                          }}
-                          className="h-8 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <ShieldAlert className="h-3.5 w-3.5 text-[var(--cc-warning)]" />
-                          Escalate Market Opportunity
-                        </button>
+                          {canReview && detail.items.length > 0 && (
+                            <div className="cc-card-subtle px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                              <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--cc-ink)] font-medium">
+                                <input
+                                  type="checkbox"
+                                  checked={
+                                    detail.items.length > 0 &&
+                                    detail.items.every((ci) => selectedItemIds.has(ci.id))
+                                  }
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedItemIds(new Set(detail.items.map((ci) => ci.id)));
+                                    } else {
+                                      setSelectedItemIds(new Set());
+                                    }
+                                  }}
+                                />
+                                Select all ({detail.items.length})
+                              </label>
+                              {selectedItemIds.size > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() =>
+                                      setGuidedAction({
+                                        kind: 'withdraw_bulk',
+                                        itemIds: Array.from(selectedItemIds),
+                                        title: `${selectedItemIds.size} selected source(s) from Story #${detail.cluster.id}`,
+                                      })
+                                    }
+                                    className="h-7.5 px-2.5 cc-btn-danger text-[11.5px] cursor-pointer disabled:opacity-50"
+                                  >
+                                    Withdraw selected ({selectedItemIds.size})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction}
+                                    onClick={() =>
+                                      void handleWithdrawOrRestoreItems(Array.from(selectedItemIds), 'restore')
+                                    }
+                                    className="h-7.5 px-2.5 cc-btn-secondary text-[11.5px] cursor-pointer disabled:opacity-50"
+                                  >
+                                    Restore selected ({selectedItemIds.size})
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="space-y-3">
+                            {detail.items.map((ci) => {
+                              const thumbBroken = Boolean(brokenThumbs[ci.id]);
+                              const isWithdrawn = Boolean(ci.withdrawn);
+                              const showHash = Boolean(expandedHashes[ci.id]);
+                              const cleanAttr = cleanDeskAttribution(ci.attribution_text, ci.item_type);
+                              return (
+                                <div
+                                  key={ci.id}
+                                  className={`cc-card-subtle p-4 space-y-3 ${isWithdrawn ? 'opacity-70' : ''}`}
+                                >
+                                  <div className="flex flex-col sm:flex-row gap-3.5">
+                                    {/* Thumbnail */}
+                                    <div className="sm:w-44 shrink-0 overflow-hidden rounded-[8px] border border-[var(--cc-border)] bg-[var(--cc-surface)] aspect-video sm:aspect-auto sm:h-28 flex items-center justify-center">
+                                      {ci.item_type === 'youtube_video' ? (
+                                        ci.thumbnail_url && !thumbBroken ? (
+                                          <img
+                                            src={ci.thumbnail_url}
+                                            alt={ci.title}
+                                            referrerPolicy="no-referrer"
+                                            onError={() =>
+                                              setBrokenThumbs((prev) => ({ ...prev, [ci.id]: true }))
+                                            }
+                                            className="w-full h-full object-cover"
+                                          />
+                                        ) : (
+                                          <Film className="h-5 w-5 text-[var(--cc-subtle)]" />
+                                        )
+                                      ) : ci.thumbnail_url && !thumbBroken ? (
+                                        <img
+                                          src={`/api/discovery/media/item/${encodeURIComponent(String(ci.id))}`}
+                                          alt={ci.title}
+                                          referrerPolicy="no-referrer"
+                                          onError={() =>
+                                            setBrokenThumbs((prev) => ({ ...prev, [ci.id]: true }))
+                                          }
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <div className="flex flex-col items-center gap-1 text-[var(--cc-subtle)] px-2 text-center">
+                                          <ImagePlus className="h-4 w-4" />
+                                          <span className="text-[10px]">No image</span>
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* Source Info */}
+                                    <div className="min-w-0 flex-1 space-y-1.5">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                        <div className="flex items-center gap-2 text-[var(--cc-muted)]">
+                                          {canReview && (
+                                            <input
+                                              type="checkbox"
+                                              checked={selectedItemIds.has(ci.id)}
+                                              onChange={() =>
+                                                setSelectedItemIds((prev) => {
+                                                  const next = new Set(prev);
+                                                  if (next.has(ci.id)) next.delete(ci.id);
+                                                  else next.add(ci.id);
+                                                  return next;
+                                                })
+                                              }
+                                              aria-label={`Select item #${ci.id}`}
+                                            />
+                                          )}
+                                          <span className="font-semibold text-[var(--cc-ink)]">
+                                            {cleanDeskAttribution(ci.publisher_name, ci.item_type)}
+                                          </span>
+                                          <span>·</span>
+                                          <span>{itemTypeLabel(ci.item_type)}</span>
+                                          <span>·</span>
+                                          <span>{ci.language.toUpperCase()}</span>
+                                          <span>·</span>
+                                          <span className="cc-mono">{formatShortEpoch(ci.published_at)}</span>
+                                          {isWithdrawn && (
+                                            <span className="px-1.5 py-0.5 rounded bg-[var(--cc-warning)]/20 text-[var(--cc-warning)] font-semibold">
+                                              Withdrawn
+                                            </span>
+                                          )}
+                                          {ci.cluster_lock === 1 && (
+                                            <span
+                                              className="inline-flex items-center gap-1 text-[var(--cc-primary)] font-semibold"
+                                              title="Protected from automated re-clustering (cluster_lock=1)"
+                                            >
+                                              <Lock className="h-3 w-3" />
+                                              Locked
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        <a
+                                          href={ci.canonical_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="font-semibold text-[var(--cc-primary)] inline-flex items-center gap-1 hover:underline shrink-0"
+                                        >
+                                          Read source
+                                          <ExternalLink className="h-3 w-3" />
+                                        </a>
+                                      </div>
+
+                                      <h4 className="text-[14px] font-bold text-[var(--cc-ink)] leading-snug">
+                                        {ci.title}
+                                      </h4>
+                                      <p className="text-[12px] text-[var(--cc-muted)] leading-relaxed line-clamp-3">
+                                        {ci.excerpt || 'No excerpt text supplied by feed.'}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {/* Plain-language Actions Row */}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--cc-border)]">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {canReview && detail.items.length >= 2 && (
+                                        <button
+                                          type="button"
+                                          disabled={busyAction}
+                                          onClick={() => void handleSplitItem(ci.id, ci.title)}
+                                          className="h-8 px-2.5 cc-btn-secondary text-[11.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                        >
+                                          <Scissors className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                                          Split to new story
+                                        </button>
+                                      )}
+                                      {canReview && (
+                                        <button
+                                          type="button"
+                                          disabled={busyAction}
+                                          onClick={() => void handleToggleItemLock(ci.id, ci.cluster_lock === 1)}
+                                          className="h-8 px-2.5 cc-btn-secondary text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                          title={
+                                            ci.cluster_lock === 1
+                                              ? 'Allow automatic clustering to move this source (cluster_lock)'
+                                              : 'Keep this source pinned inside this story (cluster_lock)'
+                                          }
+                                        >
+                                          {ci.cluster_lock === 1 ? (
+                                            <>
+                                              <Unlock className="h-3.5 w-3.5" />
+                                              Unlock
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Lock className="h-3.5 w-3.5" />
+                                              Lock in story
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
+                                      {ci.item_type === 'youtube_video' && canReview && (
+                                        <button
+                                          type="button"
+                                          disabled={busyAction}
+                                          onClick={() =>
+                                            void handleToggleWatchQueue(ci.id, ci.watch_queue_item?.id)
+                                          }
+                                          className="h-8 px-2.5 cc-btn-secondary text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer"
+                                        >
+                                          <Film className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
+                                          {ci.watch_queue_item ? 'Remove from Watch Queue' : 'Add to Watch Queue'}
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedHashes((prev) => ({
+                                            ...prev,
+                                            [ci.id]: !prev[ci.id],
+                                          }))
+                                        }
+                                        className="text-[11px] text-[var(--cc-subtle)] hover:text-[var(--cc-ink)] inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <span>Provenance</span>
+                                        <ChevronRight
+                                          className={`h-3 w-3 transition-transform ${showHash ? 'rotate-90' : ''}`}
+                                        />
+                                      </button>
+                                    </div>
+
+                                    {canReview && (
+                                      <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() =>
+                                          isWithdrawn
+                                            ? void handleWithdrawOrRestoreItems([ci.id], 'restore')
+                                            : setGuidedAction({
+                                                kind: 'withdraw_item',
+                                                itemIds: [ci.id],
+                                                title: ci.title,
+                                              })
+                                        }
+                                        className={`h-8 px-3 text-[11.5px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                          isWithdrawn ? 'cc-btn-secondary' : 'cc-btn-danger'
+                                        }`}
+                                      >
+                                        {isWithdrawn ? 'Restore item' : 'Withdraw'}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {showHash && (
+                                    <div className="pt-2 border-t border-[var(--cc-border)]/70 text-[11px] text-[var(--cc-subtle)] flex flex-wrap gap-x-5 gap-y-1">
+                                      <span>Attribution: {cleanAttr}</span>
+                                      <span className="cc-mono">
+                                        Archived evidence · SHA-256:{' '}
+                                        {ci.payload_sha256 ? `${ci.payload_sha256.slice(0, 20)}…` : 'Manual snapshot'}
+                                      </span>
+                                      <span>
+                                        Lock flag: <span className="cc-mono">cluster_lock={ci.cluster_lock === 1 ? '1' : '0'}</span>
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Merge into another story */}
+                          {canReview && (
+                            <div className="cc-card-subtle p-4 space-y-2.5">
+                              <div className="flex items-center gap-2 text-[13px] font-bold text-[var(--cc-ink)]">
+                                <GitMerge className="h-4 w-4 text-[var(--cc-primary)]" />
+                                Merge into another story
+                              </div>
+                              <p className="text-[11.5px] text-[var(--cc-muted)]">
+                                Combine duplicate coverage of the exact same event into one story.
+                              </p>
+                              {mergeCandidates.length === 0 ? (
+                                <div className="text-[11.5px] text-[var(--cc-subtle)]">
+                                  No other active clusters within ±7 days to merge into.
+                                </div>
+                              ) : (
+                                <form onSubmit={handleMergeCluster} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+                                  <select
+                                    aria-label="Merge target cluster"
+                                    value={mergeTargetId}
+                                    onChange={(e) => setMergeTargetId(e.target.value)}
+                                    className="md:col-span-6 h-9 px-2.5 cc-input text-[12px]"
+                                  >
+                                    {mergeCandidates.map((cand) => (
+                                      <option key={cand.id} value={cand.id}>
+                                        #{cand.id} {cand.title_en} ({cand.category} · score {cand.score.toFixed(2)}
+                                        {cand.period_conflict ? ' · period conflict' : ''})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <input
+                                    type="text"
+                                    value={mergeReason}
+                                    onChange={(e) => setMergeReason(e.target.value)}
+                                    placeholder="Audit reason for merge…"
+                                    className="md:col-span-4 h-9 px-2.5 cc-input text-[12px]"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={busyAction || !mergeTargetId}
+                                    className="md:col-span-2 h-9 px-3 cc-btn-secondary text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <GitMerge className="h-3.5 w-3.5" />
+                                    Merge cluster
+                                  </button>
+                                </form>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {inspectorTab === 'links' && (
+                        <div className="space-y-6">
+                          {/* Section A: Attached Markets (Prediction Cards) */}
+                          <section className="space-y-3">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <h3 className="text-[13.5px] font-bold text-[var(--cc-ink)] inline-flex items-center gap-1.5">
+                                  <TrendingUp className="h-4 w-4 text-[var(--cc-primary)]" />
+                                  Attached Markets (Prediction Cards)
+                                </h3>
+                                <p className="text-[11.5px] text-[var(--cc-muted)] mt-0.5">
+                                  Prediction Card shows only while approved &amp; market is open. Attach only directly relevant markets.
+                                </p>
+                              </div>
+                              {canEscalate && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEscalateTitle(detail.cluster.title_en);
+                                    setEscalateCategory(detail.cluster.category || 'Economy');
+                                    setEscalateNotes(detail.cluster.summary_en || '');
+                                    setEscalateOpen(true);
+                                  }}
+                                  className="h-8 px-3 cc-btn-secondary text-[11.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                                >
+                                  <ShieldAlert className="h-3.5 w-3.5 text-[var(--cc-warning)]" />
+                                  Escalate Market Opportunity
+                                </button>
+                              )}
+                            </div>
+
+                            {marketLinks.length === 0 ? (
+                              <div className="cc-card-subtle p-4 text-[12px] text-[var(--cc-muted)]">
+                                No markets attached yet. Pick a live market below or escalate a new opportunity.
+                              </div>
+                            ) : (
+                              <div className="space-y-2">
+                                {marketLinks.map((lk) => {
+                                  const mk = markets.find((m) => m.id === lk.target_id);
+                                  return (
+                                    <div
+                                      key={lk.id}
+                                      className="cc-card-subtle px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
+                                    >
+                                      <div className="min-w-0 flex-1 space-y-0.5">
+                                        <div className="text-[13px] font-bold text-[var(--cc-ink)]">
+                                          {lk.target_label ?? `Market #${lk.target_id}`}
+                                        </div>
+                                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--cc-muted)]">
+                                          <span className="font-semibold text-[var(--cc-ink)]">
+                                            {lk.link_kind === 'prediction_card' ? 'Prediction Card' : lk.link_kind}
+                                          </span>
+                                          <span>·</span>
+                                          <span className={statusTextTone(lk.status)}>{lk.status}</span>
+                                          {mk && (
+                                            <>
+                                              <span>·</span>
+                                              <span>Market {mk.status}</span>
+                                            </>
+                                          )}
+                                          <span>·</span>
+                                          <span>by {lk.origin}</span>
+                                        </div>
+                                      </div>
+
+                                      {canReview && (
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {lk.status !== 'approved' && (
+                                            <button
+                                              type="button"
+                                              disabled={busyAction}
+                                              onClick={() => void handleSoftLinkDecision(lk.id, 'approve')}
+                                              className="h-8 px-3 cc-btn-primary text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+                                            >
+                                              Approve link
+                                            </button>
+                                          )}
+                                          {lk.status !== 'rejected' && (
+                                            <button
+                                              type="button"
+                                              disabled={busyAction}
+                                              onClick={() => void handleSoftLinkDecision(lk.id, 'reject')}
+                                              className="h-8 px-3 cc-btn-secondary text-[11.5px] text-[var(--cc-critical)] cursor-pointer disabled:opacity-50"
+                                            >
+                                              {lk.status === 'approved' ? 'Remove' : 'Reject'}
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {canReview && (
+                              <form
+                                onSubmit={handleAttachMarketLink}
+                                className="cc-card-subtle p-3.5 space-y-2.5"
+                              >
+                                <div className="text-[11.5px] font-bold text-[var(--cc-ink)]">
+                                  Attach a Market
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                                  <input
+                                    type="search"
+                                    value={attachMarketSearch}
+                                    onChange={(e) => setAttachMarketSearch(e.target.value)}
+                                    placeholder="Filter markets…"
+                                    className="sm:col-span-4 h-9 px-2.5 cc-input text-[12px]"
+                                  />
+                                  <select
+                                    aria-label="Select market to attach"
+                                    value={linkTargetType === 'market' ? linkTargetId : ''}
+                                    onChange={(e) => {
+                                      setLinkTargetType('market');
+                                      setLinkTargetId(e.target.value);
+                                      setLinkKind('prediction_card');
+                                    }}
+                                    className="sm:col-span-5 h-9 px-2.5 cc-input text-[12px]"
+                                  >
+                                    {filteredMarkets.map((mk) => (
+                                      <option key={mk.id} value={mk.id}>
+                                        #{mk.id} {mk.title} ({mk.status})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="submit"
+                                    disabled={busyAction || !linkTargetId || linkTargetType !== 'market'}
+                                    className="sm:col-span-3 h-9 px-3 cc-btn-primary text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                                  >
+                                    Attach Market
+                                  </button>
+                                </div>
+                                <label className="inline-flex items-center gap-2 text-[11.5px] text-[var(--cc-muted)] cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={attachMarketApproveNow}
+                                    onChange={(e) => setAttachMarketApproveNow(e.target.checked)}
+                                  />
+                                  Approve &amp; display prediction card on this story immediately
+                                </label>
+                              </form>
+                            )}
+                          </section>
+
+                          {/* Section B: Related Topics & Entities */}
+                          <section className="pt-4 border-t border-[var(--cc-border)] space-y-3">
+                            <div>
+                              <h3 className="text-[13.5px] font-bold text-[var(--cc-ink)] inline-flex items-center gap-1.5">
+                                <Link2 className="h-4 w-4 text-[var(--cc-muted)]" />
+                                Related Topics &amp; Entities ({entityLinks.length})
+                              </h3>
+                              <p className="text-[11.5px] text-[var(--cc-muted)] mt-0.5">
+                                Helps readers follow teams, leagues, companies, and institutions across Discovery.
+                              </p>
+                            </div>
+
+                            {entityLinks.length === 0 ? (
+                              <div className="text-[12px] text-[var(--cc-muted)]">
+                                No topics or entities tagged yet.
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-2">
+                                {entityLinks.map((lk) => (
+                                  <div
+                                    key={lk.id}
+                                    className="inline-flex items-center gap-2 rounded-full border border-[var(--cc-border)] bg-[var(--cc-surface-subtle)] pl-3 pr-1.5 py-1 text-[12px]"
+                                  >
+                                    <span className="font-semibold text-[var(--cc-ink)]">
+                                      {lk.target_label ?? `Entity #${lk.target_id}`}
+                                    </span>
+                                    <span className={`text-[10.5px] font-semibold ${statusTextTone(lk.status)}`}>
+                                      {lk.status}
+                                    </span>
+                                    {canReview && lk.status !== 'approved' && (
+                                      <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => void handleSoftLinkDecision(lk.id, 'approve')}
+                                        className="h-6 px-2 rounded-full bg-[var(--cc-primary)]/18 text-[var(--cc-primary)] text-[10.5px] font-bold cursor-pointer hover:bg-[var(--cc-primary)]/28"
+                                      >
+                                        Approve
+                                      </button>
+                                    )}
+                                    {canReview && lk.status !== 'rejected' && (
+                                      <button
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => void handleSoftLinkDecision(lk.id, 'reject')}
+                                        aria-label={`Remove ${lk.target_label ?? lk.target_id}`}
+                                        className="h-6 w-6 rounded-full inline-flex items-center justify-center text-[var(--cc-muted)] hover:bg-[var(--cc-critical)]/15 hover:text-[var(--cc-critical)] cursor-pointer"
+                                      >
+                                        <X className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {canReview && (
+                              <form onSubmit={handleAttachEntityLink} className="flex flex-wrap items-center gap-2 pt-1">
+                                <select
+                                  aria-label="Select topic or entity"
+                                  value={entityToAddId}
+                                  onChange={(e) => setEntityToAddId(e.target.value)}
+                                  className="h-9 px-2.5 cc-input text-[12px] min-w-[220px]"
+                                >
+                                  {entities.map((en) => (
+                                    <option key={en.id} value={en.id}>
+                                      {en.name_en} ({en.entity_type})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="submit"
+                                  disabled={busyAction || !entityToAddId}
+                                  className="h-9 px-3.5 cc-btn-secondary text-[12px] font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  Add topic
+                                </button>
+                              </form>
+                            )}
+                          </section>
+                        </div>
+                      )}
+
+                      {inspectorTab === 'journal' && (
+                        <EditorialJournalTimeline revisions={detail.revisions} />
                       )}
                     </div>
-                  )}
-
-                  {/* Stage 5: Merge into another story */}
-                  {canReview && (
-                    <div className="pt-3 border-t border-[var(--cc-border)] space-y-2">
-                      <div className="text-[12px] font-bold text-[var(--cc-ink)] inline-flex items-center gap-1.5">
-                        <GitMerge className="h-3.5 w-3.5 text-[var(--cc-primary)]" />
-                        Merge into another story
-                      </div>
-                      {mergeCandidates.length === 0 ? (
-                        <div className="text-[11px] text-[var(--cc-muted)]">
-                          No other active clusters within ±7 days to merge into.
-                        </div>
-                      ) : (
-                        <form onSubmit={handleMergeCluster} className="space-y-1.5">
-                          <select
-                            aria-label="Merge target cluster"
-                            value={mergeTargetId}
-                            onChange={(e) => setMergeTargetId(e.target.value)}
-                            className="w-full h-8 px-2 cc-input text-[11px]"
-                          >
-                            {mergeCandidates.map((cand) => (
-                              <option key={cand.id} value={cand.id}>
-                                #{cand.id} {cand.title_en} ({cand.category} · score {cand.score.toFixed(2)}
-                                {cand.period_conflict ? ' · period conflict' : ''})
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            value={mergeReason}
-                            onChange={(e) => setMergeReason(e.target.value)}
-                            placeholder="Audit reason for merge…"
-                            className="w-full h-8 px-2.5 cc-input text-[11px]"
-                          />
-                          <button
-                            type="submit"
-                            disabled={busyAction || !mergeTargetId}
-                            className="h-8 px-3 cc-btn-secondary text-[12px] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                          >
-                            <GitMerge className="h-3.5 w-3.5" />
-                            Merge cluster
-                          </button>
-                        </form>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Revision History */}
-                  <div className="pt-3 border-t border-[var(--cc-border)] space-y-1.5">
-                    <div className="text-[11px] font-bold text-[var(--cc-ink)]">
-                      Revision History ({detail.revisions.length})
-                    </div>
-                    <div className="space-y-1 max-h-40 overflow-y-auto">
-                      {detail.revisions.map((rev) => (
-                        <div key={rev.id} className="text-[11px] text-[var(--cc-muted)]">
-                          <span className="font-semibold text-[var(--cc-ink)]">{rev.action}</span> ·{' '}
-                          <span>{rev.actor_name ?? rev.actor_type}</span> ·{' '}
-                          <span className="cc-mono">{formatShortEpoch(rev.created_at)}</span>
-                          {rev.reason ? ` — ${rev.reason}` : ''}
-                        </div>
-                      ))}
-                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
+
+            {/* Guided Retract / Reject / Withdraw Modal */}
+            {guidedAction && (
+              <GuidedDestructiveDialog
+                open={Boolean(guidedAction)}
+                kind={guidedAction.kind}
+                subjectTitle={guidedAction.title}
+                count={guidedAction.itemIds?.length ?? 1}
+                busy={busyAction}
+                onClose={() => setGuidedAction(null)}
+                onConfirm={(reason) => {
+                  if (guidedAction.kind === 'retract') {
+                    return handleClusterDecision('retract', reason);
+                  }
+                  if (guidedAction.kind === 'reject') {
+                    return handleClusterDecision('reject', reason);
+                  }
+                  if (guidedAction.itemIds?.length) {
+                    return handleWithdrawOrRestoreItems(guidedAction.itemIds, 'withdraw', reason);
+                  }
+                }}
+              />
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Escalate Market Opportunity Modal */}
       <ModalShell

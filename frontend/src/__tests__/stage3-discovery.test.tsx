@@ -114,7 +114,7 @@ describe('Stage 3 — Prediction Card Strict Gate & Plain-Language Math', () => 
     expect(b.possibleLoss).toBe(510);
   });
 
-  it('renders trilingual Prediction Card copy and suppresses invalid cards', () => {
+  it('renders trilingual split-pill Prediction Card with percentages and suppresses invalid cards', () => {
     expect(
       renderToStaticMarkup(
         <PredictionCard
@@ -125,27 +125,33 @@ describe('Stage 3 — Prediction Card Strict Gate & Plain-Language Math', () => 
       )
     ).toBe('');
 
+    const cardWithQuestions = makeCard({
+      question_en: 'Who do you think will win?',
+      question_fr: 'Qui pensez-vous va gagner ?',
+      question_rw: 'Utekereza ko ari inde uri butsinde?',
+      context_line_en: 'Team A vs Team B, 90 minutes',
+    });
+
     const enHtml = renderToStaticMarkup(
-      <PredictionCard card={makeCard()} locale="en" onOpenMarket={() => {}} />
+      <PredictionCard card={cardWithQuestions} locale="en" onOpenMarket={() => {}} />
     );
-    expect(enHtml).toContain(getPredictionCopy('en').headline);
     expect(enHtml).toContain('Who do you think will win?');
-    expect(enHtml).toContain('about 1 in 2');
-    expect(enHtml).toContain('Cost');
-    expect(enHtml).toContain('Possible return');
-    expect(enHtml).toContain('Possible loss');
+    expect(enHtml).toContain('50%');
+    expect(enHtml).toContain('Team A vs Team B, 90 minutes');
+    expect(enHtml).toContain('data-testid="prediction-split-pill"');
+    expect(enHtml.includes('about 1 in 2')).toBe(false);
 
     const frHtml = renderToStaticMarkup(
-      <PredictionCard card={makeCard()} locale="fr" onOpenMarket={() => {}} />
+      <PredictionCard card={cardWithQuestions} locale="fr" onOpenMarket={() => {}} />
     );
     expect(frHtml).toContain('Qui pensez-vous va gagner ?');
-    expect(frHtml).toContain('environ 1 sur 2');
+    expect(frHtml).toContain('50%');
 
     const rwHtml = renderToStaticMarkup(
-      <PredictionCard card={makeCard()} locale="rw" onOpenMarket={() => {}} />
+      <PredictionCard card={cardWithQuestions} locale="rw" onOpenMarket={() => {}} />
     );
     expect(rwHtml).toContain('Utekereza ko ari inde uri butsinde?');
-    expect(rwHtml).toContain('hafi 1 kuri 2');
+    expect(rwHtml).toContain('50%');
   });
 });
 

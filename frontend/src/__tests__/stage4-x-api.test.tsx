@@ -13,8 +13,8 @@ describe('Stage 4 — X (Twitter) Integration & Compliance', () => {
       'utf-8'
     );
     expect(deskSrc).toContain('x_api');
-    expect(deskSrc).toContain('Sync X Deletions');
-    expect(deskSrc).toContain('No AI training');
+    expect(deskSrc).toContain('Sync X deletions');
+    expect(deskSrc).toContain('excluded from AI training');
     expect(deskSrc).toContain('since_id');
     expect(deskSrc.includes('X_BEARER_TOKEN')).toBe(false);
     expect(deskSrc.includes('TWITTER_BEARER_TOKEN')).toBe(false);

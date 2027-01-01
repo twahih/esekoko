@@ -1,4 +1,11 @@
 import type { Locale } from '../i18n';
+import type { ExchangeState } from '../types';
+import { getMarketPrices, normalizeGroupChances } from '../utils/marketPricing';
+import type {
+  GenericPredictionOutcome,
+  GenericPredictionPick,
+  GenericPredictionStatus,
+} from './PredictionSplitControl';
 import type { DiscoveryPredictionCard, DiscoveryPredictionOption } from './types';
 
 export interface PredictionBreakdown {
@@ -28,6 +35,183 @@ export function isPredictionCardVisible(
   if (!Number.isFinite(card.closes_at) || card.closes_at <= nowEpochSeconds) return false;
   if (!Array.isArray(card.options) || card.options.length === 0) return false;
   return true;
+}
+
+/**
+ * Approved-link display gate: shows open cards as interactive AND paused/closed/settled
+ * cards with their status label (disabled so they cannot be ordered). Never shows
+ * unapproved ('suggested' / 'rejected') or draft links.
+ */
+export function isPredictionCardRenderable(
+  card: DiscoveryPredictionCard | null | undefined
+): card is DiscoveryPredictionCard {
+  if (!card) return false;
+  if (card.link_status && card.link_status !== 'approved') return false;
+  if (card.market_status === 'draft') return false;
+  if (!Array.isArray(card.options) || card.options.length === 0) return false;
+  return true;
+}
+
+export function resolvePredictionStatus(
+  card: DiscoveryPredictionCard,
+  exchangeState?: ExchangeState | null,
+  nowEpochSeconds: number = Date.now() / 1000
+): GenericPredictionStatus {
+  const backendStatus = card.market_status;
+  if (backendStatus && backendStatus !== 'open' && backendStatus !== 'draft') {
+    return backendStatus;
+  }
+  if (exchangeState) {
+    const liveMatches = card.options
+      .map((opt) => exchangeState.markets.find((m) => String(m.id) === String(opt.market_id)))
+      .filter((m): m is NonNullable<typeof m> => Boolean(m));
+    if (liveMatches.length > 0) {
+      const anyOpen = liveMatches.some((m) => m.status === 'open' && m.closesAt > nowEpochSeconds);
+      if (!anyOpen) {
+        const statuses = new Set<string>(liveMatches.map((m) => String(m.status)));
+        if (statuses.has('paused')) return 'paused';
+        if (statuses.has('settled') || statuses.has('determined')) return 'settled';
+        if (statuses.has('voided')) return 'voided';
+        return 'closed';
+      }
+    }
+  }
+  if (Number.isFinite(card.closes_at) && card.closes_at <= nowEpochSeconds) {
+    return 'closed';
+  }
+  return 'open';
+}
+
+/**
+ * Maps a DiscoveryPredictionCard to strictly generic PredictionSplitControl data.
+ * Uses the EXISTING live ExchangeState + getMarketPrices / normalizeGroupChances
+ * as the single source of truth so feed odds always match the market page.
+ */
+export function mapCardToSplitControlData(
+  card: DiscoveryPredictionCard,
+  locale: Locale,
+  exchangeState?: ExchangeState | null,
+  nowEpochSeconds: number = Date.now() / 1000
+): {
+  question: string;
+  contextLine: string;
+  status: GenericPredictionStatus;
+  neutralPair: boolean;
+  outcomes: GenericPredictionOutcome[];
+  userPick: GenericPredictionPick | null;
+} {
+  const status = resolvePredictionStatus(card, exchangeState, nowEpochSeconds);
+
+  // Pull live market prices when available; fall back to backend snapshot (never defaults to 50%)
+  const rawProbs: Array<number | null> = card.options.map((opt) => {
+    if (exchangeState) {
+      const liveM = exchangeState.markets.find((m) => String(m.id) === String(opt.market_id));
+      if (liveM) {
+        const snap = getMarketPrices(exchangeState, liveM, opt.side);
+        if (snap.chancePct !== null) {
+          return opt.side === 'yes' ? snap.chancePct : 100 - snap.chancePct;
+        }
+        return null;
+      }
+    }
+    if (opt.has_price === false) return null;
+    if (typeof opt.probability_pct === 'number' && Number.isFinite(opt.probability_pct)) {
+      return Math.max(0, Math.min(100, Math.round(opt.probability_pct)));
+    }
+    return null;
+  });
+
+  // Normalize mutually-exclusive outcomes (including 2-way binary and 3-way events) to sum to exactly 100%
+  const shouldNormalize =
+    (card.mutually_exclusive || card.options.length === 2) &&
+    rawProbs.length >= 2 &&
+    rawProbs.every((p): p is number => p !== null);
+  const finalProbs = shouldNormalize
+    ? normalizeGroupChances(rawProbs as number[])
+    : rawProbs;
+
+  const outcomes: GenericPredictionOutcome[] = card.options.map((opt, idx) => {
+    const label = pickLocalizedText(locale, opt.label_en, opt.label_fr, opt.label_rw);
+    let askPrice: number | null = opt.ask_price;
+    if (exchangeState) {
+      const liveM = exchangeState.markets.find((m) => String(m.id) === String(opt.market_id));
+      if (liveM) {
+        const snap = getMarketPrices(exchangeState, liveM, opt.side);
+        if (snap.sideAsk !== null) askPrice = snap.sideAsk;
+      }
+    }
+    return {
+      id: `${opt.market_id}-${opt.side}-${idx}`,
+      label,
+      percentage: finalProbs[idx] ?? null,
+      marketId: String(opt.market_id),
+      side: opt.side,
+      askPrice,
+    };
+  });
+
+  // Determine neutral Yes/No styling generically from labels / flag (no category checks inside component)
+  const isNeutralYesNo =
+    Boolean(card.is_yes_no) ||
+    (card.options.length === 2 &&
+      card.options[0].label_en.trim().toLowerCase() === 'yes' &&
+      card.options[1].label_en.trim().toLowerCase() === 'no');
+
+  // Derive question & context strictly from the market payload
+  const question = card.question_en
+    ? pickLocalizedText(locale, card.question_en, card.question_fr, card.question_rw)
+    : pickLocalizedText(locale, card.title_en, card.title_fr, card.title_rw);
+
+  const contextLine = card.context_line_en
+    ? pickLocalizedText(locale, card.context_line_en, card.context_line_fr, card.context_line_rw)
+    : '';
+
+  // Live user pick from ExchangeState.positions (Record keyed by marketId; falls back to backend user_pick)
+  let userPick: GenericPredictionPick | null = null;
+  if (exchangeState && exchangeState.positions) {
+    for (const opt of outcomes) {
+      const pos = exchangeState.positions[opt.marketId];
+      if (!pos) continue;
+      const qty = opt.side === 'yes' ? pos.yes : pos.no;
+      if (qty > 0) {
+        userPick = {
+          marketId: opt.marketId,
+          side: opt.side,
+          label: opt.label,
+          qty,
+        };
+        break;
+      }
+    }
+  }
+  if (!userPick && card.user_pick && card.user_pick.qty > 0) {
+    const matchedOpt = outcomes.find(
+      (o) => o.marketId === String(card.user_pick!.market_id) && o.side === card.user_pick!.side
+    );
+    const pickLabel = matchedOpt
+      ? matchedOpt.label
+      : pickLocalizedText(
+          locale,
+          card.user_pick.label_en || (card.user_pick.side === 'yes' ? 'Yes' : 'No'),
+          card.user_pick.label_fr,
+          card.user_pick.label_rw
+        );
+    userPick = {
+      marketId: String(card.user_pick.market_id),
+      side: card.user_pick.side,
+      label: pickLabel,
+      qty: card.user_pick.qty,
+    };
+  }
+
+  return {
+    question,
+    contextLine,
+    status,
+    neutralPair: isNeutralYesNo,
+    outcomes,
+    userPick,
+  };
 }
 
 /**
@@ -83,7 +267,8 @@ export function computePredictionBreakdown(
   rawQty: number
 ): PredictionBreakdown {
   const qty = Math.max(1, Math.floor(Number.isFinite(rawQty) ? rawQty : 1));
-  const pricePerContract = Math.max(1, Math.min(99, Math.round(option.ask_price)));
+  const rawPrice = typeof option.ask_price === 'number' && Number.isFinite(option.ask_price) ? option.ask_price : 50;
+  const pricePerContract = Math.max(1, Math.min(99, Math.round(rawPrice)));
   const feePerContract = Math.max(0, Math.round(option.fee_per_contract));
   const subtotal = qty * pricePerContract;
   const totalFees = qty * feePerContract;

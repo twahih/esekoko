@@ -89,6 +89,7 @@ export function UnifiedEventsView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeHasDrafts, setNoticeHasDrafts] = useState(false);
 
   // Filters & sorting
   const [q, setQ] = useState('');
@@ -99,7 +100,7 @@ export function UnifiedEventsView({
   const [status, setStatus] = useState('');
   const [eligibility, setEligibility] = useState('');
   const [matchweek, setMatchweek] = useState('');
-  const [sort, setSort] = useState('schedule_asc');
+  const [sort, setSort] = useState('actionable');
 
   // Pagination
   const [pageSize, setPageSize] = useState(25);
@@ -254,6 +255,7 @@ export function UnifiedEventsView({
     setCreating(true);
     setCreateError(null);
     setNotice(null);
+    setNoticeHasDrafts(false);
     try {
       const res = await api.createMarketsFromEvent(
         selectedEvent.event_kind,
@@ -266,10 +268,12 @@ export function UnifiedEventsView({
       );
       if (res.created.length > 0) {
         const openedCount = res.opened ?? 0;
+        const draftCount = res.created.filter((m) => m.status === 'draft').length;
+        setNoticeHasDrafts(draftCount > 0);
         setNotice(
           openedCount > 0
             ? `Auto-created and opened ${openedCount} market(s) for "${selectedEvent.title}".`
-            : `Created ${res.created.length} draft market(s) for "${selectedEvent.title}". Review and publish from All markets.`
+            : `Created ${res.created.length} draft market(s) for "${selectedEvent.title}".`
         );
       } else {
         setNotice(`All markets from this template already exist for "${selectedEvent.title}".`);
@@ -289,6 +293,7 @@ export function UnifiedEventsView({
     setBatchBusy(true);
     setBatchError(null);
     setNotice(null);
+    setNoticeHasDrafts(false);
     try {
       const useFiltered = batchScope === 'filtered' || selectAllFiltered;
       const res = await api.batchCreateMarketsFromEvents({
@@ -317,6 +322,7 @@ export function UnifiedEventsView({
             (res.skipped_fixtures.length > 0 ? `, ${res.skipped_fixtures.length} skipped).` : ').')
         );
       } else {
+        setNoticeHasDrafts(true);
         setNotice(
           `Created ${res.markets_created} draft market(s) across ${res.fixtures_processed} fixture(s)` +
             (res.skipped_fixtures.length > 0 ? ` (${res.skipped_fixtures.length} skipped).` : '.')
@@ -458,7 +464,22 @@ export function UnifiedEventsView({
         </div>
       )}
 
-      {notice && <StatusBanner tone="ok">{notice}</StatusBanner>}
+      {notice && (
+        <StatusBanner tone="ok">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{notice}</span>
+            {noticeHasDrafts && (
+              <button
+                type="button"
+                onClick={() => onNavigate('/control/markets?status=draft')}
+                className="font-semibold underline hover:opacity-80 whitespace-nowrap cursor-pointer"
+              >
+                Review &amp; publish drafts →
+              </button>
+            )}
+          </div>
+        </StatusBanner>
+      )}
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
 
       {/* Filters toolbar */}
@@ -544,10 +565,12 @@ export function UnifiedEventsView({
           <option value="grouped">Grouped</option>
         </select>
         <select
+          aria-label="Event sort order"
           value={sort}
           onChange={(e) => resetFilterAndPage(() => setSort(e.target.value))}
           className="cc-input h-8 px-2.5 text-[12px]"
         >
+          <option value="actionable">Actionable first</option>
           <option value="schedule_asc">Schedule: soonest</option>
           <option value="schedule_desc">Schedule: latest</option>
           <option value="newest">Recently updated</option>
@@ -651,7 +674,7 @@ export function UnifiedEventsView({
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="cc-table-head text-[11px] font-semibold">
-                <th className="pl-4 pr-2 py-2.5 w-9">
+                <th className="pl-3 pr-1.5 py-2.5 w-8">
                   <input
                     type="checkbox"
                     aria-label="Select all fixtures on this page"
@@ -661,12 +684,12 @@ export function UnifiedEventsView({
                     className="cursor-pointer"
                   />
                 </th>
-                <th className="px-3 py-2.5">Event / Fixture</th>
-                <th className="px-3 py-2.5">Competition &amp; Source</th>
-                <th className="px-3 py-2.5">Schedule (CAT)</th>
-                <th className="px-3 py-2.5">Status</th>
-                <th className="px-3 py-2.5">Linked markets</th>
-                <th className="px-4 py-2.5 text-right">Action</th>
+                <th className="px-2.5 py-2.5">Event / Fixture</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">Competition &amp; Source</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">Schedule (CAT)</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">Status</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">Linked markets</th>
+                <th className="pl-2.5 pr-3 py-2.5 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="cc-table-body text-[12px]">
@@ -706,12 +729,17 @@ export function UnifiedEventsView({
                     isFixture &&
                     canMutate &&
                     !['finished', 'final', 'ft', 'cancelled', 'canceled'].includes(ev.status);
+                  const showShortExtId = ev.external_id && !ev.external_id.startsWith('/');
+                  const showSecondaryEligibility =
+                    Boolean(ev.eligibility_status) &&
+                    ev.eligibility_status !== ev.status &&
+                    !(ev.status === 'finished' && ev.eligibility_status === 'finished');
                   return (
                     <tr
                       key={`${ev.event_kind}:${ev.entity_id}`}
                       className={`cc-table-row ${checked ? 'bg-[var(--cc-surface-subtle)]' : ''}`}
                     >
-                      <td className="pl-4 pr-2 py-2.5">
+                      <td className="pl-3 pr-1.5 py-2.5">
                         {isFixture ? (
                           <input
                             type="checkbox"
@@ -724,17 +752,17 @@ export function UnifiedEventsView({
                           <span className="text-[var(--cc-subtle)]">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-2.5 py-2.5 max-w-[270px]" title={ev.external_id}>
                         <div className="font-medium text-[var(--cc-ink)] flex items-center gap-1.5">
                           {isFixture ? (
                             <Calendar className="w-3.5 h-3.5 text-[var(--cc-subtle)] shrink-0" />
                           ) : (
                             <Layers className="w-3.5 h-3.5 text-[var(--cc-subtle)] shrink-0" />
                           )}
-                          <span>{ev.title}</span>
+                          <span className="truncate">{ev.title}</span>
                         </div>
-                        <div className="text-[11px] text-[var(--cc-subtle)] mt-0.5 flex flex-wrap gap-2">
-                          <span className="cc-mono max-w-[260px] truncate">{ev.external_id}</span>
+                        <div className="text-[11px] text-[var(--cc-subtle)] mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {showShortExtId && <span className="cc-mono">{ev.external_id}</span>}
                           {ev.matchweek != null && <span>MW {ev.matchweek}</span>}
                           {ev.season && <span>{ev.season}</span>}
                           {ev.home_score != null && ev.away_score != null && (
@@ -747,66 +775,71 @@ export function UnifiedEventsView({
                           )}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-2.5 py-2.5">
                         <div className="text-[var(--cc-ink)] whitespace-nowrap">{ev.competition}</div>
                         <div className="text-[11px] text-[var(--cc-subtle)] whitespace-nowrap">
                           {formatSourceName(ev.source_key)}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 cc-mono text-[var(--cc-muted)] whitespace-nowrap tabular-nums">
+                      <td className="px-2.5 py-2.5 cc-mono text-[var(--cc-muted)] whitespace-nowrap tabular-nums">
                         {ev.start_time ? formatEpoch(ev.start_time) : '—'}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap">
+                      <td className="px-2.5 py-2.5 whitespace-nowrap">
                         <div className={`font-medium ${statusTextTone(ev.status)}`}>
                           {humanizeStatus(ev.status)}
                         </div>
-                        <div className={`text-[11px] ${eligibilityTone(ev.eligibility_status)}`}>
-                          {eligibilityLabel(ev.eligibility_status)}
-                        </div>
+                        {showSecondaryEligibility && (
+                          <div className={`text-[11px] ${eligibilityTone(ev.eligibility_status)}`}>
+                            {eligibilityLabel(ev.eligibility_status)}
+                          </div>
+                        )}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-2.5 py-2.5">
                         {ev.linked_markets.length === 0 ? (
                           <span className="text-[var(--cc-subtle)]">None</span>
                         ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {ev.linked_markets.slice(0, 4).map((m) => (
+                          <div className="flex flex-wrap gap-x-2 gap-y-1">
+                            {ev.linked_markets.slice(0, 3).map((m) => (
                               <button
                                 key={m.id}
                                 type="button"
                                 onClick={() => onNavigate(`/control/markets/${m.id}`)}
-                                className="cc-mono text-[11px] text-[var(--cc-info)] hover:underline cursor-pointer tabular-nums"
+                                className="inline-flex items-center gap-1 cc-mono text-[11px] hover:underline cursor-pointer tabular-nums whitespace-nowrap"
                               >
-                                #{m.id} ({m.outcome_key})
+                                <span className="text-[var(--cc-info)]">#{m.id}</span>
+                                <span className={`font-sans text-[10px] font-semibold ${statusTextTone(m.status)}`}>
+                                  {humanizeStatus(m.status)}
+                                </span>
                               </button>
                             ))}
-                            {ev.linked_markets.length > 4 && (
-                              <span className="text-[11px] text-[var(--cc-subtle)]">
-                                +{ev.linked_markets.length - 4} more
+                            {ev.linked_markets.length > 3 && (
+                              <span className="text-[11px] text-[var(--cc-subtle)] whitespace-nowrap">
+                                +{ev.linked_markets.length - 3} more
                               </span>
                             )}
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <td className="pl-2.5 pr-3 py-2.5 text-right whitespace-nowrap">
                         {isFixture ? (
                           canMutate ? (
                             <div className="inline-flex items-center gap-1.5">
-                              {canQuickAuto && (
-                                <button
-                                  type="button"
-                                  onClick={() => openCreateModal(ev, 'auto')}
-                                  className="cc-btn-secondary h-7 px-2.5 text-[11px] text-[var(--cc-accent)] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                                >
-                                  <Zap className="w-3 h-3" />
-                                  {ev.market_count > 0 ? 'Auto-fill' : 'Auto-create'}
-                                </button>
-                              )}
                               <button
                                 type="button"
-                                onClick={() => openCreateModal(ev, 'draft')}
-                                className="cc-btn-secondary h-7 px-2.5 text-[11px] whitespace-nowrap cursor-pointer"
+                                onClick={() => openCreateModal(ev, canQuickAuto ? 'auto' : 'draft')}
+                                className={
+                                  canQuickAuto
+                                    ? 'cc-btn-secondary h-7 px-2.5 text-[11px] font-semibold text-[var(--cc-primary)] whitespace-nowrap shrink-0 cursor-pointer'
+                                    : 'cc-btn-secondary h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 cursor-pointer'
+                                }
                               >
-                                {ev.market_count > 0 ? 'Add missing drafts' : 'Create drafts'}
+                                {canQuickAuto
+                                  ? ev.market_count > 0
+                                    ? 'Add markets'
+                                    : 'Create markets'
+                                  : ev.market_count > 0
+                                    ? 'Add drafts'
+                                    : 'Create drafts'}
                               </button>
                               <button
                                 type="button"
@@ -815,7 +848,7 @@ export function UnifiedEventsView({
                                     `/control/markets/new?mode=fixture&kind=fixture&id=${ev.entity_id}&template=${encodeURIComponent(ev.template_key || '')}`
                                   )
                                 }
-                                className="cc-btn-secondary h-7 px-2 text-[11px] whitespace-nowrap cursor-pointer"
+                                className="cc-btn-secondary h-7 px-2 text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 Builder
                               </button>
@@ -827,9 +860,9 @@ export function UnifiedEventsView({
                           <button
                             type="button"
                             onClick={() => onNavigate(`/control/markets/new?mode=event&event_id=${ev.entity_id}`)}
-                            className="cc-btn-secondary h-7 px-2.5 text-[11px] whitespace-nowrap cursor-pointer"
+                            className="cc-btn-secondary h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            Add market to group
+                            Add market
                           </button>
                         )}
                       </td>

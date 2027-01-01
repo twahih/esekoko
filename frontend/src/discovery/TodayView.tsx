@@ -13,6 +13,7 @@ import {
 import type { ExchangeServices } from '../api/services';
 import { CATEGORY_OPTIONS, getCategoryLabel } from '../categoryConfig';
 import type { Locale } from '../i18n';
+import type { ExchangeState } from '../types';
 import { CommentsBottomSheet } from './CommentsBottomSheet';
 import { EdgeSafeSwipe } from './EdgeSafeSwipe';
 import { FeedItemCard } from './FeedItemCard';
@@ -55,6 +56,13 @@ export interface TodayViewProps {
   onOpenFollowing: () => void;
   onOpenMarkets: () => void;
   onOpenMarketById: (marketId: number) => void;
+  exchangeState?: ExchangeState | null;
+  onSelectPredictionOutcome?: (params: {
+    card: DiscoveryPredictionCard;
+    option: DiscoveryPredictionOption;
+    marketId: string;
+    side: 'yes' | 'no';
+  }) => void;
   onConfirmPrediction?: (params: {
     card: DiscoveryPredictionCard;
     option: DiscoveryPredictionOption;
@@ -84,6 +92,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onOpenFollowing,
   onOpenMarkets,
   onOpenMarketById,
+  exchangeState,
+  onSelectPredictionOutcome,
   onConfirmPrediction,
   requirePhoneVerification = false,
   onVerifyPhone,
@@ -542,6 +552,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     onToggleSave={handleToggleSave}
                     onReportStory={handleReportStory}
                     onConfirmPrediction={onConfirmPrediction}
+                    exchangeState={exchangeState}
+                    onSelectPredictionOutcome={onSelectPredictionOutcome}
                     onOpenMarket={(card) => {
                       const firstMarketId = card.options?.[0]?.market_id ?? card.target_id;
                       if (firstMarketId) onOpenMarketById(Number(firstMarketId));

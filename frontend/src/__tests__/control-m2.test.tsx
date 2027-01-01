@@ -107,4 +107,44 @@ describe('M2 — Control Centre Markets & Suggestions contracts', () => {
       expect(mut.csrf).toBe('m2-csrf');
     }
   });
+
+  it('binds draft publish, wording suggestion, and bulk publish endpoints with CSRF', async () => {
+    const seen: Array<{ method: string; url: string; body: string | null; csrf: string | null }> = [];
+    const mockFetch = async (input: string, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers);
+      seen.push({
+        method: init?.method ?? 'GET',
+        url: input,
+        body: typeof init?.body === 'string' ? init.body : null,
+        csrf: headers.get('X-CSRF-Token'),
+      });
+      if (input.endsWith('/api/csrf')) {
+        return new Response(JSON.stringify({ token: 'pub-csrf' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, market_id: 38, suggestion: {} }), { status: 200 });
+    };
+
+    const api = new ControlApi(
+      new HttpClient(loadApiConfig({ mode: 'backend', csrfEnabled: true }), mockFetch)
+    );
+
+    await api.suggestMarketWording(38);
+    await api.publishMarket(38, { publish_mode: 'open_now', closes_at: 1800000000, review_wording: true });
+    await api.bulkMarketLifecycle({
+      market_ids: [38, 15],
+      action: 'publish',
+      reason: 'Verified drafts ready to open',
+    });
+
+    expect(seen.map((s) => `${s.method} ${s.url.split('?')[0]}`)).toEqual([
+      'GET /api/admin/markets/38/wording-suggestion',
+      'GET /api/csrf',
+      'POST /api/admin/markets/38/publish',
+      'POST /api/admin/v2/markets/bulk-lifecycle',
+    ]);
+    expect(JSON.parse(seen[2].body ?? '{}').publish_mode).toBe('open_now');
+    expect(JSON.parse(seen[3].body ?? '{}').action).toBe('publish');
+    expect(seen[2].csrf).toBe('pub-csrf');
+    expect(seen[3].csrf).toBe('pub-csrf');
+  });
 });

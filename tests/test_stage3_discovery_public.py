@@ -197,9 +197,9 @@ def test_prediction_card_strict_gate_and_mutually_exclusive_normalization(tmp_pa
             ("Title Winner", "Sports", 1, now),
         )
         ev_id = int(ev_cur.lastrowid)
-        _seed_market(con, title="Team A", event_id=ev_id, short_label="Team A")
-        _seed_market(con, title="Team B", event_id=ev_id, short_label="Team B")
-        _seed_market(con, title="Draw", event_id=ev_id, short_label="Draw")
+        m_a = _seed_market(con, title="Team A", event_id=ev_id, short_label="Team A")
+        m_b = _seed_market(con, title="Team B", event_id=ev_id, short_label="Team B")
+        m_d = _seed_market(con, title="Draw", event_id=ev_id, short_label="Draw")
 
         c_gated = _seed_cluster(con, title="Gated Links Story", category="Sports")
         _seed_item(con, cluster_id=c_gated, url="https://example.com/gated", title="Gated", published_at=now)
@@ -218,6 +218,34 @@ def test_prediction_card_strict_gate_and_mutually_exclusive_normalization(tmp_pa
         con.close()
 
     client = _register_user(app, "0788100002")
+
+    # Seed actual live trades so event options have real prices (no fake 50% default)
+    con = db.connect(path)
+    try:
+        uid = con.execute("SELECT id FROM users LIMIT 1").fetchone()["id"]
+        for mid, px in ((m_a, 50), (m_b, 30), (m_d, 25)):
+            o1 = int(
+                con.execute(
+                    "INSERT INTO orders (user_id, market_id, side, price, qty, remaining, status, created) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (uid, mid, "yes", px, 10, 0, "filled", now - 20),
+                ).lastrowid
+            )
+            o2 = int(
+                con.execute(
+                    "INSERT INTO orders (user_id, market_id, side, price, qty, remaining, status, created) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (uid, mid, "no", 100 - px, 10, 0, "filled", now - 20),
+                ).lastrowid
+            )
+            con.execute(
+                "INSERT INTO trades (market_id, yes_price, qty, taker_order, maker_order, created) VALUES (?,?,?,?,?,?)",
+                (mid, px, 10, o1, o2, now - 10),
+            )
+        con.commit()
+    finally:
+        con.close()
+
     feed = client.get("/api/discovery/feed?tab=latest").json()
     assert feed["total"] == 1
     story = feed["clusters"][0]

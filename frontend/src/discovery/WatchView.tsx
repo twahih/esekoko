@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ExchangeServices } from '../api/services';
 import type { Locale } from '../i18n';
+import type { ExchangeState } from '../types';
 import { CommentsBottomSheet } from './CommentsBottomSheet';
 import {
   fetchDiscoveryWatch,
@@ -17,9 +18,17 @@ import {
   resetWatchQueueProgress,
   toggleStorySave,
 } from './discoveryApi';
-import { cleanPublisherLabel, formatRelativeCat, getDiscoveryCopy } from './predictionMath';
+import { PredictionCard } from './PredictionCard';
+import {
+  cleanPublisherLabel,
+  formatRelativeCat,
+  getDiscoveryCopy,
+  isPredictionCardRenderable,
+} from './predictionMath';
 import { SourceLogo } from './SourceLogo';
 import type {
+  DiscoveryPredictionCard,
+  DiscoveryPredictionOption,
   DiscoveryStoryCluster,
   DiscoveryWatchItem,
   DiscoveryWatchResponse,
@@ -32,6 +41,14 @@ export interface WatchViewProps {
   focusItemId?: string;
   focusVideoId?: string;
   startSeconds?: number;
+  exchangeState?: ExchangeState | null;
+  onSelectPredictionOutcome?: (params: {
+    card: DiscoveryPredictionCard;
+    option: DiscoveryPredictionOption;
+    marketId: string;
+    side: 'yes' | 'no';
+  }) => void;
+  onOpenMarketById?: (marketId: number) => void;
   onBackToToday: () => void;
   onOpenMarkets: () => void;
   onOpenFollowing: () => void;
@@ -51,6 +68,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
   focusItemId,
   focusVideoId,
   startSeconds = 0,
+  exchangeState,
+  onSelectPredictionOutcome,
+  onOpenMarketById,
   onBackToToday,
   onOpenStory,
   onNotify,
@@ -341,6 +361,32 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 {item.excerpt && (
                   <p className="mt-1 line-clamp-2 text-sm text-[var(--muted)]">{item.excerpt}</p>
                 )}
+
+                {(() => {
+                  const renderableCard = item.prediction_cards?.find((c) =>
+                    isPredictionCardRenderable(c)
+                  );
+                  if (!renderableCard) return null;
+                  return (
+                    <div className="mt-3.5">
+                      <PredictionCard
+                        card={renderableCard}
+                        locale={locale}
+                        exchangeState={exchangeState}
+                        onSelectOutcome={onSelectPredictionOutcome}
+                        onOpenMarket={
+                          onOpenMarketById
+                            ? (card) => {
+                                const firstMarketId =
+                                  card.options?.[0]?.market_id ?? card.target_id;
+                                if (firstMarketId) onOpenMarketById(Number(firstMarketId));
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  );
+                })()}
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   {isQueueItem && (

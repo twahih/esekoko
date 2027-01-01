@@ -284,3 +284,184 @@ def test_nba_auto_publish_generates_complete_wording_and_opens_without_manual_wo
         "rw": "niba Miami Heat itsinze",
     }
 
+
+def test_draft_publish_wording_suggestion_bulk_publish_and_actionable_events(env):
+    app, db_path = env
+    admin = _register(app, "250780004001", "AdminPublishFlow")
+    _make_admin(admin, db_path, "250780004001")
+    now = time.time()
+
+    # 1. Expired draft with missing wording & past expected_publication_at
+    con = db.connect(db_path)
+    with db.tx(con):
+        expired_draft_id = con.execute(
+            "INSERT INTO markets (category, title, title_en, title_rw, title_fr, "
+            "rules, rules_en, rules_rw, rules_fr, source, closes_at, status, created, "
+            "open_at, expected_publication_at, latest_determination_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "Finance",
+                "Will RSE raise more than RWF 50B?",
+                "Will RSE raise more than RWF 50B?",
+                "RSE izakusanya arenga miliyari 50 RWF?",
+                "La RSE lèvera-t-elle plus de 50 Mds RWF ?",
+                "Yes if RSE annual equity raised exceeds RWF 50B.",
+                "Yes if RSE annual equity raised exceeds RWF 50B.",
+                "Yego niba imari ikusanyijwe irenze miliyari 50 RWF.",
+                "Oui si le montant levé dépasse 50 Mds RWF.",
+                "RSE",
+                now - 3600,
+                "draft",
+                now - 7200,
+                0.0,
+                now - 1800,
+                now + 86400,
+            ),
+        ).lastrowid
+
+        # 2. Draft missing FR/RW translations
+        untranslated_draft_id = con.execute(
+            "INSERT INTO markets (category, title, title_en, title_rw, title_fr, "
+            "rules, rules_en, rules_rw, rules_fr, source, closes_at, status, created) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "Economy",
+                "Will policy rate remain unchanged?",
+                "Will policy rate remain unchanged?",
+                "",
+                "",
+                "Yes if BNR holds CBR.",
+                "Yes if BNR holds CBR.",
+                "",
+                "",
+                "BNR",
+                now + 7200,
+                "draft",
+                now - 600,
+            ),
+        ).lastrowid
+
+        # 3. Ready draft for bulk publish
+        ready_draft_id = con.execute(
+            "INSERT INTO markets (category, title, title_en, title_rw, title_fr, "
+            "rules, rules_en, rules_rw, rules_fr, source, closes_at, status, created, "
+            "yes_label_en, yes_label_fr, yes_label_rw, no_label_en, no_label_fr, no_label_rw, "
+            "yes_condition_en, yes_condition_fr, yes_condition_rw, no_condition_en, no_condition_fr, no_condition_rw, "
+            "wording_reviewed) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "Economy",
+                "Will inflation fall below 5%?",
+                "Will inflation fall below 5%?",
+                "Ibiciro bizajya munsi ya 5%?",
+                "L'inflation passera-t-elle sous 5 % ?",
+                "Yes if NISR CPI is below 5%.",
+                "Yes if NISR CPI is below 5%.",
+                "Yego niba CPI iri munsi ya 5%.",
+                "Oui si l'IPC est inférieur à 5 %.",
+                "NISR",
+                now + 10800,
+                "draft",
+                now - 300,
+                "Yes", "Oui", "Yego", "No", "Non", "Oya",
+                "if CPI < 5%", "si IPC < 5 %", "niba CPI < 5%",
+                "if CPI >= 5%", "si IPC >= 5 %", "niba CPI >= 5%",
+                1,
+            ),
+        ).lastrowid
+
+        # Seed finished vs upcoming games for actionable sort test
+        con.execute(
+            "INSERT INTO games (sport,league,provider_ref,status,status_text,start_time,home_team_name,away_team_name,last_updated,freshness,updated) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("basketball", "national-basketball-association", "fin-1", "finished", "Final", now - 86400, "Finished Home", "Finished Away", now, "fresh", now),
+        )
+        con.execute(
+            "INSERT INTO games (sport,league,provider_ref,status,status_text,start_time,home_team_name,away_team_name,last_updated,freshness,updated) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("basketball", "national-basketball-association", "up-1", "upcoming", "Scheduled", now + 86400, "Upcoming Home", "Upcoming Away", now, "fresh", now),
+        )
+    con.close()
+
+    # Catalog v2 exposes blockers, readiness flags, and status_counts
+    cat = admin.get("/api/admin/v2/markets", params={"status": "draft", "limit": 50})
+    assert cat.status_code == 200, cat.text
+    cat_body = cat.json()
+    assert cat_body["status_counts"]["draft"] >= 3
+    by_id = {m["id"]: m for m in cat_body["items"]}
+    assert by_id[expired_draft_id]["publish_ready"] is False
+    assert set(by_id[expired_draft_id]["publish_blockers"]) >= {"closes_in_past", "wording_missing"}
+    assert by_id[untranslated_draft_id]["translations_complete"] is False
+    assert "translations_missing" in by_id[untranslated_draft_id]["publish_blockers"]
+    assert by_id[ready_draft_id]["publish_ready"] is True
+    assert by_id[ready_draft_id]["publish_blockers"] == []
+
+    # Wording suggestion returns all 12 keys
+    sug_res = admin.get(f"/api/admin/markets/{expired_draft_id}/wording-suggestion")
+    assert sug_res.status_code == 200, sug_res.text
+    suggestion = sug_res.json()["suggestion"]
+    expected_keys = {
+        "yes_label_en", "yes_label_fr", "yes_label_rw",
+        "no_label_en", "no_label_fr", "no_label_rw",
+        "yes_condition_en", "yes_condition_fr", "yes_condition_rw",
+        "no_condition_en", "no_condition_fr", "no_condition_rw",
+    }
+    assert expected_keys <= set(suggestion.keys())
+    assert all(str(suggestion[k]).strip() for k in expected_keys)
+
+    # Publishing expired draft without fixing wording/close time fails clearly
+    fail_pub = admin.post(f"/api/admin/markets/{expired_draft_id}/publish", json={"publish_mode": "open_now"})
+    assert fail_pub.status_code == 400
+
+    # Save suggested wording and publish with a new closes_at; stale past expected_publication_at must auto-roll forward
+    assert admin.post(f"/api/admin/markets/{expired_draft_id}/wording", json=suggestion).status_code == 200
+    sched_pub = admin.post(
+        f"/api/admin/markets/{expired_draft_id}/publish",
+        json={
+            "publish_mode": "schedule",
+            "opens_at": now + 300,
+            "closes_at": now + 7200,
+            "review_wording": True,
+        },
+    )
+    assert sched_pub.status_code == 200, sched_pub.text
+    assert sched_pub.json()["status"] == "scheduled"
+    sched_mkt = admin.get(f"/api/markets/{expired_draft_id}").json()
+    assert sched_mkt["expected_publication_at"] > now + 7200
+
+    # Promote scheduled market directly to open_now
+    now_pub = admin.post(
+        f"/api/admin/markets/{expired_draft_id}/publish",
+        json={"publish_mode": "open_now", "review_wording": True},
+    )
+    assert now_pub.status_code == 200, now_pub.text
+    assert now_pub.json()["status"] == "open"
+    open_mkt = admin.get(f"/api/markets/{expired_draft_id}").json()
+    assert open_mkt["wording_reviewed"] is True
+
+    # Bulk publish opens ready_draft_id and skips untranslated_draft_id with reason
+    bulk = admin.post(
+        "/api/admin/v2/markets/bulk-lifecycle",
+        json={
+            "market_ids": [ready_draft_id, untranslated_draft_id],
+            "action": "publish",
+            "reason": "Batch review complete",
+        },
+    )
+    assert bulk.status_code == 200, bulk.text
+    bulk_data = bulk.json()
+    assert [row["market_id"] for row in bulk_data["processed"]] == [ready_draft_id]
+    assert bulk_data["processed"][0]["to_status"] == "open"
+    assert len(bulk_data["skipped"]) == 1
+    assert bulk_data["skipped"][0]["market_id"] == untranslated_draft_id
+    assert bulk_data["skipped"][0]["reason"]
+
+    # Event Catalogue sort=actionable puts upcoming games before finished games
+    ev_res = admin.get("/api/admin/v2/events", params={"sort": "actionable", "limit": 20})
+    assert ev_res.status_code == 200, ev_res.text
+    ev_items = ev_res.json()["items"]
+    idx_upcoming = next(i for i, e in enumerate(ev_items) if "Upcoming Home" in e["title"])
+    idx_finished = next(i for i, e in enumerate(ev_items) if "Finished Home" in e["title"])
+    assert idx_upcoming < idx_finished
+
+

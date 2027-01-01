@@ -170,7 +170,9 @@ def test_migration_37_and_pg_schema_ai_providers(tmp_path: Path):
         con.close()
 
 
-def test_ui_ai_config_encryption_masking_rbac_and_ssrf_guards(tmp_path: Path):
+def test_ui_ai_config_encryption_masking_rbac_and_ssrf_guards(tmp_path: Path, monkeypatch):
+    for key in ("NVIDIA_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     path, _settings, app = _setup_app(tmp_path)
     owner = _make_admin(path, app, "0788000701", "owner", "Owner")
     editor = _make_admin(path, app, "0788000702", "content_operator", "Editor")
