@@ -68,14 +68,20 @@ export function getMarketPrices(
   const bestNoAsk =
     askNoFromMarket ?? (localBestYesBid !== null ? PAYOUT - localBestYesBid : null);
 
-  const bestYesBid =
-    bookOverride
-      ? localBestYesBid
-      : clampPrice(market.bestYesBid) ?? localBestYesBid ?? (bestNoAsk !== null ? PAYOUT - bestNoAsk : null);
-  const bestNoBid =
-    bookOverride
-      ? localBestNoBid
-      : clampPrice(market.bestNoBid) ?? localBestNoBid ?? (bestYesAsk !== null ? PAYOUT - bestYesAsk : null);
+  const impliedYesBid = bestNoAsk !== null ? PAYOUT - bestNoAsk : null;
+  const impliedNoBid = bestYesAsk !== null ? PAYOUT - bestYesAsk : null;
+  const bestYesBid = bookOverride
+    ? localBestYesBid
+    : clampPrice(market.bestYesBid) ??
+      (localBestYesBid !== null && impliedYesBid !== null
+        ? Math.max(localBestYesBid, impliedYesBid)
+        : localBestYesBid ?? impliedYesBid);
+  const bestNoBid = bookOverride
+    ? localBestNoBid
+    : clampPrice(market.bestNoBid) ??
+      (localBestNoBid !== null && impliedNoBid !== null
+        ? Math.max(localBestNoBid, impliedNoBid)
+        : localBestNoBid ?? impliedNoBid);
 
   const lastTradeYes =
     market.lastTradeYes !== undefined

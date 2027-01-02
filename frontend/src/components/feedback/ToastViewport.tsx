@@ -1,19 +1,13 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
+import { AnimatedStatusMark } from './AnimatedStatusMark';
 import type { FeedbackTone, ToastItem } from './types';
 
 interface ToastViewportProps {
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
 }
-
-const ICON_MAP: Record<FeedbackTone, React.ComponentType<{ className?: string }>> = {
-  success: CheckCircle2,
-  info: Info,
-  warning: AlertTriangle,
-  error: AlertCircle,
-};
 
 const ACCENT_MAP: Record<FeedbackTone, string> = {
   success: 'border-l-[#00A870] text-[#00875F] dark:text-[#2EE6A6]',
@@ -31,7 +25,6 @@ export const ToastViewport: React.FC<ToastViewportProps> = ({ toasts, onDismiss 
     >
       <AnimatePresence initial={false}>
         {toasts.map((item) => {
-          const Icon = ICON_MAP[item.tone];
           return (
             <motion.div
               key={item.id}
@@ -42,7 +35,15 @@ export const ToastViewport: React.FC<ToastViewportProps> = ({ toasts, onDismiss 
               transition={{ duration: 0.16 }}
               className={`glass-toast pointer-events-auto flex items-start gap-2.5 rounded-[12px] border-l-[3px] px-3.5 py-2.5 text-[var(--text,var(--cc-text,#edf5f1))] ${ACCENT_MAP[item.tone]}`}
             >
-              <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+              {item.tone === 'warning' ? (
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <AnimatedStatusMark
+                  status={item.tone}
+                  size="sm"
+                  className="mt-0.5 h-[18px] w-[18px]"
+                />
+              )}
               <div className="min-w-0 flex-1 text-left">
                 <div className="text-xs font-bold leading-snug text-[var(--text,var(--cc-text,#edf5f1))]">
                   {item.title}

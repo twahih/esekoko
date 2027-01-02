@@ -1312,7 +1312,7 @@ export function DiscoveryWorkspace({
         setGuidedAction(null);
         setNotice({
           tone: 'warn',
-          text: `Withdrew ${res.withdrawn_item_ids.length} source(s) from Today, Watch & Search.`,
+          text: `Withdrew ${res.withdrawn_item_ids.length} source(s) from News, Watch & Search.`,
         });
       } else {
         const res = await api.restoreDiscoveryItems(itemIds, reason);

@@ -9,6 +9,7 @@ import {
   Play,
   SlidersHorizontal,
   WifiOff,
+  X,
 } from 'lucide-react';
 import type { ExchangeServices } from '../api/services';
 import { CATEGORY_OPTIONS, getCategoryLabel } from '../categoryConfig';
@@ -108,6 +109,13 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [inlineTopicsDismissed, setInlineTopicsDismissed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(TOPIC_PICKER_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [activeCommentsCluster, setActiveCommentsCluster] =
     useState<DiscoveryStoryCluster | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -149,19 +157,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
       if (followsData) {
         setFollowedEntities(followsData.entities ?? []);
       }
-      if (feedData.follows_count === 0) {
-        let dismissed = false;
-        try {
-          dismissed = window.localStorage.getItem(TOPIC_PICKER_DISMISSED_KEY) === '1';
-        } catch {
-          dismissed = true;
-        }
-        if (!dismissed) {
-          setPickerOpen(true);
-        }
-      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load Today feed');
+      setError(err instanceof Error ? err.message : 'Could not load News feed');
     } finally {
       setLoading(false);
     }
@@ -272,6 +269,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     } catch {
       // Allow graceful dismissal even if offline
     }
+    setInlineTopicsDismissed(true);
     setPickerOpen(false);
     await loadFeed(tab, selectedCategory);
   };
@@ -282,6 +280,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
     } catch {
       // ignore
     }
+    setInlineTopicsDismissed(true);
     setPickerOpen(false);
   };
 
@@ -312,7 +311,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
       edgeExclusionPx={24}
       leftHintLabel={copy.markets}
       onSwipeLeft={handleSwitchToMarkets}
-      className="mx-auto w-full max-w-[1280px] px-0 pb-24 pt-1 sm:px-2 md:pb-12 md:pt-0"
+      className="mx-auto w-full max-w-[1280px] px-0 pb-28 pt-2 sm:px-2 md:pb-12 md:pt-0"
     >
       <span className="sr-only" aria-live="polite">
         {announcement}
@@ -403,7 +402,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <div
                 className="inline-flex items-center rounded-full border border-[var(--line)] bg-[var(--field)] p-0.5"
                 role="tablist"
-                aria-label="Today sort order"
+                aria-label="News sort order"
               >
                 {(
                   [
@@ -459,6 +458,37 @@ export const TodayView: React.FC<TodayViewProps> = ({
               </button>
             </div>
           </div>
+
+          {feed && feed.follows_count === 0 && !inlineTopicsDismissed && (
+            <div
+              data-testid="today-inline-topics-card"
+              className="mb-3 flex items-center justify-between gap-3 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5"
+            >
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-[var(--text)]">
+                  {copy.pickTopicsTitle}
+                </p>
+                <p className="truncate text-[11px] text-[var(--muted)]">{copy.pickTopicsBody}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(true)}
+                  className="inline-flex min-h-[36px] items-center rounded-[8px] bg-[var(--primary)] px-3 text-xs font-bold text-[var(--on-primary)]"
+                >
+                  {interestsBtnLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSkipTopics}
+                  aria-label={copy.skipForNow}
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--muted)] hover:bg-[var(--field)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           {loading ? (
             <div className="space-y-4">

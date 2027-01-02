@@ -46,12 +46,14 @@ export const LegalView: React.FC<LegalViewProps> = ({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-      className="mx-auto max-w-[760px] space-y-6 pb-24 lg:pb-12"
+      className="mx-auto max-w-[760px] space-y-5 pb-28 pt-2 lg:space-y-6 lg:pb-12 lg:pt-0"
     >
       <button
         type="button"
         onClick={onBack}
-        className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--muted)] transition-colors hover:text-[var(--text)]"
+        className={`${
+          signedIn ? 'hidden md:inline-flex' : 'inline-flex'
+        } items-center gap-1.5 text-xs font-bold text-[var(--muted)] transition-colors hover:text-[var(--text)]`}
       >
         <ArrowLeft className="h-3.5 w-3.5" />
         <span>

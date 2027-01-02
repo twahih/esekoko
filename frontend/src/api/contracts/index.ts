@@ -367,6 +367,9 @@ export interface BackendPortfolioResponse {
   value: number;
   equity?: number;
   total_deposits?: number;
+  net_deposits?: number;
+  pending_deposits?: number;
+  pending_withdrawals?: number;
   equity_change?: number;
   fees_paid?: number;
   profit_loss: number;

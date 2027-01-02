@@ -38,7 +38,14 @@ import {
 import { ExchangeServicesProvider } from './api/ExchangeServicesContext';
 import { applyBackendAccountSnapshot } from './api/syncBackendState';
 import type { BackendMeResponse } from './api/contracts';
-import { ToastViewport, useOptionalFeedback } from './components/feedback';
+import {
+  getPaymentMethodLabel,
+  getReceiptCopy,
+  ToastViewport,
+  useOptionalFeedback,
+  type ConfirmDetailRow,
+  type TransactionResultConfig,
+} from './components/feedback';
 import {
   CATEGORY_LABELS,
   formatMoney,
@@ -62,6 +69,7 @@ import type {
   ExchangeState,
   Market,
   OrderResult,
+  PaymentMethod,
   PriceAlert,
   Side,
 } from './types';
@@ -190,6 +198,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [liveFocusSeq, setLiveFocusSeq] = useState<number>(0);
   const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const historyStackRef = useRef<Array<{ route: ActiveRoute; category: string }>>([]);
   const storyOriginRef = useRef<'today' | 'following' | 'watch'>('today');
   const todayTabRef = useRef<'for_you' | 'latest' | 'following'>('for_you');
   const [surfaceTransitionDir, setSurfaceTransitionDir] = useState<'left' | 'right' | null>(null);
@@ -223,6 +232,11 @@ export default function App() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [portfolioTab, setPortfolioTab] = useState<PortfolioTab>('open');
+  const [shareSocialPayload, setShareSocialPayload] = useState<{
+    marketId: string;
+    draft: string;
+    seq: number;
+  } | null>(null);
   const [requestMarketOpen, setRequestMarketOpen] = useState(false);
   const [requestMarketInitialView, setRequestMarketInitialView] =
     useState<RequestMarketModalView>('create');
@@ -244,6 +258,7 @@ export default function App() {
   const [backendPayments, setBackendPayments] = useState<BackendMeResponse['payments']>([]);
   const [phoneVerificationEnabled, setPhoneVerificationEnabled] = useState(false);
   const stateRef = useRef<ExchangeState>(state);
+  const lastSyncedAvailableRef = useRef<number | null>(null);
   const feedback = useOptionalFeedback();
   const { services, lastEvent } = useExchangeIntegration(
     stateRef,
@@ -597,24 +612,113 @@ export default function App() {
     [feedback]
   );
 
-  const reportBackendPaymentStatus = (
-    direction: 'deposit' | 'withdraw',
-    status: 'pending' | 'success' | 'failed' | undefined,
-    amount: number
-  ): boolean => {
-    if (status === 'pending') {
-      const label = direction === 'deposit' ? 'Deposit' : 'Withdrawal';
-      showToast(`${label} pending (${formatMoney(amount, locale)})`);
-      return true;
-    }
-    if (status === 'success') {
-      const key = direction === 'deposit' ? 'wallet.depositSuccess' : 'wallet.withdrawSuccess';
-      showToast(translate(locale, key, { amount: formatMoney(amount, locale) }));
-      return true;
-    }
-    showToast(translate(locale, 'state.error'));
-    return false;
-  };
+  const showTransactionResult = useCallback(
+    (config: TransactionResultConfig) => {
+      if (feedback) {
+        feedback.showResult(config);
+        return;
+      }
+      showToast(config.amount ? `${config.title} (${config.amount})` : config.title);
+    },
+    [feedback, showToast]
+  );
+
+  const reportTransferResult = useCallback(
+    (opts: {
+      direction: 'deposit' | 'withdraw';
+      status: 'pending' | 'success' | 'failed' | undefined;
+      amount: number;
+      method: PaymentMethod;
+      accountHint?: string;
+      referenceId?: string | number;
+      errorMessage?: string;
+      availableBalance?: number;
+      showWalletLink?: boolean;
+    }): boolean => {
+      const copy = getReceiptCopy(locale);
+      const isDeposit = opts.direction === 'deposit';
+      const formattedAmount = formatMoney(opts.amount, locale);
+      const signedAmount = `${isDeposit ? '+' : '-'}${formattedAmount}`;
+      const details: ConfirmDetailRow[] = [
+        { label: copy.method, value: getPaymentMethodLabel(locale, opts.method) },
+      ];
+      if (opts.accountHint && opts.accountHint.trim()) {
+        details.push({ label: copy.account, value: opts.accountHint.trim() });
+      }
+      if (opts.status !== 'failed') {
+        details.push({ label: copy.fee, value: formatMoney(0, locale) });
+      }
+      if (opts.status === 'success' && typeof opts.availableBalance === 'number') {
+        details.push({
+          label: copy.availableBalance,
+          value: formatMoney(opts.availableBalance, locale),
+          emphasis: 'primary',
+        });
+      }
+      const refStr =
+        opts.referenceId !== undefined && opts.referenceId !== null && String(opts.referenceId).trim()
+          ? `ESK-${String(opts.referenceId)}`
+          : undefined;
+      const secondaryAction =
+        opts.showWalletLink && opts.status !== 'failed'
+          ? {
+              label: copy.viewWallet,
+              onClick: () => navigateWithScroll({ view: 'wallet' }),
+            }
+          : undefined;
+
+      if (opts.status === 'pending') {
+        showTransactionResult({
+          status: 'pending',
+          statusLabel: copy.status.pending,
+          title: isDeposit ? copy.depositPending : copy.withdrawPending,
+          amount: signedAmount,
+          subtitle: copy.pendingSubtitle,
+          details,
+          referenceId: refStr,
+          referenceLabel: copy.reference,
+          copiedLabel: copy.copied,
+          primaryLabel: copy.done,
+          secondaryAction,
+        });
+        return true;
+      }
+
+      if (opts.status === 'success') {
+        showTransactionResult({
+          status: 'success',
+          statusLabel: copy.status.success,
+          title: isDeposit ? copy.depositComplete : copy.withdrawComplete,
+          amount: signedAmount,
+          subtitle: isDeposit ? copy.depositSubtitle : copy.withdrawSubtitle,
+          details,
+          referenceId: refStr,
+          referenceLabel: copy.reference,
+          copiedLabel: copy.copied,
+          primaryLabel: copy.done,
+          secondaryAction,
+        });
+        return true;
+      }
+
+      showTransactionResult({
+        status: 'error',
+        statusLabel: copy.status.error,
+        title: isDeposit ? copy.depositFailed : copy.withdrawFailed,
+        amount: formattedAmount,
+        subtitle: opts.errorMessage ?? translate(locale, 'state.error'),
+        details,
+        referenceId: refStr,
+        referenceLabel: copy.reference,
+        copiedLabel: copy.copied,
+        primaryLabel: copy.tryAgain,
+      });
+      return false;
+    },
+    // navigateWithScroll is defined below as a stable helper using state setters
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [locale, showTransactionResult]
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -829,43 +933,91 @@ export default function App() {
   );
 
   const handleTradeResult = (result: OrderResult, side: Side, isCashout = false) => {
+    const copy = getReceiptCopy(locale);
     if (!result.ok) {
-      showToast(translate(locale, (result.error ?? 'state.error') as never));
+      showTransactionResult({
+        status: 'error',
+        statusLabel: copy.status.error,
+        title: isCashout ? copy.cashoutFailed : copy.orderFailed,
+        subtitle: translate(locale, (result.error ?? 'state.error') as never),
+        primaryLabel: copy.tryAgain,
+      });
       return;
     }
+    stateRef.current = result.state;
     setState(result.state);
+    const updatedAvailable = getAvailableCash(result.state);
     const sideLabel =
       side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no');
+    const refStr = result.orderId ? String(result.orderId) : undefined;
+
     if (isCashout) {
-      showToast(
-        translate(locale, 'trade.cashOutSuccess', {
-          qty: result.filled,
-          side: sideLabel,
-          amount: formatMoney(result.nettedAmount - result.totalSpent - result.totalFees, locale),
-        })
-      );
+      const netReceived = Math.max(0, result.nettedAmount - result.totalSpent - result.totalFees);
+      const details: ConfirmDetailRow[] = [
+        { label: copy.side, value: sideLabel },
+        { label: copy.contracts, value: String(result.filled) },
+      ];
+      if (result.totalFees > 0) {
+        details.push({ label: copy.fee, value: formatMoney(result.totalFees, locale) });
+      }
+      details.push({
+        label: copy.availableBalance,
+        value: formatMoney(updatedAvailable, locale),
+        emphasis: 'primary',
+      });
+      showTransactionResult({
+        status: 'success',
+        statusLabel: copy.status.success,
+        title: copy.cashoutComplete,
+        amount: `+${formatMoney(netReceived, locale)}`,
+        subtitle: copy.cashoutSubtitle,
+        details,
+        referenceId: refStr,
+        referenceLabel: copy.reference,
+        copiedLabel: copy.copied,
+        primaryLabel: copy.done,
+      });
       return;
     }
-    const parts: string[] = [];
+
+    const totalQty = result.filled + result.resting;
+    const isRestingOnly = result.filled === 0 && result.resting > 0;
+    const details: ConfirmDetailRow[] = [
+      { label: copy.side, value: sideLabel },
+    ];
     if (result.filled > 0) {
-      parts.push(
-        translate(locale, 'trade.filledNotice', {
-          qty: result.filled,
-          side: sideLabel,
-        })
-      );
+      details.push({ label: copy.filled, value: `${result.filled}` });
     }
     if (result.resting > 0) {
-      parts.push(translate(locale, 'trade.restingNotice', { qty: result.resting }));
+      details.push({ label: copy.resting, value: `${result.resting}`, emphasis: 'warning' });
     }
-    if (result.nettedAmount > 0) {
-      parts.push(
-        translate(locale, 'trade.nettedNotice', {
-          amount: formatMoney(result.nettedAmount, locale),
-        })
-      );
+    if (result.totalSpent > 0) {
+      details.push({ label: copy.cost, value: formatMoney(result.totalSpent, locale) });
     }
-    showToast(parts.join(' '));
+    if (result.totalFees > 0) {
+      details.push({ label: copy.fee, value: formatMoney(result.totalFees, locale) });
+    }
+    details.push({
+      label: copy.availableBalance,
+      value: formatMoney(updatedAvailable, locale),
+      emphasis: 'primary',
+    });
+    showTransactionResult({
+      status: isRestingOnly ? 'pending' : 'success',
+      statusLabel: isRestingOnly ? copy.status.pending : copy.status.success,
+      title: isRestingOnly ? copy.orderResting : copy.orderComplete,
+      amount: `${totalQty} ${sideLabel}`,
+      subtitle: isRestingOnly ? copy.restingSubtitle : copy.orderSubtitle,
+      details,
+      referenceId: refStr,
+      referenceLabel: copy.reference,
+      copiedLabel: copy.copied,
+      primaryLabel: copy.done,
+      secondaryAction: {
+        label: copy.viewPositions,
+        onClick: () => navigateWithScroll({ view: 'portfolio' }),
+      },
+    });
   };
 
   const scrollToTopSmooth = useCallback(() => {
@@ -879,7 +1031,9 @@ export default function App() {
   const getScrollKey = useCallback((r: ActiveRoute, cat: string) => {
     if (r.view === 'today') return `today:${r.tab ?? 'for_you'}:${cat}`;
     if (r.view === 'home') return `home:${cat}`;
-    if (r.view === 'following' || r.view === 'watch' || r.view === 'browse') return r.view;
+    if (r.view === 'watchlist' || r.view === 'following' || r.view === 'watch' || r.view === 'browse') {
+      return r.view;
+    }
     return r.view;
   }, []);
 
@@ -890,6 +1044,7 @@ export default function App() {
         category?: string;
         restoreScroll?: boolean;
         slideDir?: 'left' | 'right' | null;
+        skipHistory?: boolean;
       }
     ) => {
       if (typeof window !== 'undefined') {
@@ -903,9 +1058,24 @@ export default function App() {
         else if (route.view === 'watch') storyOriginRef.current = 'watch';
         else storyOriginRef.current = 'today';
       }
-      const nextCat = opts?.category ?? selectedCategory;
-      if (opts?.category !== undefined) {
-        setSelectedCategory(opts.category);
+      const fallbackCat =
+        opts?.category === undefined &&
+        (nextRoute.view === 'today' || nextRoute.view === 'home' || nextRoute.view === 'browse') &&
+        selectedCategory === 'Watchlist'
+          ? 'All'
+          : selectedCategory;
+      const nextCat = opts?.category ?? fallbackCat;
+      if (!opts?.skipHistory && route.view !== 'auth') {
+        const curKey = `${buildPublicPath(route, selectedCategory)}`;
+        const nextKey = `${buildPublicPath(nextRoute, nextCat)}`;
+        if (curKey !== nextKey) {
+          const stack = historyStackRef.current;
+          stack.push({ route, category: selectedCategory });
+          if (stack.length > 30) stack.shift();
+        }
+      }
+      if (nextCat !== selectedCategory) {
+        setSelectedCategory(nextCat);
       }
       setSurfaceTransitionDir(opts?.slideDir ?? null);
       setRoute(nextRoute);
@@ -921,6 +1091,35 @@ export default function App() {
       }
     },
     [getScrollKey, route, selectedCategory]
+  );
+
+  const goBack = useCallback(
+    (fallbackRoute?: ActiveRoute, fallbackCategory?: string) => {
+      const currentKey = buildPublicPath(route, selectedCategory);
+      while (historyStackRef.current.length > 0) {
+        const prev = historyStackRef.current.pop()!;
+        if (prev.route.view === 'auth') continue;
+        if (buildPublicPath(prev.route, prev.category) === currentKey) continue;
+        navigateWithScroll(prev.route, {
+          category: prev.category,
+          restoreScroll: true,
+          skipHistory: true,
+        });
+        return;
+      }
+      const defaultRoute: ActiveRoute =
+        fallbackRoute ??
+        (state.user.signedIn ? { view: 'home' } : { view: 'auth', mode: 'signin' });
+      const defaultCat =
+        fallbackCategory ??
+        (defaultRoute.view === 'home' && selectedCategory === 'Watchlist' ? 'All' : undefined);
+      navigateWithScroll(defaultRoute, {
+        ...(defaultCat !== undefined ? { category: defaultCat } : {}),
+        restoreScroll: true,
+        skipHistory: true,
+      });
+    },
+    [navigateWithScroll, route, selectedCategory, state.user.signedIn]
   );
 
   const handleOpenMarket = (market: Market) => {
@@ -1116,10 +1315,8 @@ export default function App() {
 
   const handleOpenLiveFeed = () => {
     setSearchQuery('');
-    setSelectedCategory('Sports');
     setLiveFocusSeq((n) => n + 1);
-    setRoute({ view: 'home' });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateWithScroll({ view: 'home' }, { category: 'Sports' });
   };
 
   const handleRequestPush = async (): Promise<BrowserPushStatus> => {
@@ -1345,8 +1542,7 @@ export default function App() {
   };
 
   const handleOpenSocialHub = (tab: SocialHubTab = 'feed') => {
-    setRoute({ view: 'social', tab });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateWithScroll({ view: 'social', tab });
   };
 
   const syncBackendSessionUser = useCallback(async () => {
@@ -1357,6 +1553,8 @@ export default function App() {
     if (me.ok && me.data) {
       setBackendPayments(me.data.payments ?? []);
       const nextNotifs = notifRes.ok ? notifRes.data : undefined;
+      const previewNext = applyBackendAccountSnapshot(stateRef.current, me.data, nextNotifs);
+      lastSyncedAvailableRef.current = getAvailableCash(previewNext);
       setState((prev) => applyBackendAccountSnapshot(prev, me.data!, nextNotifs));
       return me.data.name;
     }
@@ -1474,11 +1672,78 @@ export default function App() {
       ? 'discover'
       : 'markets';
 
+  const userInitials = useMemo(() => {
+    const raw = (state.user.name || 'ES').trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return raw.slice(0, 2).toUpperCase();
+  }, [state.user.name]);
+
+  const openPositionsCount = useMemo(
+    () => Object.values(state.positions).filter((p) => p.yes > 0 || p.no > 0).length,
+    [state.positions]
+  );
+
+  const mobileSectionLabel = (() => {
+    switch (effectiveRoute.view) {
+      case 'today':
+        return discoveryCopy.today;
+      case 'following':
+        return discoveryCopy.following;
+      case 'watch':
+        return discoveryCopy.watch;
+      case 'watchlist':
+        return translate(locale, 'kalshi.watchlist');
+      case 'portfolio':
+        return translate(locale, 'nav.portfolio');
+      case 'wallet':
+        return translate(locale, 'wallet.title');
+      case 'social':
+        return 'Social';
+      case 'account':
+        return locale === 'fr' ? 'Compte' : locale === 'rw' ? 'Konti' : 'Account';
+      case 'help':
+        return locale === 'fr' ? "Centre d'aide" : locale === 'rw' ? 'Ubufasha' : 'Help Center';
+      case 'legal':
+        return translate(
+          locale,
+          effectiveRoute.page === 'terms'
+            ? 'legal.termsTitle'
+            : effectiveRoute.page === 'rules'
+              ? 'legal.rulesTitle'
+              : effectiveRoute.page === 'privacy'
+                ? 'legal.privacyTitle'
+                : 'legal.responsibleTitle'
+        );
+      case 'home':
+      case 'browse':
+        return discoveryCopy.markets;
+      default:
+        return undefined;
+    }
+  })();
+
+  const showMobileHeaderBack =
+    effectiveRoute.view === 'watchlist' ||
+    effectiveRoute.view === 'social' ||
+    effectiveRoute.view === 'following' ||
+    effectiveRoute.view === 'watch' ||
+    effectiveRoute.view === 'account' ||
+    effectiveRoute.view === 'help' ||
+    effectiveRoute.view === 'legal' ||
+    effectiveRoute.view === 'suggestions';
+
   const moreCallbacks: MoreMenuCallbacks = {
     surface: navSurface,
     locale,
     liveEventCount,
     route: effectiveRoute,
+    userName: state.user.name || 'Trader',
+    userInitials,
+    availableCash,
+    watchlistCount: watchlist.length,
+    isDark,
+    viewMode,
     onToday: () => {
       if (effectiveRoute.view === 'today') {
         scrollToTopSmooth();
@@ -1509,12 +1774,14 @@ export default function App() {
     },
     onSearch: () => setMobileSearchOpen(true),
     onMarkets: () => {
-      if (effectiveRoute.view === 'home') {
-        setSelectedCategory('All');
+      const mobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      const targetView = mobile ? 'home' : 'browse';
+      if (effectiveRoute.view === targetView && (!mobile || selectedCategory === 'All')) {
         scrollToTopSmooth();
       } else {
+        setSelectedCategory('All');
         navigateWithScroll(
-          { view: 'home' },
+          { view: targetView },
           {
             category: 'All',
             restoreScroll: true,
@@ -1531,9 +1798,17 @@ export default function App() {
     },
     onSocial: () => handleOpenSocialHub('feed'),
     onWatchlist: () => {
-      navigateWithScroll({ view: 'home' }, { category: 'Watchlist' });
+      navigateWithScroll({ view: 'watchlist' });
     },
     onWallet: () => navigateWithScroll({ view: 'wallet' }),
+    onAccount: () => navigateWithScroll({ view: 'account' }),
+    onToggleTheme: () => setIsDark((d) => !d),
+    onCycleLocale: cycleLocale,
+    onToggleViewMode: () =>
+      setViewMode((m) => (m === 'prediction' ? 'trader' : 'prediction')),
+    onSignOut: () => {
+      void performSignOut(true);
+    },
     onSuggest: () => openRequestMarket('create'),
     onOpenHelp: () => navigateWithScroll({ view: 'help' }),
     onOpenLegal: (page) => navigateWithScroll({ view: 'legal', page }),
@@ -1546,33 +1821,19 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <MobileScrollChromeProvider>
       <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip text-[var(--text)] transition-colors duration-150">
-        {/* MOBILE SCROLL-AWARE HEADER (<768px) */}
+        {/* MOBILE SCROLL-AWARE HEADER (<768px) — hidden on dedicated auth screen */}
+        {!(effectiveRoute.view === 'auth' && !state.user.signedIn) && (
         <MobileAppHeader
           logoSrc={logoSrc}
           signedIn={state.user.signedIn}
           unreadCount={unreadNotifCount}
           locale={locale}
-          surface={
-            effectiveRoute.view === 'home' || effectiveRoute.view === 'browse'
-              ? 'markets'
-              : effectiveRoute.view === 'today' ||
-                  effectiveRoute.view === 'following' ||
-                  effectiveRoute.view === 'watch' ||
-                  effectiveRoute.view === 'story'
-                ? 'discover'
-                : 'other'
-          }
-          sectionLabel={
-            effectiveRoute.view === 'today'
-              ? discoveryCopy.today
-              : effectiveRoute.view === 'following'
-                ? discoveryCopy.following
-                : effectiveRoute.view === 'watch'
-                  ? discoveryCopy.watch
-                  : effectiveRoute.view === 'home' || effectiveRoute.view === 'browse'
-                    ? discoveryCopy.markets
-                    : undefined
-          }
+          userInitials={userInitials}
+          sectionLabel={mobileSectionLabel}
+          alwaysShowSectionLabel={effectiveRoute.view !== 'home' && effectiveRoute.view !== 'browse'}
+          showBack={showMobileHeaderBack}
+          onBack={() => goBack()}
+          showWalletChip={effectiveRoute.view !== 'wallet'}
           showCategoryStrip={
             effectiveRoute.view === 'today' ||
             effectiveRoute.view === 'home' ||
@@ -1595,7 +1856,9 @@ export default function App() {
                     cat === 'All'
                       ? translate(locale, 'nav.trending')
                       : translate(locale, CATEGORY_LABELS[cat]),
-                  active: effectiveRoute.view === 'home' && selectedCategory === cat,
+                  active:
+                    (effectiveRoute.view === 'home' || effectiveRoute.view === 'browse') &&
+                    selectedCategory === cat,
                   onSelect: () => {
                     setSelectedCategory(cat);
                     if (effectiveRoute.view !== 'home') {
@@ -1617,22 +1880,22 @@ export default function App() {
               scrollToTopSmooth();
               return;
             }
-            if (effectiveRoute.view !== 'today') {
-              navigateWithScroll({ view: 'today', tab: 'for_you' }, { restoreScroll: true });
+            if (effectiveRoute.view !== 'home') {
+              navigateWithScroll({ view: 'home' }, { category: 'All', restoreScroll: true });
             } else {
               scrollToTopSmooth();
             }
           }}
-          totalCash={totalCash}
-          onOpenToday={() => moreCallbacks.onToday()}
-          onOpenMarkets={() => moreCallbacks.onMarkets()}
+          totalCash={availableCash}
           onOpenWallet={() => moreCallbacks.onWallet()}
           onOpenSearch={() => setMobileSearchOpen(true)}
           onOpenNotifications={() => setNotifOpen(true)}
           onSignInClick={() => setRoute({ view: 'auth', mode: 'signin' })}
         />
+        )}
 
-        {/* DESKTOP TOP BAR (>=768px) */}
+        {/* DESKTOP TOP BAR (>=768px) — hidden on dedicated auth screen */}
+        {!(effectiveRoute.view === 'auth' && !state.user.signedIn) && (
         <header className="glass-bar sticky top-0 z-40 overflow-x-clip hidden md:block">
           <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between gap-3 px-4 lg:h-[64px] lg:gap-5 lg:px-6">
             {/* Left: Official Esekoko SVG lockup + Unified Desktop Nav */}
@@ -1868,7 +2131,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setRoute({ view: 'wallet' })}
-                      className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold tabular-nums text-[var(--text)] transition-colors hover:bg-[var(--field)]"
+                      className="h-9 whitespace-nowrap rounded-[8px] px-3 text-sm font-bold proportional-nums text-[var(--text)] transition-colors hover:bg-[var(--field)]"
                     >
                       {formatMoney(availableCash, locale)}
                     </button>
@@ -1964,9 +2227,14 @@ export default function App() {
             </div>
           )}
         </header>
+        )}
 
         {/* MAIN CONTENT */}
-        <main className={`mx-auto w-full max-w-[1280px] flex-1 px-4 pt-3 md:pb-0 lg:px-6 lg:pt-6 ${state.user.signedIn ? 'pb-24' : 'pb-6'}`}>
+        <main className={`mx-auto w-full flex-1 ${
+          effectiveRoute.view === 'auth' && !state.user.signedIn
+            ? 'max-w-none px-4 py-0 lg:px-8'
+            : `max-w-[1280px] px-4 pt-3 md:pb-0 lg:px-6 lg:pt-6 ${state.user.signedIn ? 'pb-28' : 'pb-6'}`
+        }`}>
           <AnimatePresence mode="wait">
             {authChecking && isProtectedPublicRoute(effectiveRoute) && (
               <div
@@ -1984,10 +2252,11 @@ export default function App() {
               </div>
             )}
 
-            {/* HOME / EXISTING PUBLIC MARKETS EXPLORER (Authenticated only) */}
-            {state.user.signedIn && effectiveRoute.view === 'home' && (
+            {/* HOME / EXISTING PUBLIC MARKETS EXPLORER + DEDICATED WATCHLIST ROUTE (Authenticated only) */}
+            {state.user.signedIn &&
+              (effectiveRoute.view === 'home' || effectiveRoute.view === 'watchlist') && (
               <motion.div
-                key="home-wrapper"
+                key={effectiveRoute.view === 'watchlist' ? 'watchlist-wrapper' : 'home-wrapper'}
                 initial={
                   surfaceTransitionDir
                     ? { x: surfaceTransitionDir === 'left' ? 32 : -32, opacity: 0.72 }
@@ -1997,6 +2266,7 @@ export default function App() {
                 transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               >
                 <EdgeSafeSwipe
+                  enabled={effectiveRoute.view === 'home'}
                   rightHintLabel={discoveryCopy.today}
                   onSwipeRight={() => {
                     navigateWithScroll(
@@ -2008,42 +2278,46 @@ export default function App() {
                   <HomeView
                     state={state}
                     locale={locale}
-                    selectedCategory={selectedCategory}
-                  searchQuery={searchQuery}
-                  viewMode={viewMode}
-                  watchlist={watchlist}
-                  watchlistLoading={watchlistLoading}
-                  liveFocusSeq={liveFocusSeq}
-                  initialBackendNbaGames={backendNbaGames}
-                  onSelectCategory={(cat) => {
-                    setSelectedCategory(cat);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onClearSearch={() => setSearchQuery('')}
-                  onSetViewMode={setViewMode}
-                  onToggleWatch={toggleWatch}
-                  onOpenMarket={handleOpenMarket}
-                  onQuickTrade={(market, side) => setTicketState({ market, side, mode: 'buy' })}
-                  onTrade={handleTradeResult}
-                  onGoToWallet={() => {
-                    setRoute({ view: 'wallet' });
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onOpenDeposit={() => setDepositOpen(true)}
-                  onGoToSuggestions={() => openRequestMarket('create')}
-                  onOpenAuth={() => setAuthModal('signin')}
-                  onNotify={showToast}
-                  onOpenHelp={() => {
-                    setRoute({ view: 'help' });
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onOpenSocialHub={handleOpenSocialHub}
-                  onRequestMarket={() => openRequestMarket('create')}
-                  onOpenMarketById={handleOpenMarketById}
-                  activeAlertCountByMarketId={userPriceAlerts.reduce<Record<string, number>>((acc, a) => {
-                    if (a.status === 'active') acc[a.marketId] = (acc[a.marketId] ?? 0) + 1;
-                    return acc;
-                  }, {})}
+                    selectedCategory={
+                      effectiveRoute.view === 'watchlist' ? 'Watchlist' : selectedCategory
+                    }
+                    searchQuery={searchQuery}
+                    viewMode={viewMode}
+                    watchlist={watchlist}
+                    watchlistLoading={watchlistLoading}
+                    liveFocusSeq={liveFocusSeq}
+                    initialBackendNbaGames={backendNbaGames}
+                    onSelectCategory={(cat) => {
+                      if (cat === 'Watchlist') {
+                        navigateWithScroll({ view: 'watchlist' });
+                        return;
+                      }
+                      if (effectiveRoute.view === 'watchlist') {
+                        navigateWithScroll({ view: 'home' }, { category: cat });
+                        return;
+                      }
+                      setSelectedCategory(cat);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    onClearSearch={() => setSearchQuery('')}
+                    onSetViewMode={setViewMode}
+                    onToggleWatch={toggleWatch}
+                    onOpenMarket={handleOpenMarket}
+                    onQuickTrade={(market, side) => setTicketState({ market, side, mode: 'buy' })}
+                    onTrade={handleTradeResult}
+                    onGoToWallet={() => navigateWithScroll({ view: 'wallet' })}
+                    onOpenDeposit={() => setDepositOpen(true)}
+                    onGoToSuggestions={() => openRequestMarket('create')}
+                    onOpenAuth={() => setAuthModal('signin')}
+                    onNotify={showToast}
+                    onOpenHelp={() => navigateWithScroll({ view: 'help' })}
+                    onOpenSocialHub={handleOpenSocialHub}
+                    onRequestMarket={() => openRequestMarket('create')}
+                    onOpenMarketById={handleOpenMarketById}
+                    activeAlertCountByMarketId={userPriceAlerts.reduce<Record<string, number>>((acc, a) => {
+                      if (a.status === 'active') acc[a.marketId] = (acc[a.marketId] ?? 0) + 1;
+                      return acc;
+                    }, {})}
                     onOpenAlertModal={(market) => {
                       if (!state.user.signedIn) {
                         setAuthModal('signin');
@@ -2056,21 +2330,69 @@ export default function App() {
               </motion.div>
             )}
 
-            {/* BROWSE MARKETS GRID (Authenticated /markets route) */}
+            {/* BROWSE MARKETS GRID (Desktop >=768px /markets route; mobile falls back to Trending HomeView) */}
             {state.user.signedIn && effectiveRoute.view === 'browse' && (
-              <div key="browse-wrapper">
-                <BrowseMarketsView
-                  state={state}
-                  locale={locale}
-                  searchQuery={searchQuery}
-                  viewMode={viewMode}
-                  watchlist={watchlist}
-                  onClearSearch={() => setSearchQuery('')}
-                  onToggleWatch={toggleWatch}
-                  onOpenMarket={handleOpenMarket}
-                  onQuickTrade={(market, side) => setTicketState({ market, side, mode: 'buy' })}
-                />
-              </div>
+              <>
+                <div key="browse-wrapper" className="hidden md:block">
+                  <BrowseMarketsView
+                    state={state}
+                    locale={locale}
+                    searchQuery={searchQuery}
+                    viewMode={viewMode}
+                    watchlist={watchlist}
+                    onClearSearch={() => setSearchQuery('')}
+                    onToggleWatch={toggleWatch}
+                    onOpenMarket={handleOpenMarket}
+                    onQuickTrade={(market, side) => setTicketState({ market, side, mode: 'buy' })}
+                  />
+                </div>
+                <div key="browse-mobile-home" className="md:hidden">
+                  <HomeView
+                    state={state}
+                    locale={locale}
+                    selectedCategory={selectedCategory}
+                    searchQuery={searchQuery}
+                    viewMode={viewMode}
+                    watchlist={watchlist}
+                    watchlistLoading={watchlistLoading}
+                    liveFocusSeq={liveFocusSeq}
+                    initialBackendNbaGames={backendNbaGames}
+                    onSelectCategory={(cat) => {
+                      if (cat === 'Watchlist') {
+                        navigateWithScroll({ view: 'watchlist' });
+                        return;
+                      }
+                      navigateWithScroll({ view: 'home' }, { category: cat });
+                    }}
+                    onClearSearch={() => setSearchQuery('')}
+                    onSetViewMode={setViewMode}
+                    onToggleWatch={toggleWatch}
+                    onOpenMarket={handleOpenMarket}
+                    onQuickTrade={(market, side) => setTicketState({ market, side, mode: 'buy' })}
+                    onTrade={handleTradeResult}
+                    onGoToWallet={() => navigateWithScroll({ view: 'wallet' })}
+                    onOpenDeposit={() => setDepositOpen(true)}
+                    onGoToSuggestions={() => openRequestMarket('create')}
+                    onOpenAuth={() => setAuthModal('signin')}
+                    onNotify={showToast}
+                    onOpenHelp={() => navigateWithScroll({ view: 'help' })}
+                    onOpenSocialHub={handleOpenSocialHub}
+                    onRequestMarket={() => openRequestMarket('create')}
+                    onOpenMarketById={handleOpenMarketById}
+                    activeAlertCountByMarketId={userPriceAlerts.reduce<Record<string, number>>((acc, a) => {
+                      if (a.status === 'active') acc[a.marketId] = (acc[a.marketId] ?? 0) + 1;
+                      return acc;
+                    }, {})}
+                    onOpenAlertModal={(market) => {
+                      if (!state.user.signedIn) {
+                        setAuthModal('signin');
+                        return;
+                      }
+                      setAlertModalMarket(market);
+                    }}
+                  />
+                </div>
+              </>
             )}
 
             {/* EVENT / MARKET DETAIL VIEW (Authenticated only) */}
@@ -2137,16 +2459,9 @@ export default function App() {
                               setRoute({ view: 'home' });
                               window.scrollTo({ top: 0, behavior: 'smooth' });
                             }}
-                            onBack={() => {
-                              setSelectedCategory('Sports');
-                              setRoute({ view: 'home' });
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
+                            onBack={() => goBack({ view: 'home' }, 'Sports')}
                             onNotify={showToast}
-                            onOpenHelp={() => {
-                              setRoute({ view: 'help' });
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
+                            onOpenHelp={() => navigateWithScroll({ view: 'help' })}
                             onRequestMarket={() => setRequestMarketOpen(true)}
                             onOpenSocialHub={handleOpenSocialHub}
                             onOpenMarketById={handleOpenMarketById}
@@ -2209,7 +2524,20 @@ export default function App() {
                               }
                               onClearCombo={() => setNbaRouteComboLegs([])}
                               onOpenComboBuilder={() => setNbaRouteComboOpen(true)}
-                              onSubmitOrder={(summary) => showToast(summary)}
+                              onSubmitOrder={(summary) => {
+                                const copy = getReceiptCopy(locale);
+                                showTransactionResult({
+                                  status: 'success',
+                                  statusLabel: copy.status.success,
+                                  title: copy.orderComplete,
+                                  subtitle: summary,
+                                  primaryLabel: copy.done,
+                                  secondaryAction: {
+                                    label: copy.viewPositions,
+                                    onClick: () => navigateWithScroll({ view: 'portfolio' }),
+                                  },
+                                });
+                              }}
                             />
                               );
                             })()}
@@ -2274,8 +2602,19 @@ export default function App() {
                                     setNbaRouteComboOpen(true);
                                   }}
                                   onSubmitOrder={(summary) => {
-                                    showToast(summary);
+                                    const copy = getReceiptCopy(locale);
                                     setNbaRouteSheetOpen(false);
+                                    showTransactionResult({
+                                      status: 'success',
+                                      statusLabel: copy.status.success,
+                                      title: copy.orderComplete,
+                                      subtitle: summary,
+                                      primaryLabel: copy.done,
+                                      secondaryAction: {
+                                        label: copy.viewPositions,
+                                        onClick: () => navigateWithScroll({ view: 'portfolio' }),
+                                      },
+                                    });
                                   }}
                                   onClose={() => setNbaRouteSheetOpen(false)}
                                 />
@@ -2335,10 +2674,7 @@ export default function App() {
                   }}
                   onRequestMarket={() => setRequestMarketOpen(true)}
                   onOpenSocialHub={handleOpenSocialHub}
-                  onOpenHelp={() => {
-                    setRoute({ view: 'help' });
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
+                  onOpenHelp={() => navigateWithScroll({ view: 'help' })}
                   onSelectMarket={(marketId) => {
                     if (activeEvent) {
                       setRoute({ view: 'event', eventId: activeEvent.id, marketId });
@@ -2347,9 +2683,7 @@ export default function App() {
                     }
                   }}
                   onOpenRelatedMarket={handleOpenMarket}
-                  onBack={() =>
-                    navigateWithScroll({ view: 'home' }, { restoreScroll: true })
-                  }
+                  onBack={() => goBack({ view: 'home' }, 'All')}
                   onTrade={handleTradeResult}
                   onOpenMobileTicket={(market, side, mode = 'buy') =>
                     setTicketState({ market, side, mode })
@@ -2370,7 +2704,11 @@ export default function App() {
                   </p>
                   <button
                     type="button"
-                    onClick={() => setRoute({ view: 'browse' })}
+                    onClick={() => {
+                      const mobile = typeof window !== 'undefined' && window.innerWidth < 768;
+                      setSelectedCategory('All');
+                      setRoute({ view: mobile ? 'home' : 'browse' });
+                    }}
                     className="mt-4 inline-flex h-9 items-center justify-center rounded-[8px] bg-[var(--primary)] px-4 text-xs font-extrabold text-[var(--on-primary)] transition-colors hover:bg-[var(--primary-hover)]"
                   >
                     {translate(locale, 'nav.markets')}
@@ -2406,6 +2744,7 @@ export default function App() {
                   setTicketState({ market, side, mode: 'cashout' })
                 }
                 onExecuteCashout={async (market, side, qty) => {
+                  const copy = getReceiptCopy(locale);
                   if (services.core.kind === 'backend') {
                     const res = await services.core.cashout({
                       marketId: market.id,
@@ -2413,7 +2752,13 @@ export default function App() {
                       qty,
                     });
                     if (!res.ok) {
-                      showToast(res.error ?? translate(locale, 'state.error'));
+                      showTransactionResult({
+                        status: 'error',
+                        statusLabel: copy.status.error,
+                        title: copy.cashoutFailed,
+                        subtitle: res.error ?? translate(locale, 'state.error'),
+                        primaryLabel: copy.tryAgain,
+                      });
                       return false;
                     }
                     await Promise.all([syncBackendSessionUser(), refreshBackendMarkets()]);
@@ -2421,13 +2766,32 @@ export default function App() {
                     const receivedAmount = res.data
                       ? Math.max(0, res.data.nettedAmount - res.data.totalSpent - res.data.totalFees)
                       : quoteCashout(stateRef.current, market.id, side, qty).receive;
-                    showToast(
-                      translate(locale, 'trade.cashOutSuccess', {
-                        qty: qtyFilled,
-                        side: getOutcomeLabel(market, side, locale),
-                        amount: formatMoney(receivedAmount, locale),
-                      })
-                    );
+                    const details: ConfirmDetailRow[] = [
+                      { label: copy.side, value: getOutcomeLabel(market, side, locale) },
+                      { label: copy.contracts, value: String(qtyFilled) },
+                    ];
+                    if (res.data?.totalFees && res.data.totalFees > 0) {
+                      details.push({ label: copy.fee, value: formatMoney(res.data.totalFees, locale) });
+                    }
+                    if (typeof lastSyncedAvailableRef.current === 'number') {
+                      details.push({
+                        label: copy.availableBalance,
+                        value: formatMoney(lastSyncedAvailableRef.current, locale),
+                        emphasis: 'primary',
+                      });
+                    }
+                    showTransactionResult({
+                      status: 'success',
+                      statusLabel: copy.status.success,
+                      title: copy.cashoutComplete,
+                      amount: `+${formatMoney(receivedAmount, locale)}`,
+                      subtitle: copy.cashoutSubtitle,
+                      details,
+                      referenceId: res.data?.orderId ? String(res.data.orderId) : undefined,
+                      referenceLabel: copy.reference,
+                      copiedLabel: copy.copied,
+                      primaryLabel: copy.done,
+                    });
                     return true;
                   }
                   const res = placeOrder(
@@ -2439,14 +2803,36 @@ export default function App() {
                     'ioc'
                   );
                   if (!res.ok) {
-                    showToast(translate(locale, (res.error ?? 'state.error') as never));
+                    showTransactionResult({
+                      status: 'error',
+                      statusLabel: copy.status.error,
+                      title: copy.cashoutFailed,
+                      subtitle: translate(locale, (res.error ?? 'state.error') as never),
+                      primaryLabel: copy.tryAgain,
+                    });
                     return false;
                   }
                   handleTradeResult(res, side, true);
                   return true;
                 }}
-                onBrowseMarkets={() => setRoute({ view: 'home' })}
+                onBrowseMarkets={() => {
+                  const mobile = typeof window !== 'undefined' && window.innerWidth < 768;
+                  setSelectedCategory('All');
+                  navigateWithScroll(
+                    { view: mobile ? 'home' : 'browse' },
+                    { category: 'All' }
+                  );
+                }}
                 onOpenDeposit={() => setDepositOpen(true)}
+                onOpenWallet={() => navigateWithScroll({ view: 'wallet' })}
+                onSharePosition={(marketId, shareText) => {
+                  setShareSocialPayload((prev) => ({
+                    marketId,
+                    draft: shareText,
+                    seq: (prev?.seq ?? 0) + 1,
+                  }));
+                  navigateWithScroll({ view: 'social', tab: 'feed' });
+                }}
               />
             )}
 
@@ -2462,6 +2848,8 @@ export default function App() {
                 locale={locale}
                 isDark={isDark}
                 hideFooterLegal
+                onCycleLocale={cycleLocale}
+                onToggleTheme={() => setIsDark((d) => !d)}
                 onChangeMode={(mode: AuthPageMode) => setRoute({ view: 'auth', mode })}
                 onSignIn={performSignIn}
                 onSignUp={performSignUp}
@@ -2476,11 +2864,8 @@ export default function App() {
                   restorePostAuthRoute();
                 }}
                 onBackToMarkets={restorePostAuthRoute}
-                onGoToPortfolio={() => setRoute({ view: 'portfolio' })}
-                onOpenLegal={(page) => {
-                  setRoute({ view: 'legal', page });
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onGoToPortfolio={() => navigateWithScroll({ view: 'portfolio' })}
+                onOpenLegal={(page) => navigateWithScroll({ view: 'legal', page })}
               />
             )}
 
@@ -2493,7 +2878,7 @@ export default function App() {
                 signedIn={state.user.signedIn}
                 onSelectPage={(page: LegalPageKey) => setRoute({ view: 'legal', page })}
                 onBack={() =>
-                  setRoute(
+                  goBack(
                     state.user.signedIn
                       ? { view: 'home' }
                       : { view: 'auth', mode: 'signin' }
@@ -2511,7 +2896,7 @@ export default function App() {
                 viewerHandle={state.user.name || 'trader'}
                 isSignedIn={state.user.signedIn}
                 onBack={() =>
-                  setRoute(
+                  goBack(
                     state.user.signedIn
                       ? { view: 'home' }
                       : { view: 'auth', mode: 'signin' }
@@ -2531,6 +2916,11 @@ export default function App() {
                 initialTab={effectiveRoute.tab ?? 'feed'}
                 initialProfileUserId={effectiveRoute.profileUserId}
                 initialProfileHandle={effectiveRoute.profileHandle}
+                initialDraft={shareSocialPayload?.draft}
+                initialAttachMarketIds={
+                  shareSocialPayload ? [shareSocialPayload.marketId] : undefined
+                }
+                prepopulateKey={shareSocialPayload?.seq}
                 onNotify={showToast}
                 onRequireAuth={() => setAuthModal('signin')}
                 onRequestMarket={() => setRequestMarketOpen(true)}
@@ -2622,13 +3012,13 @@ export default function App() {
                   navigateWithScroll({ view: 'account' });
                 }}
                 onBack={() => {
-                  const target =
+                  const fallbackTarget =
                     storyOriginRef.current === 'following'
                       ? ({ view: 'following' } as const)
                       : storyOriginRef.current === 'watch'
                         ? ({ view: 'watch' } as const)
                         : ({ view: 'today', tab: todayTabRef.current } as const);
-                  navigateWithScroll(target, { restoreScroll: true });
+                  goBack(fallbackTarget);
                 }}
                 onOpenWatch={(itemId, videoId, startSeconds) => {
                   navigateWithScroll({
@@ -2739,54 +3129,100 @@ export default function App() {
                   if (services.core.kind === 'backend') {
                     const res = await services.core.deposit({ amount, method, accountHint });
                     if (!res.ok) {
-                      showToast(res.error ?? translate(locale, 'state.error'));
+                      reportTransferResult({
+                        direction: 'deposit',
+                        status: 'failed',
+                        amount,
+                        method,
+                        accountHint,
+                        errorMessage: res.error ?? translate(locale, 'state.error'),
+                      });
                       return;
                     }
                     await syncBackendSessionUser();
-                    reportBackendPaymentStatus('deposit', res.data?.status, amount);
+                    reportTransferResult({
+                      direction: 'deposit',
+                      status: res.data?.status,
+                      amount,
+                      method,
+                      accountHint,
+                      referenceId: res.data?.id,
+                      availableBalance: lastSyncedAvailableRef.current ?? undefined,
+                    });
                     return;
                   }
-                  setState((prev) => {
-                    const res = depositPlayFunds(prev, amount, method, accountHint);
-                    if (!res.ok) {
-                      showToast(
-                        translate(locale, (res.error ?? 'state.error') as never, {
-                          remaining: formatMoney(res.remaining ?? 0, locale),
-                        })
-                      );
-                      return prev;
-                    }
-                    showToast(
-                      translate(locale, 'wallet.depositSuccess', {
-                        amount: formatMoney(amount, locale),
-                      })
-                    );
-                    return res.state;
+                  const res = depositPlayFunds(stateRef.current, amount, method, accountHint);
+                  if (!res.ok) {
+                    reportTransferResult({
+                      direction: 'deposit',
+                      status: 'failed',
+                      amount,
+                      method,
+                      accountHint,
+                      errorMessage: translate(locale, (res.error ?? 'state.error') as never, {
+                        remaining: formatMoney(res.remaining ?? 0, locale),
+                      }),
+                    });
+                    return;
+                  }
+                  stateRef.current = res.state;
+                  setState(res.state);
+                  reportTransferResult({
+                    direction: 'deposit',
+                    status: 'success',
+                    amount,
+                    method,
+                    accountHint,
+                    availableBalance: getAvailableCash(res.state),
                   });
                 }}
                 onWithdraw={async (amount, method, accountHint) => {
                   if (services.core.kind === 'backend') {
                     const res = await services.core.withdraw({ amount, method, accountHint });
                     if (!res.ok) {
-                      showToast(res.error ?? translate(locale, 'state.error'));
+                      reportTransferResult({
+                        direction: 'withdraw',
+                        status: 'failed',
+                        amount,
+                        method,
+                        accountHint,
+                        errorMessage: res.error ?? translate(locale, 'state.error'),
+                      });
                       return;
                     }
                     await syncBackendSessionUser();
-                    reportBackendPaymentStatus('withdraw', res.data?.status, amount);
+                    reportTransferResult({
+                      direction: 'withdraw',
+                      status: res.data?.status,
+                      amount,
+                      method,
+                      accountHint,
+                      referenceId: res.data?.id,
+                      availableBalance: lastSyncedAvailableRef.current ?? undefined,
+                    });
                     return;
                   }
-                  setState((prev) => {
-                    const res = withdrawPlayFunds(prev, amount, method, accountHint);
-                    if (!res.ok) {
-                      showToast(translate(locale, (res.error ?? 'state.error') as never));
-                      return prev;
-                    }
-                    showToast(
-                      translate(locale, 'wallet.withdrawSuccess', {
-                        amount: formatMoney(amount, locale),
-                      })
-                    );
-                    return res.state;
+                  const res = withdrawPlayFunds(stateRef.current, amount, method, accountHint);
+                  if (!res.ok) {
+                    reportTransferResult({
+                      direction: 'withdraw',
+                      status: 'failed',
+                      amount,
+                      method,
+                      accountHint,
+                      errorMessage: translate(locale, (res.error ?? 'state.error') as never),
+                    });
+                    return;
+                  }
+                  stateRef.current = res.state;
+                  setState(res.state);
+                  reportTransferResult({
+                    direction: 'withdraw',
+                    status: 'success',
+                    amount,
+                    method,
+                    accountHint,
+                    availableBalance: getAvailableCash(res.state),
                   });
                 }}
                 onUpdateLimit={async (newLimit) => {
@@ -2837,13 +3273,9 @@ export default function App() {
                 }}
                 onOpenPortfolioOrders={() => {
                   setPortfolioTab('orders');
-                  setRoute({ view: 'portfolio' });
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  navigateWithScroll({ view: 'portfolio' });
                 }}
-                onOpenAccount={() => {
-                  setRoute({ view: 'account' });
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onOpenAccount={() => navigateWithScroll({ view: 'account' })}
               />
             )}
             {/* ACCOUNT & SECURITY VIEW (Authenticated only) */}
@@ -2858,15 +3290,12 @@ export default function App() {
                 unreadNotifCount={unreadNotifCount}
                 onNavigate={(view) => {
                   if (view === 'watchlist') {
-                    setSelectedCategory('Watchlist');
-                    setRoute({ view: 'home' });
+                    navigateWithScroll({ view: 'watchlist' });
                   } else if (view === 'suggestions') {
                     openRequestMarket('create');
-                    return;
                   } else {
-                    setRoute({ view });
+                    navigateWithScroll({ view });
                   }
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onOpenNotifications={() => setNotifOpen(true)}
                 onOpenAuth={(mode) => setAuthModal(mode)}
@@ -2981,11 +3410,7 @@ export default function App() {
                     <li>
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedCategory('Watchlist');
-                          setRoute({ view: 'home' });
-                          window.scrollTo({ top: 0, behavior: 'smooth' });
-                        }}
+                        onClick={() => navigateWithScroll({ view: 'watchlist' })}
                         className="hover:text-[var(--text)]"
                       >
                         {translate(locale, 'kalshi.watchlist')}
@@ -3052,8 +3477,8 @@ export default function App() {
             </div>
           </footer>
         ) : (
-          <footer className="border-t border-[var(--line)] bg-[var(--surface-subtle)]">
-            <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-[11px] text-[var(--muted)] lg:px-6">
+          <footer className={effectiveRoute.view === 'auth' ? 'bg-transparent' : 'border-t border-[var(--line)] bg-[var(--surface-subtle)]'}>
+            <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-3 px-4 py-5 text-[11px] text-[var(--muted)] lg:px-0">
               <span>
                 Esekoko · {translate(locale, 'banner.play')} · {translate(locale, 'footer.adult')}
               </span>
@@ -3113,8 +3538,12 @@ export default function App() {
               navigateWithScroll({ view: 'today', tab: 'for_you' }, { category: cat });
             }}
             onBrowseAll={(q) => {
+              const mobile = typeof window !== 'undefined' && window.innerWidth < 768;
               setSearchQuery(q);
-              navigateWithScroll({ view: 'browse' });
+              navigateWithScroll(
+                { view: mobile ? 'home' : 'browse' },
+                mobile ? { category: 'All' } : undefined
+              );
             }}
           />
         )}
@@ -3128,16 +3557,14 @@ export default function App() {
           />
         )}
 
-        {/* MOBILE 5-SLOT CONTEXT-SWITCHING DOCK (Markets vs Discover, always keeping More) */}
+        {/* MOBILE CONSISTENT 5-TAB BOTTOM DOCK (Explore · Today · Positions · Wallet · More) */}
         {state.user.signedIn && (
           <MobileBottomDock
             route={effectiveRoute}
-            surface={navSurface}
             locale={locale}
-            isLiveActive={effectiveRoute.view === 'home' && selectedCategory === 'Sports' && liveFocusSeq > 0}
             liveEventCount={liveEventCount}
+            openPositionsCount={openPositionsCount}
             moreOpen={moreSheetOpen}
-            searchOpen={mobileSearchOpen}
             hidden={
               effectiveRoute.view === 'market' ||
               effectiveRoute.view === 'event' ||
@@ -3145,19 +3572,16 @@ export default function App() {
               effectiveRoute.view === 'auth'
             }
             onExplore={() => {
-              if (effectiveRoute.view === 'browse') {
+              if (effectiveRoute.view === 'home' && selectedCategory === 'All') {
                 scrollToTopSmooth();
               } else {
-                navigateWithScroll({ view: 'browse' }, { restoreScroll: true });
+                setSelectedCategory('All');
+                navigateWithScroll({ view: 'home' }, { category: 'All', restoreScroll: true });
               }
             }}
-            onLive={() => moreCallbacks.onLive()}
-            onDeposit={() => moreCallbacks.onDeposit()}
-            onPortfolio={() => moreCallbacks.onPortfolio()}
             onToday={() => moreCallbacks.onToday()}
-            onFollowing={() => moreCallbacks.onFollowing()}
-            onWatch={() => moreCallbacks.onWatch()}
-            onSearch={() => setMobileSearchOpen(true)}
+            onPortfolio={() => moreCallbacks.onPortfolio()}
+            onWallet={() => moreCallbacks.onWallet()}
             onMore={() => setMoreSheetOpen(true)}
           />
         )}
@@ -3236,7 +3660,7 @@ export default function App() {
               onClose={() => setDrawerOpen(false)}
               onNavigate={(view) => {
                 if (view === 'watchlist') {
-                  navigateWithScroll({ view: 'home' }, { category: 'Watchlist' });
+                  navigateWithScroll({ view: 'watchlist' });
                   return;
                 } else if (view === 'live') {
                   handleOpenLiveFeed();
@@ -3281,58 +3705,107 @@ export default function App() {
                 if (services.core.kind === 'backend') {
                   const res = await services.core.deposit({ amount, method, accountHint });
                   if (!res.ok) {
-                    showToast(res.error ?? translate(locale, 'state.error'));
+                    reportTransferResult({
+                      direction: 'deposit',
+                      status: 'failed',
+                      amount,
+                      method,
+                      accountHint,
+                      errorMessage: res.error ?? translate(locale, 'state.error'),
+                    });
                     return false;
                   }
                   await syncBackendSessionUser();
-                  return reportBackendPaymentStatus('deposit', res.data?.status, amount);
+                  return reportTransferResult({
+                    direction: 'deposit',
+                    status: res.data?.status,
+                    amount,
+                    method,
+                    accountHint,
+                    referenceId: res.data?.id,
+                    availableBalance: lastSyncedAvailableRef.current ?? undefined,
+                    showWalletLink: true,
+                  });
                 }
                 const res = depositPlayFunds(stateRef.current, amount, method, accountHint);
                 if (!res.ok) {
-                  showToast(
-                    translate(locale, (res.error ?? 'state.error') as never, {
+                  reportTransferResult({
+                    direction: 'deposit',
+                    status: 'failed',
+                    amount,
+                    method,
+                    accountHint,
+                    errorMessage: translate(locale, (res.error ?? 'state.error') as never, {
                       remaining: formatMoney(res.remaining ?? 0, locale),
-                    })
-                  );
+                    }),
+                  });
                   return false;
                 }
                 stateRef.current = res.state;
                 setState(res.state);
-                showToast(
-                  translate(locale, 'wallet.depositSuccess', {
-                    amount: formatMoney(amount, locale),
-                  })
-                );
+                reportTransferResult({
+                  direction: 'deposit',
+                  status: 'success',
+                  amount,
+                  method,
+                  accountHint,
+                  availableBalance: getAvailableCash(res.state),
+                  showWalletLink: true,
+                });
                 return true;
               }}
               onWithdraw={async (amount, method, accountHint) => {
                 if (services.core.kind === 'backend') {
                   const res = await services.core.withdraw({ amount, method, accountHint });
                   if (!res.ok) {
-                    showToast(res.error ?? translate(locale, 'state.error'));
+                    reportTransferResult({
+                      direction: 'withdraw',
+                      status: 'failed',
+                      amount,
+                      method,
+                      accountHint,
+                      errorMessage: res.error ?? translate(locale, 'state.error'),
+                    });
                     return false;
                   }
                   await syncBackendSessionUser();
-                  return reportBackendPaymentStatus('withdraw', res.data?.status, amount);
+                  return reportTransferResult({
+                    direction: 'withdraw',
+                    status: res.data?.status,
+                    amount,
+                    method,
+                    accountHint,
+                    referenceId: res.data?.id,
+                    availableBalance: lastSyncedAvailableRef.current ?? undefined,
+                    showWalletLink: true,
+                  });
                 }
                 const res = withdrawPlayFunds(stateRef.current, amount, method, accountHint);
                 if (!res.ok) {
-                  showToast(translate(locale, (res.error ?? 'state.error') as never));
+                  reportTransferResult({
+                    direction: 'withdraw',
+                    status: 'failed',
+                    amount,
+                    method,
+                    accountHint,
+                    errorMessage: translate(locale, (res.error ?? 'state.error') as never),
+                  });
                   return false;
                 }
                 stateRef.current = res.state;
                 setState(res.state);
-                showToast(
-                  translate(locale, 'wallet.withdrawSuccess', {
-                    amount: formatMoney(amount, locale),
-                  })
-                );
+                reportTransferResult({
+                  direction: 'withdraw',
+                  status: 'success',
+                  amount,
+                  method,
+                  accountHint,
+                  availableBalance: getAvailableCash(res.state),
+                  showWalletLink: true,
+                });
                 return true;
               }}
-              onOpenFullWallet={() => {
-                setRoute({ view: 'wallet' });
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
+              onOpenFullWallet={() => navigateWithScroll({ view: 'wallet' })}
             />
           )}
         </AnimatePresence>
@@ -3353,6 +3826,10 @@ export default function App() {
                 openRequestMarket('browse', suggestionId)
               }
               onOpenMarket={handleOpenMarketById}
+              onOpenPortfolio={(tab) => {
+                setPortfolioTab(tab);
+                navigateWithScroll({ view: 'portfolio' });
+              }}
               onOpenStory={(clusterId) => {
                 navigateWithScroll({ view: 'story', storyId: String(clusterId) });
               }}

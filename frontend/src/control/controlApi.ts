@@ -2987,7 +2987,7 @@ export class ControlApi {
 
   withdrawDiscoveryItems(
     itemIds: number[],
-    reason = 'Withdraw item from Today feed and Search'
+    reason = 'Withdraw item from News feed and Search'
   ): Promise<{ ok: boolean; withdrawn_item_ids: number[]; retracted_cluster_ids: number[] }> {
     return this.http.post('/api/admin/v2/discovery/items/withdraw', { item_ids: itemIds, reason });
   }

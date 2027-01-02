@@ -63,9 +63,10 @@ function makeCard(overrides: Partial<DiscoveryPredictionCard> = {}): DiscoveryPr
 }
 
 describe('Stage 3 — Discovery Routes', () => {
-  it('parses and builds /today, /story/:id, /watch, and /following paths', () => {
+  it('parses and builds /news (with /today redirect alias), /story/:id, /watch, and /following paths', () => {
+    expect(parsePublicRoute('/news')).toEqual({ route: { view: 'today', tab: 'for_you' } });
     expect(parsePublicRoute('/today')).toEqual({ route: { view: 'today', tab: 'for_you' } });
-    expect(parsePublicRoute('/today', '?tab=latest&cat=Economy')).toEqual({
+    expect(parsePublicRoute('/news', '?tab=latest&cat=Economy')).toEqual({
       route: { view: 'today', tab: 'latest' },
       category: 'Economy',
     });
@@ -74,7 +75,7 @@ describe('Stage 3 — Discovery Routes', () => {
     expect(parsePublicRoute('/following')).toEqual({ route: { view: 'following' } });
 
     expect(buildPublicPath({ view: 'today', tab: 'following' }, 'Sports')).toBe(
-      '/today?tab=following&cat=Sports'
+      '/news?tab=following&cat=Sports'
     );
     expect(buildPublicPath({ view: 'story', storyId: '42' })).toBe('/story/42');
     expect(buildPublicPath({ view: 'watch' })).toBe('/watch');

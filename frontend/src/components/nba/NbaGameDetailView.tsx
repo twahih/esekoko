@@ -59,6 +59,7 @@ import {
   MobileKalshiTradeSheet,
   type MobileTradeEntryMode,
 } from '../mobile/MobileKalshiTradeSheet';
+import { buildOrderResultConfig, useOptionalFeedback } from '../feedback';
 import type {
   AttachablePositionOption,
   SocialActivityItem,
@@ -206,6 +207,7 @@ export const NbaGameDetailView: React.FC<NbaGameDetailViewProps> = ({
   onOpenStory,
 }) => {
   const bridge = useOptionalBackendBridge();
+  const feedback = useOptionalFeedback();
   const isBackendMode = bridge?.services.core.kind === 'backend';
   const { pushFocusedDetail, isCollapsedDetail, chromeVisible } = useScrollChrome();
 
@@ -2441,15 +2443,48 @@ export const NbaGameDetailView: React.FC<NbaGameDetailViewProps> = ({
                 qty: payload.contracts,
               });
             }
+            const outcomeShort = payload.side === 'yes' ? selectedTeam.shortName : otherTeam.shortName;
             if (!res.ok) {
-              setMobileTradeError(res.error ?? 'Order rejected.');
+              const errMsg = res.error ?? 'Order rejected.';
+              setMobileTradeError(errMsg);
+              feedback?.showResult(
+                buildOrderResultConfig({
+                  locale,
+                  action: payload.action,
+                  outcomeLabel: outcomeShort,
+                  ok: false,
+                  isLimit: payload.mode === 'limit',
+                  errorMessage: errMsg,
+                })
+              );
               return false;
             }
             await Promise.all([bridge.refreshAccount(), bridge.refreshMarkets()]);
             window.dispatchEvent(new CustomEvent('esekoko:order-updated', { detail: { marketId } }));
-            onNotify?.(
-              `${payload.action === 'buy' ? 'Bought' : 'Sold'} ${payload.contracts} ${payload.side === 'yes' ? selectedTeam.shortName : otherTeam.shortName}`
-            );
+            const resultConfig = buildOrderResultConfig({
+              locale,
+              action: payload.action,
+              outcomeLabel: outcomeShort,
+              ok: true,
+              isLimit: payload.mode === 'limit',
+              limitPrice: payload.mode === 'limit' ? payload.limitPrice : undefined,
+              filled: res.data?.filled ?? 0,
+              resting: res.data?.resting ?? 0,
+              cancelled: res.data?.cancelled ?? 0,
+              requestedQty: payload.contracts,
+              totalSpent: res.data?.totalSpent ?? (payload.action === 'buy' ? payload.amountRwf : 0),
+              totalFees: res.data?.totalFees ?? 0,
+              netReceived:
+                payload.action === 'sell' && res.data
+                  ? Math.max(0, res.data.nettedAmount - res.data.totalSpent - res.data.totalFees)
+                  : undefined,
+              referenceId: res.data?.orderId,
+            });
+            if (feedback) {
+              feedback.showResult(resultConfig);
+            } else {
+              onNotify?.(resultConfig.title);
+            }
             return true;
           } finally {
             setMobileTradeSubmitting(false);

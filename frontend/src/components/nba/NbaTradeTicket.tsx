@@ -5,7 +5,7 @@ import { formatMoney, formatNumber, formatPrice, translate, type Locale } from '
 import { formatNbaMultiplier } from '../../sports/nbaMockData';
 import type { NbaComboLeg, NbaTicketSelection } from '../../sports/nbaTypes';
 import { ComboLaunchButton } from '../ComboLaunchButton';
-import { AlertBanner, ConfirmModal, useOptionalFeedback } from '../feedback';
+import { AlertBanner, buildOrderResultConfig, ConfirmModal, useOptionalFeedback } from '../feedback';
 import {
   evaluateOrderConstraints,
   formatExecutionSummary,
@@ -587,7 +587,16 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
     if (!res.ok) {
       const msg = res.error ?? 'Order could not be completed. Please review your order details and try again.';
       setBackendError(msg);
-      feedback?.notify({ tone: 'error', title: 'Order not submitted', description: msg });
+      feedback?.showResult(
+        buildOrderResultConfig({
+          locale,
+          action,
+          outcomeLabel: selection.outcomeLabel,
+          ok: false,
+          isLimit: orderMode === 'limit',
+          errorMessage: msg,
+        })
+      );
       return;
     }
 
@@ -598,6 +607,25 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
     const filledQty = res.data?.filled ?? 0;
     const restingQty = res.data?.resting ?? 0;
     const cancelledQty = res.data?.cancelled ?? 0;
+    const resultConfig = buildOrderResultConfig({
+      locale,
+      action,
+      outcomeLabel: selection.outcomeLabel,
+      ok: true,
+      isLimit: orderMode === 'limit',
+      limitPrice: orderMode === 'limit' ? limitPrice : undefined,
+      filled: filledQty,
+      resting: restingQty,
+      cancelled: cancelledQty,
+      requestedQty: targetQty,
+      totalSpent: res.data?.totalSpent ?? 0,
+      totalFees: res.data?.totalFees ?? 0,
+      netReceived:
+        action === 'sell' && res.data
+          ? Math.max(0, res.data.nettedAmount - res.data.totalSpent - res.data.totalFees)
+          : undefined,
+      referenceId: res.data?.orderId,
+    });
     const summary = formatExecutionSummary({
       action,
       side: selection.side,
@@ -612,11 +640,7 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
     setReviewing(false);
     window.setTimeout(() => setSubmitted(false), 1800);
     if (feedback) {
-      feedback.notify({
-        tone: summary.tone,
-        title: summary.title,
-        description: summary.description,
-      });
+      feedback.showResult(resultConfig);
     } else {
       onSubmitOrder(summary.description ? `${summary.title} (${summary.description})` : summary.title);
     }
@@ -691,7 +715,15 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
     setSubmitting(false);
 
     if (!res.ok) {
-      setBackendError(res.error ?? 'Combo order rejected by backend');
+      const errMsg = res.error ?? 'Combo order rejected by backend';
+      setBackendError(errMsg);
+      feedback?.showResult({
+        status: 'error',
+        statusLabel: 'Failed',
+        title: 'Combo not placed',
+        subtitle: errMsg,
+        primaryLabel: 'Try again',
+      });
       return;
     }
 
@@ -705,7 +737,18 @@ export const NbaTradeTicket: React.FC<NbaTradeTicketProps> = ({
     setReviewing(false);
     onClearCombo?.();
     window.setTimeout(() => setSubmitted(false), 1800);
-    onSubmitOrder(`Executed ${comboBackendLegs.length}-leg combo (${comboContracts} contracts/leg)`);
+    if (feedback) {
+      feedback.showResult({
+        status: 'success',
+        statusLabel: 'Completed',
+        title: 'Combo placed',
+        amount: `${comboBackendLegs.length} legs`,
+        subtitle: `${comboContracts} contracts per leg`,
+        primaryLabel: 'Done',
+      });
+    } else {
+      onSubmitOrder(`Executed ${comboBackendLegs.length}-leg combo (${comboContracts} contracts/leg)`);
+    }
   };
 
   const selectOrderMode = (nextMode: OrderMode) => {

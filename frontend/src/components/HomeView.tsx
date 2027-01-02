@@ -14,7 +14,6 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CategorySubtopicPillGrid } from './mobile/CategorySubtopicPillGrid';
 import { RecentVisitsRail } from './mobile/RecentVisitsRail';
 import { SportsLeaguePickerSheet } from './mobile/SportsLeaguePickerSheet';
 import { getCategoryConfig, groupSubFilters } from '../categoryConfig';
@@ -2732,7 +2731,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </button>
                 )}
               </div>
-              <h1 className="heading-tight text-[24px] leading-tight text-[var(--text)] sm:text-[28px]">
+              <h1
+                className={`heading-tight text-[24px] leading-tight text-[var(--text)] sm:text-[28px] ${
+                  selectedCategory === 'Watchlist' ? 'hidden md:block' : ''
+                }`}
+              >
                 {subHeadingText}
               </h1>
               <div className="mt-0.5 text-xs text-[var(--muted)]">
@@ -2786,20 +2789,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             />
           </div>
 
-          {/* Mobile 2-row compact subcategory icon pill grid (non-Sports categories) */}
+          {/* Tablet-only single row fallback (768px-1023px) */}
           {activeCatConfig && (
-            <>
-              <CategorySubtopicPillGrid
-                items={activeCatConfig.subFilters.map((f) => ({
-                  key: f.id,
-                  label: f.label[locale],
-                  count: countGroupedEvents(categoryAllMarkets.filter(f.match), state.events),
-                }))}
-                selectedKey={subFilterId}
-                onSelect={(key) => setSubFilterId(key)}
-              />
-              {/* Tablet-only single row fallback (768px-1023px) */}
-              <div className="relative hidden md:block lg:hidden">
+            <div className="relative hidden md:block lg:hidden">
                 <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1 pr-6">
                   {activeCatConfig.subFilters.map((f) => {
                     const count = countGroupedEvents(categoryAllMarkets.filter(f.match), state.events);
@@ -2822,7 +2814,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </div>
                 <div className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[var(--bg)] to-transparent" />
               </div>
-            </>
           )}
 
           {/* Category Hero Carousel (landing page only; hidden when drilling into a subcategory) */}

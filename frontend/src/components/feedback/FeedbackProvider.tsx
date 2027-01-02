@@ -1,11 +1,19 @@
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { ConfirmModal } from './ConfirmModal';
 import { ToastViewport } from './ToastViewport';
-import type { ConfirmDialogConfig, ToastInput, ToastItem } from './types';
+import { TransactionResultModal } from './TransactionResultModal';
+import type {
+  ConfirmDialogConfig,
+  ToastInput,
+  ToastItem,
+  TransactionResultConfig,
+} from './types';
 
 export interface FeedbackContextValue {
   notify: (input: string | ToastInput) => void;
   confirm: (config: ConfirmDialogConfig) => Promise<boolean>;
+  showResult: (config: TransactionResultConfig) => void;
+  dismissResult: () => void;
   dismissToast: (id: string) => void;
 }
 
@@ -34,6 +42,7 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     config: ConfirmDialogConfig;
     resolve: (value: boolean) => void;
   } | null>(null);
+  const [resultState, setResultState] = useState<TransactionResultConfig | null>(null);
 
   const dismissToast = useCallback((id: string) => {
     const timer = timersRef.current.get(id);
@@ -86,9 +95,17 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
   }, []);
 
+  const showResult = useCallback((config: TransactionResultConfig) => {
+    setResultState(config);
+  }, []);
+
+  const dismissResult = useCallback(() => {
+    setResultState(null);
+  }, []);
+
   const value = useMemo(
-    () => ({ notify, confirm, dismissToast }),
-    [notify, confirm, dismissToast]
+    () => ({ notify, confirm, showResult, dismissResult, dismissToast }),
+    [notify, confirm, showResult, dismissResult, dismissToast]
   );
 
   return (
@@ -100,6 +117,11 @@ export const FeedbackProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         config={confirmState?.config ?? null}
         onConfirm={() => handleConfirmChoice(true)}
         onCancel={() => handleConfirmChoice(false)}
+      />
+      <TransactionResultModal
+        open={resultState !== null}
+        config={resultState}
+        onClose={dismissResult}
       />
     </FeedbackContext.Provider>
   );

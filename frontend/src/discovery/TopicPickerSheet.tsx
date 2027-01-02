@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, X } from 'lucide-react';
 import { CATEGORY_OPTIONS, getCategoryLabel } from '../categoryConfig';
 import type { Locale } from '../i18n';
@@ -45,7 +46,7 @@ export const TopicPickerSheet: React.FC<TopicPickerSheetProps> = ({
     }
   };
 
-  return (
+  const sheetNode = (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
       role="dialog"
@@ -114,4 +115,9 @@ export const TopicPickerSheet: React.FC<TopicPickerSheetProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(sheetNode, document.body);
+  }
+  return sheetNode;
 };

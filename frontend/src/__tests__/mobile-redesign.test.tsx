@@ -16,6 +16,10 @@ import { NbaGameDetailView } from '../components/nba/NbaGameDetailView';
 import { NbaTradeTicket } from '../components/nba/NbaTradeTicket';
 import { makeNbaGameSelection } from '../components/nba/LiveNbaCard';
 import { MarketDetailView } from '../components/MarketDetailView';
+import { FeaturedCarousel, type FeaturedSlide } from '../components/FeaturedCarousel';
+import { PortfolioView } from '../components/PortfolioView';
+import { WalletView } from '../components/WalletView';
+import { buildPublicPath, parsePublicRoute } from '../routes';
 import { createInitialState } from '../engine';
 import type { ExchangeServices } from '../api/services';
 import type { Market } from '../types';
@@ -53,94 +57,139 @@ function makeFixtureGame() {
 }
 
 describe('Mobile-First Redesign Components', () => {
-  it('switches 5-slot MobileBottomDock between Markets (Explore, Live, Deposit, Portfolio, More) and Discover (Today, Following, Search, Watch, More)', () => {
-    const marketsDockHtml = renderToStaticMarkup(
+  it('renders a consistent 5-tab MobileBottomDock (News, Explore, Positions, Wallet, More) across primary and secondary views', () => {
+    const homeDockHtml = renderToStaticMarkup(
       <MobileScrollChromeProvider>
         <MobileBottomDock
           route={{ view: 'home' }}
-          surface="markets"
           locale="en"
           liveEventCount={2}
+          openPositionsCount={1}
           onExplore={() => {}}
-          onLive={() => {}}
-          onDeposit={() => {}}
-          onPortfolio={() => {}}
           onToday={() => {}}
-          onFollowing={() => {}}
-          onWatch={() => {}}
-          onSearch={() => {}}
+          onPortfolio={() => {}}
+          onWallet={() => {}}
           onMore={() => {}}
         />
       </MobileScrollChromeProvider>
     );
 
-    expect(marketsDockHtml).toContain('grid-cols-5');
-    expect(marketsDockHtml).toContain('Explore');
-    expect(marketsDockHtml).toContain('Live');
-    expect(marketsDockHtml).toContain('Deposit');
-    expect(marketsDockHtml).toContain('Portfolio');
-    expect(marketsDockHtml).toContain('More');
-    expect(marketsDockHtml).toContain('data-testid="mobile-dock-deposit"');
-    expect(marketsDockHtml).toContain('data-testid="mobile-dock-more"');
-    expect(marketsDockHtml.includes('Social')).toBe(false);
-    expect(marketsDockHtml.includes('data-testid="mobile-dock-explore" aria-current="page"')).toBe(false);
+    expect(homeDockHtml).toContain('grid-cols-5');
+    expect(homeDockHtml).toContain('min-h-[48px]');
+    expect(homeDockHtml).toContain('News');
+    expect(homeDockHtml).toContain('Explore');
+    expect(homeDockHtml).toContain('Positions');
+    expect(homeDockHtml).toContain('Wallet');
+    expect(homeDockHtml).toContain('More');
+    const newsIdx = homeDockHtml.indexOf('data-testid="mobile-dock-today"');
+    const exploreIdx = homeDockHtml.indexOf('data-testid="mobile-dock-explore"');
+    const positionsIdx = homeDockHtml.indexOf('data-testid="mobile-dock-portfolio"');
+    const walletIdx = homeDockHtml.indexOf('data-testid="mobile-dock-wallet"');
+    const moreIdx = homeDockHtml.indexOf('data-testid="mobile-dock-more"');
+    expect(newsIdx > -1 && newsIdx < exploreIdx).toBe(true);
+    expect(exploreIdx < positionsIdx && positionsIdx < walletIdx && walletIdx < moreIdx).toBe(true);
+    expect(homeDockHtml).toContain('data-testid="mobile-dock-explore" aria-current="page"');
+    expect(homeDockHtml).toContain('data-testid="mobile-dock-portfolio"');
+    expect(homeDockHtml).toContain('data-testid="mobile-dock-wallet"');
+    expect(homeDockHtml).toContain('data-testid="mobile-dock-more"');
 
-    const browseDockHtml = renderToStaticMarkup(
-      <MobileScrollChromeProvider>
-        <MobileBottomDock
-          route={{ view: 'browse' }}
-          surface="markets"
-          locale="en"
-          liveEventCount={2}
-          onExplore={() => {}}
-          onLive={() => {}}
-          onDeposit={() => {}}
-          onPortfolio={() => {}}
-          onToday={() => {}}
-          onFollowing={() => {}}
-          onWatch={() => {}}
-          onSearch={() => {}}
-          onMore={() => {}}
-        />
-      </MobileScrollChromeProvider>
-    );
-    expect(browseDockHtml).toContain('data-testid="mobile-dock-explore" aria-current="page"');
-
-    const discoverDockHtml = renderToStaticMarkup(
+    const todayDockHtml = renderToStaticMarkup(
       <MobileScrollChromeProvider>
         <MobileBottomDock
           route={{ view: 'today', tab: 'for_you' }}
-          surface="discover"
           locale="en"
           onExplore={() => {}}
-          onLive={() => {}}
-          onDeposit={() => {}}
-          onPortfolio={() => {}}
           onToday={() => {}}
-          onFollowing={() => {}}
-          onWatch={() => {}}
-          onSearch={() => {}}
+          onPortfolio={() => {}}
+          onWallet={() => {}}
           onMore={() => {}}
         />
       </MobileScrollChromeProvider>
     );
+    expect(todayDockHtml).toContain('data-testid="mobile-dock-today" aria-current="page"');
+    expect(todayDockHtml).toContain('Explore');
+    expect(todayDockHtml).toContain('Wallet');
 
-    expect(discoverDockHtml).toContain('grid-cols-5');
-    expect(discoverDockHtml).toContain('Today');
-    expect(discoverDockHtml).toContain('Following');
-    expect(discoverDockHtml).toContain('Search');
-    expect(discoverDockHtml).toContain('Watch');
-    expect(discoverDockHtml).toContain('More');
-    expect(discoverDockHtml).toContain('data-testid="mobile-dock-today"');
-    expect(discoverDockHtml).toContain('data-testid="mobile-dock-search"');
-    expect(discoverDockHtml).toContain('data-testid="mobile-dock-more"');
+    const watchlistDockHtml = renderToStaticMarkup(
+      <MobileScrollChromeProvider>
+        <MobileBottomDock
+          route={{ view: 'watchlist' }}
+          locale="en"
+          onExplore={() => {}}
+          onToday={() => {}}
+          onPortfolio={() => {}}
+          onWallet={() => {}}
+          onMore={() => {}}
+        />
+      </MobileScrollChromeProvider>
+    );
+    expect(watchlistDockHtml).toContain('data-testid="mobile-dock-more" aria-current="page"');
   });
 
-  it('renders contextual MobileMoreSheet and DesktopMoreMenu keeping Social & surface switchers', () => {
+  it('renders MobileAppHeader with avatar chip on root routes and predictable Back button on secondary pages', () => {
+    const rootHeaderHtml = renderToStaticMarkup(
+      <MobileScrollChromeProvider>
+        <MobileAppHeader
+          logoSrc="/logo/lockup-light.svg"
+          signedIn
+          userInitials="AK"
+          unreadCount={1}
+          locale="en"
+          sectionLabel="Wallet"
+          alwaysShowSectionLabel
+          showWalletChip={false}
+          totalCash={50_000}
+          onOpenMenu={() => {}}
+          onLogoClick={() => {}}
+          onOpenWallet={() => {}}
+          onOpenSearch={() => {}}
+          onOpenNotifications={() => {}}
+        />
+      </MobileScrollChromeProvider>
+    );
+    expect(rootHeaderHtml).toContain('AK');
+    expect(rootHeaderHtml).toContain('Wallet');
+    expect(rootHeaderHtml.includes('data-testid="header-total-cash"')).toBe(false);
+    expect(rootHeaderHtml.includes('data-testid="mobile-header-back"')).toBe(false);
+
+    const secondaryHeaderHtml = renderToStaticMarkup(
+      <MobileScrollChromeProvider>
+        <MobileAppHeader
+          logoSrc="/logo/lockup-light.svg"
+          signedIn
+          userInitials="AK"
+          unreadCount={0}
+          locale="en"
+          sectionLabel="Watchlist"
+          alwaysShowSectionLabel
+          showBack
+          onBack={() => {}}
+          showWalletChip
+          totalCash={50_000}
+          onOpenMenu={() => {}}
+          onLogoClick={() => {}}
+          onOpenWallet={() => {}}
+          onOpenSearch={() => {}}
+          onOpenNotifications={() => {}}
+        />
+      </MobileScrollChromeProvider>
+    );
+    expect(secondaryHeaderHtml).toContain('data-testid="mobile-header-back"');
+    expect(secondaryHeaderHtml).toContain('Watchlist');
+    expect(secondaryHeaderHtml).toContain('data-testid="header-total-cash"');
+  });
+
+  it('renders unified MobileMoreSheet and DesktopMoreMenu keeping Watchlist, Social, Account & Preferences accessible from anywhere', () => {
     const baseMoreProps = {
       locale: 'en' as const,
       liveEventCount: 3,
-      route: { view: 'home' } as const,
+      route: { view: 'watchlist' } as const,
+      userName: 'Alice Kalisa',
+      userInitials: 'AK',
+      availableCash: 42_000,
+      watchlistCount: 4,
+      isDark: true,
+      viewMode: 'prediction' as const,
       onToday: () => {},
       onFollowing: () => {},
       onWatch: () => {},
@@ -152,32 +201,35 @@ describe('Mobile-First Redesign Components', () => {
       onSocial: () => {},
       onWatchlist: () => {},
       onWallet: () => {},
+      onAccount: () => {},
+      onToggleTheme: () => {},
+      onCycleLocale: () => {},
+      onToggleViewMode: () => {},
+      onSignOut: () => {},
       onSuggest: () => {},
       onOpenHelp: () => {},
       onOpenLegal: () => {},
     };
 
-    const marketsMoreHtml = renderToStaticMarkup(
+    const mobileMoreHtml = renderToStaticMarkup(
       <MobileScrollChromeProvider>
-        <MobileMoreSheet open onClose={() => {}} surface="markets" {...baseMoreProps} />
+        <MobileMoreSheet open onClose={() => {}} {...baseMoreProps} />
       </MobileScrollChromeProvider>
     );
-    expect(marketsMoreHtml).toContain('DISCOVER');
-    expect(marketsMoreHtml).toContain('Today');
-    expect(marketsMoreHtml).toContain('COMMUNITY');
-    expect(marketsMoreHtml).toContain('Social');
-
-    const discoverMoreHtml = renderToStaticMarkup(
-      <MobileScrollChromeProvider>
-        <MobileMoreSheet open onClose={() => {}} surface="discover" {...baseMoreProps} />
-      </MobileScrollChromeProvider>
-    );
-    expect(discoverMoreHtml).toContain('MARKETS');
-    expect(discoverMoreHtml).toContain('Live Sports');
-    expect(discoverMoreHtml).toContain('Social');
+    expect(mobileMoreHtml).toContain('data-testid="mobile-more-account-card"');
+    expect(mobileMoreHtml).toContain('Alice Kalisa');
+    expect(mobileMoreHtml).toContain('data-testid="mobile-more-quick-deposit"');
+    expect(mobileMoreHtml).toContain('data-testid="mobile-more-quick-watchlist"');
+    expect(mobileMoreHtml).toContain('data-testid="mobile-more-quick-live"');
+    expect(mobileMoreHtml).toContain('DISCOVER &amp; COMMUNITY');
+    expect(mobileMoreHtml).toContain('ACCOUNT &amp; PREFERENCES');
+    expect(mobileMoreHtml).toContain('RULES &amp; HELP');
+    expect(mobileMoreHtml).toContain('Sign out');
+    expect(mobileMoreHtml).toContain('Watchlist');
+    expect(mobileMoreHtml).toContain('Social');
 
     const desktopMoreHtml = renderToStaticMarkup(
-      <DesktopMoreMenu surface="markets" {...baseMoreProps} />
+      <DesktopMoreMenu {...baseMoreProps} />
     );
     expect(desktopMoreHtml).toContain('data-testid="desktop-more-trigger"');
     expect(desktopMoreHtml).toContain('More');
@@ -253,16 +305,11 @@ describe('Mobile-First Redesign Components', () => {
         />
         <MobileBottomDock
           route={{ view: 'today', tab: 'for_you' }}
-          surface="discover"
           locale="en"
           onExplore={() => {}}
-          onLive={() => {}}
-          onDeposit={() => {}}
-          onPortfolio={() => {}}
           onToday={() => {}}
-          onFollowing={() => {}}
-          onWatch={() => {}}
-          onSearch={() => {}}
+          onPortfolio={() => {}}
+          onWallet={() => {}}
           onMore={() => {}}
         />
       </MobileScrollChromeContext.Provider>
@@ -572,5 +619,135 @@ describe('Mobile-First Redesign Components', () => {
     expect(html).toContain('bg-[#00A870]');
     expect(html).toContain('ORL Magic');
     expect(html.includes('NO · 48 RWF')).toBe(false);
+  });
+
+  it('parses and builds dedicated /watchlist route without leaking cat=Watchlist into home or today', () => {
+    expect(parsePublicRoute('/watchlist')).toEqual({ route: { view: 'watchlist' } });
+    expect(parsePublicRoute('/', '?cat=Watchlist')).toEqual({ route: { view: 'watchlist' } });
+    expect(buildPublicPath({ view: 'watchlist' })).toBe('/watchlist');
+    expect(buildPublicPath({ view: 'home' }, 'Watchlist')).toBe('/');
+  });
+
+  it('renders unified WalletView hero balance card with Available, Committed, and 24h limit strip', () => {
+    const base = createInitialState();
+    const stateWithCash = {
+      ...base,
+      user: {
+        ...base.user,
+        balance: 50_000,
+        dailyDepositLimit: 100_000,
+        depositedToday: 10_000,
+      },
+    };
+    const html = renderToStaticMarkup(
+      <WalletView
+        state={stateWithCash}
+        locale="en"
+        onDeposit={() => {}}
+        onWithdraw={() => {}}
+        onUpdateLimit={() => {}}
+        onToggleBreak={() => {}}
+        onResetDemo={() => {}}
+        onOpenPortfolioOrders={() => {}}
+        onOpenAccount={() => {}}
+      />
+    );
+
+    expect(html).toContain('data-testid="wallet-hero-card"');
+    expect(html).toContain('Total cash');
+    expect(html).toContain('Committed in orders');
+    expect(html).toContain('24h deposit limit');
+    expect(html).toContain('Deposit');
+    expect(html).toContain('Withdraw');
+  });
+
+  it('renders PortfolioView with spec-accurate labels, zero-button rows, and Open/Pending/Closed tabs', () => {
+    const base = createInitialState();
+    const openMarket = base.markets.find((m) => m.status === 'open') ?? base.markets[0];
+    const stateWithPos = {
+      ...base,
+      positions: {
+        [openMarket.id]: {
+          marketId: openMarket.id,
+          yes: 10,
+          no: 0,
+          yesCostTotal: 450,
+          noCostTotal: 0,
+          yesFeeTotal: 12,
+          noFeeTotal: 0,
+          yesCostInclFee: 462,
+          noCostInclFee: 0,
+        },
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <PortfolioView
+        state={stateWithPos}
+        locale="en"
+        onOpenMarket={() => {}}
+        onCancelOrder={() => {}}
+        onCashout={() => {}}
+        onBrowseMarkets={() => {}}
+        onOpenDeposit={() => {}}
+        onOpenWallet={() => {}}
+        onSharePosition={() => {}}
+      />
+    );
+
+    expect(html).toContain('data-testid="portfolio-hero-card"');
+    expect(html).toContain('data-testid="portfolio-total-value"');
+    expect(html).toContain('data-testid="open-cash-breakdown"');
+    expect(html).toContain('data-testid="open-activity-button"');
+    expect(html).toContain('Market value');
+    expect(html).toContain('Total cost');
+    expect(html).toContain('Cash-out estimate');
+    expect(html).toContain('Most you can lose');
+    expect(html).toContain(`data-testid="position-row-${openMarket.id}-yes"`);
+    expect(html).toContain('data-testid="position-detail-share"');
+    expect(html).toContain('Positions');
+    expect(html).toContain('Cash');
+    expect(html).toContain('Reserved');
+    expect(html).toContain('Open');
+    expect(html).toContain('Pending');
+    expect(html).toContain('Closed');
+  });
+
+  it('renders mobile FeaturedCarousel as horizontal peeking cards without a chart and keeps chart for desktop', () => {
+    const base = createInitialState();
+    const openMarkets = base.markets.filter((m) => m.status === 'open').slice(0, 3);
+    const slides: FeaturedSlide[] = openMarkets.map((m) => ({
+      id: `slide-${m.id}`,
+      markets: [m],
+      primaryMarket: m,
+    }));
+
+    const html = renderToStaticMarkup(
+      <FeaturedCarousel
+        state={base}
+        slides={slides}
+        locale="en"
+        onOpenMarket={() => {}}
+        onQuickTrade={() => {}}
+      />
+    );
+
+    const desktopSplitMarker = '<div class="hidden rounded-[14px] border border-[var(--line)] bg-[var(--surface)] p-5 md:block lg:p-6">';
+    const splitIndex = html.indexOf(desktopSplitMarker);
+    expect(splitIndex > 0).toBe(true);
+
+    const mobileHtml = html.slice(0, splitIndex);
+    const desktopHtml = html.slice(splitIndex);
+
+    expect(mobileHtml).toContain('data-testid="mobile-featured-carousel"');
+    expect(mobileHtml).toContain('data-testid="mobile-carousel-dots"');
+    expect(mobileHtml).toContain('snap-x snap-mandatory');
+    expect(mobileHtml).toContain('w-[85vw]');
+    expect(mobileHtml).toContain('x</span>');
+    expect(mobileHtml).toContain('%</button>');
+    // Mobile carousel must not contain the StepLineChart polyline/path SVG
+    expect(mobileHtml.includes('esekoko')).toBe(false);
+    expect(mobileHtml.includes('<polyline')).toBe(false);
+    expect(desktopHtml).toContain('esekoko');
   });
 });

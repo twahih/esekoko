@@ -118,8 +118,8 @@ describe('Clarity regressions (failing first)', () => {
         onOpenDeposit={() => {}}
       />
     );
-    expect(html).toContain('Activity');
-    expect(html).toContain('>2<');
+    expect(html).toContain('aria-label="Activity"');
+    expect(html).toContain('data-testid="open-activity-button"');
   });
 
   it('TicketSummaryBox wraps long Kinyarwanda labels cleanly without a shrink-0 badge crushing sibling text', () => {
@@ -362,10 +362,8 @@ describe('Clarity regressions (failing first)', () => {
         />
       </ExchangeServicesProvider>
     );
-    expect(html).toContain('grid w-full grid-cols-3');
-    expect(html).toContain('grid-cols-2');
-    expect(html).toContain('Export CSV');
-    expect(html).toContain('Order &amp; ledger audit');
+    expect(html).toContain('data-testid="open-activity-button"');
+    expect(html).toContain('flex-wrap');
     expect(html.includes('Deposit · +5,000 RWF')).toBe(false);
     expect(html.includes('Play-money credit · +50,000 RWF')).toBe(false);
   });

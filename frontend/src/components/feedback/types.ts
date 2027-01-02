@@ -34,3 +34,30 @@ export interface ConfirmDialogConfig {
   cancelLabel?: string;
   destructive?: boolean;
 }
+
+export type TransactionResultStatus = 'success' | 'pending' | 'error' | 'info';
+
+export interface TransactionResultAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface TransactionResultConfig {
+  status: TransactionResultStatus;
+  /** Explicit accessible text label paired with status color (e.g. "Completed", "Pending", "Failed"). */
+  statusLabel: string;
+  title: string;
+  /** Large tabular hero value shown prominently below the animated icon (e.g. "+RWF 5,000", "10 Yes"). */
+  amount?: string;
+  /** Concise supporting line below title/amount. */
+  subtitle?: string;
+  /** Clean key-value receipt ledger rows (method, fee, updated balance, etc.). */
+  details?: ConfirmDetailRow[];
+  /** Optional copyable reference identifier. */
+  referenceId?: string;
+  referenceLabel?: string;
+  copiedLabel?: string;
+  primaryLabel?: string;
+  onPrimaryAction?: () => void;
+  secondaryAction?: TransactionResultAction;
+}

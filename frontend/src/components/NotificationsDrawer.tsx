@@ -16,6 +16,7 @@ interface NotificationsDrawerProps {
   onMarkRead?: (notificationIds: string[]) => void;
   onOpenSuggestion: (suggestionId: string) => void;
   onOpenMarket?: (marketId: string) => void;
+  onOpenPortfolio?: (tab: 'open' | 'orders' | 'settled') => void;
   onOpenStory?: (clusterId: string) => void;
   onRequestPush?: () => void;
   onToggleAlert?: (alertId: string) => void;
@@ -34,6 +35,7 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
   onMarkRead,
   onOpenSuggestion,
   onOpenMarket,
+  onOpenPortfolio,
   onOpenStory,
   onRequestPush,
   onToggleAlert,
@@ -167,8 +169,19 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
                       if (!n.read && onMarkRead) {
                         onMarkRead([n.id]);
                       }
+                      const text = `${n.title} ${n.body}`.toLowerCase();
+                      const isSettlement =
+                        /(settled|resolved|voided|payout|won|lost|r[eé]gl[eé]|yasojwe|annul[eé])/.test(text);
+                      const isOrderOrFill =
+                        /(order|fill|filled|executed|resting|position|cash\s*out|sold|bought|ordre|ex[eé]cut|itegeko|ibyaguzwe)/.test(text);
+                      const isPendingOrder =
+                        /(resting|open order|limit order|pending order|en attente|bitegereje)/.test(text);
                       if (n.clusterId && onOpenStory) {
                         onOpenStory(n.clusterId);
+                      } else if (isSettlement && onOpenPortfolio) {
+                        onOpenPortfolio('settled');
+                      } else if (isOrderOrFill && onOpenPortfolio) {
+                        onOpenPortfolio(isPendingOrder ? 'orders' : 'open');
                       } else if (n.marketId && onOpenMarket) {
                         onOpenMarket(n.marketId);
                       } else if (n.suggestionId) {

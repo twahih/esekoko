@@ -230,13 +230,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   return (
     <div
-      className="mx-auto w-full max-w-2xl px-0 pb-24 pt-1 sm:px-2 md:pb-12 md:pt-0"
+      className="mx-auto w-full max-w-2xl px-0 pb-28 pt-2 sm:px-2 md:pb-12 md:pt-0"
       data-testid="watch-view"
     >
       <div className="mb-4 border-b border-[var(--line)] pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-[22px] font-extrabold tracking-[-0.025em] text-[var(--text)] sm:text-[26px]">
+            <h1 className="hidden text-[26px] font-extrabold tracking-[-0.025em] text-[var(--text)] md:block">
               {copy.watch}
             </h1>
             {data && data.total_count > 0 && (
@@ -248,7 +248,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
           <button
             type="button"
             onClick={onBackToToday}
-            className="inline-flex min-h-[44px] items-center gap-1.5 text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)]"
+            className="hidden min-h-[44px] items-center gap-1.5 text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)] md:inline-flex"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{copy.backToToday}</span>

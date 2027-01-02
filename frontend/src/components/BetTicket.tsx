@@ -21,7 +21,7 @@ import type {
 } from '../types';
 import { useOptionalBackendBridge } from '../api/ExchangeServicesContext';
 import { CategoryIcon } from './CategoryIcon';
-import { AlertBanner } from './feedback';
+import { AlertBanner, buildOrderResultConfig, useOptionalFeedback } from './feedback';
 import { SportsLogo } from './sports/SportsLogo';
 import { resolveEventForMarket } from '../utils/eventGrouping';
 import { getTicketOutcomeLogo } from '../utils/entityLogos';
@@ -158,7 +158,6 @@ export const BetTicket: React.FC<BetTicketProps> = ({
 
   const [reviewing, setReviewing] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [buyQuoteError, setBuyQuoteError] = useState<string | null>(null);
@@ -178,6 +177,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
   const limitPriceInputRef = useRef<HTMLInputElement>(null);
 
   const bridge = useOptionalBackendBridge();
+  const feedback = useOptionalFeedback();
   const isBackendMode = bridge?.services.core.kind === 'backend';
 
   const pos = getPosition(state, market.id);
@@ -382,7 +382,6 @@ export const BetTicket: React.FC<BetTicketProps> = ({
     setBackendError(null);
     setBuyQuoteError(null);
     setCashoutQuoteError(null);
-    setStatusNotice(null);
   };
 
   useEffect(() => {
@@ -675,23 +674,43 @@ export const BetTicket: React.FC<BetTicketProps> = ({
               maxPrice: buyQuote.maxPrice,
             });
             if (!res.ok) {
-              setBackendError(res.error ?? 'Order rejected by backend');
+              const errMsg = res.error ?? 'Order rejected by backend';
+              setBackendError(errMsg);
+              feedback?.showResult(
+                buildOrderResultConfig({
+                  locale,
+                  action: 'buy',
+                  outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+                  ok: false,
+                  errorMessage: errMsg,
+                })
+              );
               return;
             }
             await Promise.all([bridge.refreshAccount(), bridge.refreshMarkets()]);
             window.dispatchEvent(
               new CustomEvent('esekoko:order-updated', { detail: { marketId: market.id } })
             );
-            const parts: string[] = [];
-            if (res.data && res.data.filled > 0) {
-              parts.push(
-                translate(locale, 'trade.filledNotice', { qty: res.data.filled, side: sideWord })
-              );
+            const resultConfig = buildOrderResultConfig({
+              locale,
+              action: 'buy',
+              outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+              ok: true,
+              filled: res.data?.filled ?? 0,
+              resting: res.data?.resting ?? 0,
+              cancelled: res.data?.cancelled ?? 0,
+              requestedQty: buyQuote.contracts,
+              totalSpent: res.data?.totalSpent ?? parsedAmount,
+              totalFees: res.data?.totalFees ?? 0,
+              referenceId: res.data?.orderId,
+            });
+            if (feedback) {
+              feedback.showResult(resultConfig);
+            } else {
+              bridge.notify(resultConfig.title);
             }
-            if (res.data && res.data.resting > 0) {
-              parts.push(translate(locale, 'trade.restingNotice', { qty: res.data.resting }));
-            }
-            bridge.notify(parts.join(' ') || translate(locale, 'trade.confirm'));
             setSubmitted(true);
             setReviewing(false);
             window.setTimeout(() => setSubmitted(false), 1800);
@@ -700,7 +719,18 @@ export const BetTicket: React.FC<BetTicketProps> = ({
           }
           const res = placeOrder(state, market.id, side, buyQuote.maxPrice, buyQuote.contracts, 'ioc');
           if (!res.ok) {
-            setErrorKey(res.error ?? 'state.error');
+            const errKey = res.error ?? 'state.error';
+            setErrorKey(errKey);
+            feedback?.showResult(
+              buildOrderResultConfig({
+                locale,
+                action: 'buy',
+                outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+                ok: false,
+                errorMessage: translate(locale, errKey as never),
+              })
+            );
             return;
           }
           setSubmitted(true);
@@ -724,28 +754,46 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             postOnly: effectivePostOnly,
           });
           if (!res.ok) {
-            setBackendError(res.error ?? 'Order rejected by backend');
+            const errMsg = res.error ?? 'Order rejected by backend';
+            setBackendError(errMsg);
+            feedback?.showResult(
+              buildOrderResultConfig({
+                locale,
+                action: 'buy',
+                outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+                ok: false,
+                isLimit: orderMode === 'limit',
+                errorMessage: errMsg,
+              })
+            );
             return;
           }
           await Promise.all([bridge.refreshAccount(), bridge.refreshMarkets()]);
           window.dispatchEvent(
             new CustomEvent('esekoko:order-updated', { detail: { marketId: market.id } })
           );
-          const parts: string[] = [];
-          if (res.data && res.data.filled > 0) {
-            parts.push(
-              translate(locale, 'trade.filledNotice', { qty: res.data.filled, side: sideWord })
-            );
+          const resultConfig = buildOrderResultConfig({
+            locale,
+            action: 'buy',
+            outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+            ok: true,
+            isLimit: orderMode === 'limit',
+            limitPrice: orderMode === 'limit' ? targetPrice : undefined,
+            filled: res.data?.filled ?? 0,
+            resting: res.data?.resting ?? 0,
+            cancelled: res.data?.cancelled ?? 0,
+            requestedQty: enteredContracts,
+            totalSpent: res.data?.totalSpent ?? 0,
+            totalFees: res.data?.totalFees ?? 0,
+            referenceId: res.data?.orderId,
+          });
+          if (feedback) {
+            feedback.showResult(resultConfig);
+          } else {
+            bridge.notify(resultConfig.title);
           }
-          if (res.data && res.data.resting > 0) {
-            parts.push(translate(locale, 'trade.restingNotice', { qty: res.data.resting }));
-          }
-          if (res.data && res.data.cancelled > 0) {
-            parts.push(`${res.data.cancelled} unfilled cancelled (${effectiveTif.toUpperCase()})`);
-          }
-          const msg = parts.join(' · ') || translate(locale, 'trade.placeLimit');
-          setStatusNotice(msg);
-          bridge.notify(msg);
           setSubmitted(true);
           setReviewing(false);
           window.setTimeout(() => setSubmitted(false), 1800);
@@ -761,14 +809,21 @@ export const BetTicket: React.FC<BetTicketProps> = ({
           effectiveTif === 'fok' ? 'ioc' : effectiveTif
         );
         if (!res.ok) {
-          setErrorKey(res.error ?? 'state.error');
+          const errKey = res.error ?? 'state.error';
+          setErrorKey(errKey);
+          feedback?.showResult(
+            buildOrderResultConfig({
+              locale,
+              action: 'buy',
+              outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+              ok: false,
+              isLimit: orderMode === 'limit',
+              errorMessage: translate(locale, errKey as never),
+            })
+          );
           return;
         }
-        setStatusNotice(
-          res.filled > 0
-            ? `Filled ${res.filled} ${sideWord}${res.resting > 0 ? ` · ${res.resting} resting` : ''}`
-            : `Resting ${res.resting} ${sideWord} @ ${targetPrice} RWF`
-        );
         setSubmitted(true);
         setReviewing(false);
         window.setTimeout(() => setSubmitted(false), 1800);
@@ -791,19 +846,48 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             postOnly: expiration === 'gtc' ? postOnly : false,
           });
           if (!res.ok) {
-            setBackendError(res.error ?? 'Limit sell rejected');
+            const errMsg = res.error ?? 'Limit sell rejected';
+            setBackendError(errMsg);
+            feedback?.showResult(
+              buildOrderResultConfig({
+                locale,
+                action: 'sell',
+                outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+                ok: false,
+                isLimit: true,
+                errorMessage: errMsg,
+              })
+            );
             return;
           }
           await Promise.all([bridge.refreshAccount(), bridge.refreshMarkets()]);
           window.dispatchEvent(
             new CustomEvent('esekoko:order-updated', { detail: { marketId: market.id } })
           );
-          const msg =
-            res.data && res.data.filled > 0
-              ? `Sold ${res.data.filled} ${sideWord}${res.data.resting > 0 ? ` · ${res.data.resting} resting @ ${limitPrice} RWF` : ''}`
-              : `Sell limit resting: ${sellTargetQty} ${sideWord} @ ${limitPrice} RWF`;
-          setStatusNotice(msg);
-          bridge.notify(msg);
+          const resultConfig = buildOrderResultConfig({
+            locale,
+            action: 'sell',
+            outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+            ok: true,
+            isLimit: true,
+            limitPrice,
+            filled: res.data?.filled ?? 0,
+            resting: res.data?.resting ?? 0,
+            cancelled: res.data?.cancelled ?? 0,
+            requestedQty: sellTargetQty,
+            netReceived: res.data
+              ? Math.max(0, res.data.nettedAmount - res.data.totalSpent - res.data.totalFees)
+              : undefined,
+            totalFees: res.data?.totalFees ?? 0,
+            referenceId: res.data?.orderId,
+          });
+          if (feedback) {
+            feedback.showResult(resultConfig);
+          } else {
+            bridge.notify(resultConfig.title);
+          }
           setSubmitted(true);
           setReviewing(false);
           window.setTimeout(() => setSubmitted(false), 1800);
@@ -812,14 +896,47 @@ export const BetTicket: React.FC<BetTicketProps> = ({
         }
         const res = placeOrder(state, market.id, contraSide, contraPrice, sellTargetQty, 'gtc');
         if (!res.ok) {
-          setErrorKey(res.error ?? 'state.error');
+          const errKey = res.error ?? 'state.error';
+          setErrorKey(errKey);
+          feedback?.showResult(
+            buildOrderResultConfig({
+              locale,
+              action: 'sell',
+              outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+              ok: false,
+              isLimit: true,
+              errorMessage: translate(locale, errKey as never),
+            })
+          );
           return;
         }
-        setStatusNotice(`Sell limit placed: ${sellTargetQty} ${sideWord} @ ${limitPrice} RWF`);
         setSubmitted(true);
         setReviewing(false);
         window.setTimeout(() => setSubmitted(false), 1800);
-        onTrade(res, side, true);
+        if (feedback) {
+          feedback.showResult(
+            buildOrderResultConfig({
+              locale,
+              action: 'sell',
+              outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+              ok: true,
+              isLimit: true,
+              limitPrice,
+              filled: res.filled,
+              resting: res.resting,
+              cancelled: res.cancelled,
+              requestedQty: sellTargetQty,
+              netReceived: Math.max(0, res.nettedAmount - res.totalSpent - res.totalFees),
+              totalFees: res.totalFees,
+              availableBalance: getAvailableCash(res.state),
+              referenceId: res.orderId,
+            })
+          );
+        } else {
+          onTrade(res, side, true);
+        }
         if (onClose) onClose();
         return;
       }
@@ -831,7 +948,18 @@ export const BetTicket: React.FC<BetTicketProps> = ({
           qty: sellTargetQty,
         });
         if (!res.ok) {
-          setBackendError(res.error ?? 'Cash-out rejected by backend');
+          const errMsg = res.error ?? 'Cash-out rejected by backend';
+          setBackendError(errMsg);
+          feedback?.showResult(
+            buildOrderResultConfig({
+              locale,
+              action: 'sell',
+              outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+              ok: false,
+              errorMessage: errMsg,
+            })
+          );
           return;
         }
         await Promise.all([bridge.refreshAccount(), bridge.refreshMarkets()]);
@@ -839,13 +967,26 @@ export const BetTicket: React.FC<BetTicketProps> = ({
           new CustomEvent('esekoko:order-updated', { detail: { marketId: market.id } })
         );
         const qtyFilled = res.data?.filled ?? cashoutQuote.contracts;
-        bridge.notify(
-          translate(locale, 'trade.cashOutSuccess', {
-            qty: qtyFilled,
-            side: sideWord,
-            amount: formatMoney(cashoutQuote.receive, locale),
-          })
-        );
+        const netReceived = res.data
+          ? Math.max(0, res.data.nettedAmount - res.data.totalSpent - res.data.totalFees)
+          : cashoutQuote.receive;
+        const resultConfig = buildOrderResultConfig({
+          locale,
+          action: 'sell',
+          outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+          ok: true,
+          filled: qtyFilled,
+          requestedQty: sellTargetQty,
+          netReceived,
+          totalFees: res.data?.totalFees ?? 0,
+          referenceId: res.data?.orderId,
+        });
+        if (feedback) {
+          feedback.showResult(resultConfig);
+        } else {
+          bridge.notify(resultConfig.title);
+        }
         setSubmitted(true);
         setReviewing(false);
         window.setTimeout(() => setSubmitted(false), 1800);
@@ -854,7 +995,18 @@ export const BetTicket: React.FC<BetTicketProps> = ({
       }
       const res = placeOrder(state, market.id, otherSide(side), 99, cashoutQuote.contracts, 'ioc');
       if (!res.ok) {
-        setErrorKey(res.error ?? 'state.error');
+        const errKey = res.error ?? 'state.error';
+        setErrorKey(errKey);
+        feedback?.showResult(
+          buildOrderResultConfig({
+            locale,
+            action: 'sell',
+            outcomeLabel: sideWord,
+              sideLabel: side === 'yes' ? translate(locale, 'answer.yes') : translate(locale, 'answer.no'),
+            ok: false,
+            errorMessage: translate(locale, errKey as never),
+          })
+        );
         return;
       }
       setSubmitted(true);
@@ -1266,11 +1418,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
           </button>
         )}
 
-        {statusNotice && (
-          <div className="rounded-[8px] bg-[var(--yes-bg)] px-3 py-2 text-xs font-semibold text-[var(--primary)]">
-            {statusNotice}
-          </div>
-        )}
+        {/* Confirmation receipts now open in the centered modal / mobile bottom sheet */}
 
         {/* Upfront Sell empty-position guard */}
         {noPositionToSell ? (

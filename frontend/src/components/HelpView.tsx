@@ -257,23 +257,23 @@ export const HelpView: React.FC<HelpViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[880px] space-y-8 px-4 py-6">
+    <div className="mx-auto max-w-[880px] space-y-6 px-4 pb-28 pt-3 md:space-y-8 md:py-6">
       <div className="space-y-3">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--text)]"
+          className="hidden items-center gap-1.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--text)] md:inline-flex"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>{copy.back}</span>
         </button>
         <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-[var(--field)] text-[var(--primary)]">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[12px] bg-[var(--field)] text-[var(--primary)]">
             <HelpCircle className="h-5 w-5" />
           </span>
           <div>
-            <h1 className="heading-tight text-2xl text-[var(--text)]">{copy.title}</h1>
-            <p className="text-xs text-[var(--muted)]">{copy.subtitle}</p>
+            <h1 className="hidden heading-tight text-2xl text-[var(--text)] md:block">{copy.title}</h1>
+            <p className="text-xs leading-relaxed text-[var(--muted)]">{copy.subtitle}</p>
           </div>
         </div>
       </div>

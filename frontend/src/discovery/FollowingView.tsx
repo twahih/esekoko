@@ -266,14 +266,14 @@ export const FollowingView: React.FC<FollowingViewProps> = ({
 
   return (
     <div
-      className="mx-auto w-full max-w-3xl overflow-x-clip px-0 pb-24 pt-1 sm:px-2 md:pb-12 md:pt-0"
+      className="mx-auto w-full max-w-3xl overflow-x-clip px-0 pb-28 pt-2 sm:px-2 md:pb-12 md:pt-0"
       data-testid="following-view"
     >
       {/* Header with Following / Saved sub-tabs */}
       <div className="mb-4 border-b border-[var(--line)] pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <h1 className="text-[22px] font-extrabold tracking-[-0.025em] text-[var(--text)] sm:text-[26px]">
+            <h1 className="hidden text-[26px] font-extrabold tracking-[-0.025em] text-[var(--text)] md:block">
               {activeTab === 'saved' ? copy.savedTab : copy.following}
             </h1>
             {activeTab === 'following' && (

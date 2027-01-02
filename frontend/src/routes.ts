@@ -22,6 +22,9 @@ export function parsePublicRoute(pathname: string, search = ''): ParsedPublicRou
 
   if (clean === '/') {
     const cat = params.get('cat')?.trim();
+    if (cat === 'Watchlist') {
+      return { route: { view: 'watchlist' } };
+    }
     return {
       route: { view: 'home' },
       ...(cat ? { category: cat } : {}),
@@ -31,7 +34,11 @@ export function parsePublicRoute(pathname: string, search = ''): ParsedPublicRou
   const head = parts[0];
   const second = parts[1] ? decodeURIComponent(parts[1]) : undefined;
 
-  if (head === 'today') {
+  if (head === 'watchlist') {
+    return { route: { view: 'watchlist' } };
+  }
+
+  if (head === 'news' || head === 'today') {
     const rawTab = params.get('tab');
     const tab =
       rawTab === 'latest' || rawTab === 'following' || rawTab === 'for_you'
@@ -147,7 +154,7 @@ export function parsePublicRoute(pathname: string, search = ''): ParsedPublicRou
 export function buildPublicPath(route: ActiveRoute, selectedCategory?: string): string {
   switch (route.view) {
     case 'home': {
-      if (selectedCategory && selectedCategory !== 'All') {
+      if (selectedCategory && selectedCategory !== 'All' && selectedCategory !== 'Watchlist') {
         return `/?cat=${encodeURIComponent(selectedCategory)}`;
       }
       return '/';
@@ -155,9 +162,11 @@ export function buildPublicPath(route: ActiveRoute, selectedCategory?: string): 
     case 'today': {
       const qs = new URLSearchParams();
       if (route.tab && route.tab !== 'for_you') qs.set('tab', route.tab);
-      if (selectedCategory && selectedCategory !== 'All') qs.set('cat', selectedCategory);
+      if (selectedCategory && selectedCategory !== 'All' && selectedCategory !== 'Watchlist') {
+        qs.set('cat', selectedCategory);
+      }
       const query = qs.toString();
-      return `/today${query ? `?${query}` : ''}`;
+      return `/news${query ? `?${query}` : ''}`;
     }
     case 'story':
       return `/story/${encodeURIComponent(route.storyId)}`;
@@ -187,6 +196,8 @@ export function buildPublicPath(route: ActiveRoute, selectedCategory?: string): 
       return '/portfolio';
     case 'wallet':
       return '/wallet';
+    case 'watchlist':
+      return '/watchlist';
     case 'account':
       return '/account';
     case 'suggestions': {

@@ -148,7 +148,7 @@ export function GuidedDestructiveDialog({
       ? {
           title: 'Retract Live Story',
           description:
-            'This removes the story immediately from Today, Following, Watch, and Search. All source evidence and revision history stay archived, and you can restore or republish later.',
+            'This removes the story immediately from News, Following, Watch, and Search. All source evidence and revision history stay archived, and you can restore or republish later.',
           confirmLabel: 'Confirm Retraction',
           placeholder: 'Explain why this story is being retracted…',
         }

@@ -123,8 +123,7 @@ describe('Portfolio & Wallet maturity audit', () => {
     // Positions = 10 * 60 = RWF 600; reserved = 20 * 46 = RWF 920; available = 90000 - 920 = RWF 89,080; total equity = RWF 90,600
     expect(htmlOpen).toContain('RWF 90,600');
     expect(htmlOpen).toContain('RWF 600');
-    expect(htmlOpen).toContain('Open orders');
-    expect(htmlOpen.includes('<select')).toBe(false);
+    expect(htmlOpen).toContain('Pending');
 
     const htmlOrders = renderToStaticMarkup(
       <PortfolioView
@@ -152,11 +151,11 @@ describe('Portfolio & Wallet maturity audit', () => {
         onBrowseMarkets={() => {}}
       />
     );
-    expect(htmlActivity).toContain('Export CSV');
-    expect(htmlActivity).toContain('RWF 50,000');
+    expect(htmlActivity).toContain('data-testid="open-activity-button"');
+    expect(htmlActivity).toContain('RWF 89,080');
   });
 
-  it('PortfolioView disables cash-out when all contracts are locked in orders or market has closed', () => {
+  it('PortfolioView replaces Buy/Sell with Awaiting result when a market is closed to trading', () => {
     const base = createInitialState();
     const openMarket = {
       ...base.markets[0],
@@ -209,9 +208,9 @@ describe('Portfolio & Wallet maturity audit', () => {
         onBrowseMarkets={() => {}}
       />
     );
-    expect(html).toContain('0 ready to sell');
-    expect(html).toContain('Locked in orders');
-    expect(html).toContain('disabled=""');
+    expect(html).toContain('Awaiting result');
+    expect(html).toContain('Reserved');
+    expect(html.includes('data-testid="position-row-72-yes"')).toBe(true);
   });
 
   it('WalletView renders 4-pillar cash overview, unified transfer history with real rails, and custom Bank popover', () => {

@@ -362,7 +362,7 @@ export function getPredictionCopy(locale: Locale) {
 export function getDiscoveryCopy(locale: Locale) {
   if (locale === 'fr') {
     return {
-      today: "Aujourd'hui",
+      today: 'Actus',
       markets: 'Marchés',
       watch: 'Regarder',
       following: 'Abonnements',
@@ -372,7 +372,7 @@ export function getDiscoveryCopy(locale: Locale) {
       caughtUpTitle: 'Vous êtes à jour',
       caughtUpBody: (count: number) =>
         `Vous avez regardé les ${count} vidéos sélectionnées d'aujourd'hui.`,
-      backToToday: "Retour à Aujourd'hui",
+      backToToday: 'Retour aux Actus',
       replayWatch: 'Revoir la sélection',
       openStory: 'Lire l’article',
       readSource: 'Lire la source',
@@ -445,7 +445,7 @@ export function getDiscoveryCopy(locale: Locale) {
   }
   if (locale === 'rw') {
     return {
-      today: 'Uyu munsi',
+      today: 'Amakuru',
       markets: 'Amasoko',
       watch: 'Reba',
       following: 'Ibyo ukurikira',
@@ -455,7 +455,7 @@ export function getDiscoveryCopy(locale: Locale) {
       caughtUpTitle: 'Wamaze kubireba byose',
       caughtUpBody: (count: number) =>
         `Warebye amashusho ${count} yatoranyijwe uyu munsi.`,
-      backToToday: 'Subira kuri Uyu munsi',
+      backToToday: 'Subira ku Makuru',
       replayWatch: 'Ongera urebe',
       openStory: 'Soma inkuru',
       readSource: 'Soma isoko',
@@ -527,7 +527,7 @@ export function getDiscoveryCopy(locale: Locale) {
     };
   }
   return {
-    today: 'Today',
+    today: 'News',
     markets: 'Markets',
     watch: 'Watch',
     following: 'Following',
@@ -537,7 +537,7 @@ export function getDiscoveryCopy(locale: Locale) {
     caughtUpTitle: "You're all caught up",
     caughtUpBody: (count: number) =>
       `You finished today's ${count} curated clip${count === 1 ? '' : 's'}.`,
-    backToToday: 'Back to Today',
+    backToToday: 'Back to News',
     replayWatch: 'Replay Watchlist',
     openStory: 'Open Story',
     readSource: 'Read source',

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Bell, Compass, Menu, Search, Wallet } from 'lucide-react';
-import { getDiscoveryCopy } from '../../discovery/predictionMath';
+import { ArrowLeft, Bell, Menu, Search, Wallet } from 'lucide-react';
 import { formatMoney, translate, type Locale } from '../../i18n';
 import { useScrollChrome } from './MobileScrollChrome';
 
@@ -14,17 +13,19 @@ export interface MobileCategoryStripItem {
 export interface MobileAppHeaderProps {
   logoSrc: string;
   signedIn: boolean;
+  userInitials?: string;
   unreadCount: number;
   locale: Locale;
-  surface?: 'discover' | 'markets' | 'other';
   sectionLabel?: string;
+  alwaysShowSectionLabel?: boolean;
+  showBack?: boolean;
+  onBack?: () => void;
+  showWalletChip?: boolean;
   showCategoryStrip?: boolean;
   categoryItems?: MobileCategoryStripItem[];
   totalCash?: number;
   onOpenMenu: () => void;
   onLogoClick: () => void;
-  onOpenToday?: () => void;
-  onOpenMarkets?: () => void;
   onOpenWallet?: () => void;
   onOpenSearch?: () => void;
   onOpenNotifications: () => void;
@@ -32,24 +33,27 @@ export interface MobileAppHeaderProps {
 }
 
 /**
- * Compact scroll-aware mobile header (<768px):
- * Row 1 (48px): Account menu | esekoko wordmark (+ section hint on scroll) | Surface switch (+ Search on Markets) + Bell
- * Row 2 (38px, collapses cleanly on scroll down): Single non-duplicated horizontal category filter strip
+ * Compact mobile app bar (<768px):
+ * - Root tabs: [Account avatar] [esekoko (+ section title)] ... [Wallet chip] [Search] [Bell]
+ * - Secondary / pushed pages: [← Back] [Page title] ... [Search] [Bell]
+ * - Optional Row 2 (36px, collapses cleanly on scroll down): category strip
  */
 export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
   logoSrc,
   signedIn,
+  userInitials,
   unreadCount,
   locale,
-  surface = 'discover',
   sectionLabel,
+  alwaysShowSectionLabel = false,
+  showBack = false,
+  onBack,
+  showWalletChip = true,
   showCategoryStrip = false,
   categoryItems = [],
   totalCash = 0,
   onOpenMenu,
   onLogoClick,
-  onOpenToday: _onOpenToday,
-  onOpenMarkets,
   onOpenWallet,
   onOpenSearch,
   onOpenNotifications,
@@ -58,7 +62,6 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
   const { chromeVisible, scrollY, focusedDetailCount } = useScrollChrome();
   const stripRef = useRef<HTMLDivElement | null>(null);
   const activeKey = categoryItems.find((c) => c.active)?.key;
-  const copy = getDiscoveryCopy(locale);
 
   useEffect(() => {
     if (!stripRef.current || !activeKey) return;
@@ -79,81 +82,96 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
       : locale === 'rw'
         ? 'Amafaranga yose'
         : 'Total cash';
+  const backLabel = translate(locale, 'nav.back');
+
+  const displaySectionTitle = Boolean(
+    signedIn && sectionLabel && (showBack || alwaysShowSectionLabel || isScrolled)
+  );
 
   return (
     <header
       className="glass-bar sticky top-0 z-30 overflow-x-clip border-b border-[var(--line)] pt-safe md:hidden"
       data-testid="mobile-app-header"
     >
-      {/* Row 1: Compact 48px bar (tap wordmark/title to jump back to top) */}
-      <div className="flex h-12 items-center justify-between gap-2 px-2.5">
+      {/* Row 1: Compact 48px bar */}
+      <div className="flex h-12 items-center justify-between gap-2 px-2">
         <div className="flex min-w-0 items-center gap-1">
-          {signedIn && (
-            <button
-              type="button"
-              onClick={onOpenMenu}
-              aria-label="Open account menu"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text)] transition-colors active:bg-[var(--field)]"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onLogoClick}
-            aria-label={sectionLabel ? `esekoko ${sectionLabel}` : 'esekoko'}
-            className="flex min-h-[44px] min-w-0 items-center gap-2 px-1 text-left"
-          >
-            <img src={logoSrc} alt="esekoko" className="h-[19px] w-auto shrink-0" />
-            {signedIn && sectionLabel && isScrolled && (
-              <span className="truncate border-l border-[var(--line)] pl-2 text-xs font-extrabold tracking-[-0.01em] text-[var(--text)]">
-                {sectionLabel}
-              </span>
-            )}
-          </button>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {signedIn ? (
+          {signedIn && showBack && onBack ? (
             <>
-              {surface === 'discover' && onOpenMarkets && (
+              <button
+                type="button"
+                onClick={onBack}
+                data-testid="mobile-header-back"
+                aria-label={backLabel}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text)] transition-colors active:bg-[var(--field)]"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <span className="min-w-0 truncate pr-2 text-[16px] font-extrabold tracking-[-0.02em] text-[var(--text)]">
+                {sectionLabel || 'esekoko'}
+              </span>
+            </>
+          ) : (
+            <>
+              {signedIn && (
                 <button
                   type="button"
-                  onClick={onOpenMarkets}
-                  data-testid="header-switch-markets"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--field)] px-3 text-xs font-bold text-[var(--text)] transition-transform active:scale-95"
+                  onClick={onOpenMenu}
+                  aria-label="Open account menu"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--text)] transition-colors active:bg-[var(--field)]"
                 >
-                  <Compass className="h-3.5 w-3.5 text-[var(--primary)]" />
-                  <span>{copy.markets}</span>
+                  {userInitials ? (
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--line)] bg-[var(--field)] text-[11px] font-extrabold tracking-tight text-[var(--text)]">
+                      {userInitials}
+                    </span>
+                  ) : (
+                    <Menu className="h-5 w-5" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onLogoClick}
+                aria-label={sectionLabel ? `esekoko ${sectionLabel}` : 'esekoko'}
+                className="flex min-h-[44px] min-w-0 items-center gap-2 px-1 text-left"
+              >
+                <img src={logoSrc} alt="esekoko" className="h-[19px] w-auto shrink-0" />
+                {displaySectionTitle && (
+                  <span className="truncate border-l border-[var(--line)] pl-2 text-xs font-extrabold tracking-[-0.01em] text-[var(--text)]">
+                    {sectionLabel}
+                  </span>
+                )}
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          {signedIn ? (
+            <>
+              {showWalletChip && onOpenWallet && (
+                <button
+                  type="button"
+                  onClick={onOpenWallet}
+                  data-testid="header-total-cash"
+                  aria-label={`${totalCashLabel}: ${formatMoney(totalCash, locale)}`}
+                  className="mr-0.5 inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--field)] px-2.5 text-xs font-extrabold proportional-nums text-[var(--text)] transition-transform active:scale-95"
+                >
+                  <Wallet className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]" />
+                  <span>{formatMoney(totalCash, locale)}</span>
                 </button>
               )}
 
-              {surface === 'markets' && (
-                <>
-                  {onOpenWallet && (
-                    <button
-                      type="button"
-                      onClick={onOpenWallet}
-                      data-testid="header-total-cash"
-                      aria-label={`${totalCashLabel}: ${formatMoney(totalCash, locale)}`}
-                      className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--line)] bg-[var(--field)] px-3 text-xs font-extrabold tabular-nums text-[var(--text)] transition-transform active:scale-95"
-                    >
-                      <Wallet className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]" />
-                      <span>{formatMoney(totalCash, locale)}</span>
-                    </button>
-                  )}
-                  {onOpenSearch && (
-                    <button
-                      type="button"
-                      onClick={onOpenSearch}
-                      aria-label={searchLabel}
-                      data-testid="header-search-markets"
-                      className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--text)] transition-colors active:bg-[var(--field)]"
-                    >
-                      <Search className="h-[19px] w-[19px]" />
-                    </button>
-                  )}
-                </>
+              {onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  aria-label={searchLabel}
+                  data-testid="header-search-markets"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--text)] transition-colors active:bg-[var(--field)]"
+                >
+                  <Search className="h-[19px] w-[19px]" />
+                </button>
               )}
 
               <button
@@ -182,18 +200,18 @@ export const MobileAppHeader: React.FC<MobileAppHeaderProps> = ({
         </div>
       </div>
 
-      {/* Row 2: Collapsible contextual category strip (never duplicated below) */}
+      {/* Row 2: Collapsible contextual category strip */}
       {signedIn && showCategoryStrip && categoryItems.length > 0 && (
         <div
           data-swipe-ignore="true"
           className={`overflow-hidden transition-[max-height,opacity] duration-200 ease-out ${
-            chromeVisible ? 'max-h-[40px] opacity-100' : 'max-h-0 opacity-0'
+            chromeVisible ? 'max-h-[38px] opacity-100' : 'max-h-0 opacity-0'
           }`}
           aria-hidden={!chromeVisible}
         >
           <div
             ref={stripRef}
-            className="flex h-[38px] items-stretch gap-5 overflow-x-auto px-4 no-scrollbar"
+            className="no-scrollbar flex h-[36px] items-stretch gap-5 overflow-x-auto px-4"
           >
             {categoryItems.map((item) => (
               <button

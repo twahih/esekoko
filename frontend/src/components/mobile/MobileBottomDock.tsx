@@ -1,14 +1,10 @@
 import React from 'react';
 import {
-  Bookmark,
   Briefcase,
   Compass,
   Ellipsis,
   Newspaper,
-  PlayCircle,
-  Plus,
-  Radio,
-  Search,
+  Wallet,
 } from 'lucide-react';
 import { getDiscoveryCopy } from '../../discovery/predictionMath';
 import type { Locale } from '../../i18n';
@@ -17,49 +13,36 @@ import { useScrollChrome } from './MobileScrollChrome';
 
 export interface MobileBottomDockProps {
   route: ActiveRoute;
-  surface: 'discover' | 'markets';
   locale: Locale;
-  isLiveActive?: boolean;
   liveEventCount?: number;
+  openPositionsCount?: number;
   moreOpen?: boolean;
-  searchOpen?: boolean;
   hidden?: boolean;
   onExplore: () => void;
-  onLive: () => void;
-  onDeposit: () => void;
-  onPortfolio: () => void;
   onToday: () => void;
-  onFollowing: () => void;
-  onWatch: () => void;
-  onSearch: () => void;
+  onPortfolio: () => void;
+  onWallet: () => void;
   onMore: () => void;
 }
 
 /**
- * Anchored 5-slot primary mobile navigation dock (<768px):
- * Preserves the exact 5-column raised-center structure while context-switching
- * its destinations between Markets and Discover, always keeping More in slot 5.
+ * Consistent 5-tab mobile navigation bar (<768px):
+ * News | Explore | Positions | Wallet | More
  *
- * - Markets:  Explore | Live | + Deposit | Portfolio | More
- * - Discover: Today   | Following | Search | Watch | More
+ * Keeps core destinations accessible from every primary and secondary page
+ * without mutating the dock or clipping content with oversized raised buttons.
  */
 export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   route,
-  surface,
   locale,
-  isLiveActive = false,
   liveEventCount = 0,
+  openPositionsCount = 0,
   moreOpen = false,
-  searchOpen = false,
   hidden = false,
   onExplore,
-  onLive,
-  onDeposit,
-  onPortfolio,
   onToday,
-  onFollowing,
-  onWatch,
-  onSearch,
+  onPortfolio,
+  onWallet,
   onMore,
 }) => {
   const { focusedDetailCount, inputFocused, keyboardInset } = useScrollChrome();
@@ -68,179 +51,119 @@ export const MobileBottomDock: React.FC<MobileBottomDockProps> = ({
   const copy = getDiscoveryCopy(locale);
 
   const exploreLabel =
-    locale === 'fr' ? 'Explorer' : locale === 'rw' ? 'Shakisha' : 'Explore';
-  const liveLabel =
-    locale === 'fr' ? 'En direct' : locale === 'rw' ? 'Biriho' : 'Live';
-  const portfolioLabel =
-    locale === 'fr' ? 'Positions' : locale === 'rw' ? 'Imyanya' : 'Portfolio';
-  const followingShort =
-    locale === 'fr' ? 'Suivis' : locale === 'rw' ? 'Ibyawe' : copy.following;
-  const searchLabel =
-    locale === 'fr' ? 'Chercher' : locale === 'rw' ? 'Shakisha' : 'Search';
+    locale === 'fr' ? 'Explorer' : locale === 'rw' ? 'Amasoko' : 'Explore';
+  const positionsLabel =
+    locale === 'fr' ? 'Positions' : locale === 'rw' ? 'Imyanya' : 'Positions';
+  const walletLabel =
+    locale === 'fr' ? 'Portefeuille' : locale === 'rw' ? 'Ikofi' : 'Wallet';
   const moreLabel =
     locale === 'fr' ? 'Plus' : locale === 'rw' ? 'Ibindi' : 'More';
 
-  const isSecondaryMore =
-    moreOpen ||
+  const isSecondaryDestination =
+    route.view === 'watchlist' ||
     route.view === 'social' ||
+    route.view === 'following' ||
+    route.view === 'watch' ||
+    route.view === 'account' ||
     route.view === 'help' ||
     route.view === 'legal' ||
-    route.view === 'account';
+    route.view === 'suggestions';
 
-  const isExploreActive = !isSecondaryMore && !isLiveActive && route.view === 'browse';
-  const isPortfolioActive =
-    !isSecondaryMore && (route.view === 'portfolio' || route.view === 'wallet');
-
+  const isMoreActive = moreOpen || isSecondaryDestination;
+  const isExploreActive =
+    !moreOpen &&
+    (route.view === 'home' ||
+      route.view === 'browse' ||
+      route.view === 'market' ||
+      route.view === 'event');
   const isTodayActive =
-    !isSecondaryMore && !searchOpen && (route.view === 'today' || route.view === 'story');
-  const isFollowingActive = !isSecondaryMore && !searchOpen && route.view === 'following';
-  const isWatchActive = !isSecondaryMore && !searchOpen && route.view === 'watch';
+    !moreOpen && (route.view === 'today' || route.view === 'story');
+  const isPortfolioActive = !moreOpen && route.view === 'portfolio';
+  const isWalletActive = !moreOpen && route.view === 'wallet';
+
+  const tabs = [
+    {
+      id: 'today',
+      testId: 'mobile-dock-today',
+      label: copy.today,
+      active: isTodayActive,
+      Icon: Newspaper,
+      onClick: onToday,
+      badgeDot: false,
+    },
+    {
+      id: 'explore',
+      testId: 'mobile-dock-explore',
+      label: exploreLabel,
+      active: isExploreActive,
+      Icon: Compass,
+      onClick: onExplore,
+      badgeDot: false,
+    },
+    {
+      id: 'portfolio',
+      testId: 'mobile-dock-portfolio',
+      label: positionsLabel,
+      active: isPortfolioActive,
+      Icon: Briefcase,
+      onClick: onPortfolio,
+      badgeDot: openPositionsCount > 0 && !isPortfolioActive,
+    },
+    {
+      id: 'wallet',
+      testId: 'mobile-dock-wallet',
+      label: walletLabel,
+      active: isWalletActive,
+      Icon: Wallet,
+      onClick: onWallet,
+      badgeDot: false,
+    },
+    {
+      id: 'more',
+      testId: 'mobile-dock-more',
+      label: moreLabel,
+      active: isMoreActive,
+      Icon: Ellipsis,
+      onClick: onMore,
+      badgeDot: liveEventCount > 0 && !isMoreActive,
+    },
+  ] as const;
 
   return (
     <nav
       aria-label="Primary"
       data-testid="mobile-bottom-dock"
-      data-dock-surface={surface}
-      className="glass-dock fixed inset-x-0 bottom-0 z-40 border-t border-[var(--line)] pb-[max(6px,env(safe-area-inset-bottom,6px))] md:hidden"
+      className="glass-dock fixed inset-x-0 bottom-0 z-40 border-t border-[var(--line)] pb-[max(4px,env(safe-area-inset-bottom,4px))] md:hidden"
     >
-      <div className="mx-auto grid h-[58px] max-w-[520px] grid-cols-5 items-end px-1">
-        {surface === 'markets' ? (
-          <>
-            {/* 1. Explore */}
-            <button
-              type="button"
-              onClick={onExplore}
-              data-testid="mobile-dock-explore"
-              aria-current={isExploreActive ? 'page' : undefined}
-              className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                isExploreActive ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              <Compass className="h-[20px] w-[20px] shrink-0" strokeWidth={isExploreActive ? 2.3 : 1.9} />
-              <span className="max-w-full truncate leading-none">{exploreLabel}</span>
-            </button>
-
-            {/* 2. Live */}
-            <button
-              type="button"
-              onClick={onLive}
-              data-testid="mobile-dock-live"
-              aria-current={isLiveActive ? 'page' : undefined}
-              className={`relative flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                isLiveActive ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              <span className="relative inline-flex">
-                <Radio className="h-[20px] w-[20px] shrink-0" strokeWidth={isLiveActive ? 2.3 : 1.9} />
-                {liveEventCount > 0 && (
-                  <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-[#EF4444]" />
-                )}
-              </span>
-              <span className="max-w-full truncate leading-none">{liveLabel}</span>
-            </button>
-
-            {/* 3. Center Raised Deposit */}
-            <button
-              type="button"
-              onClick={onDeposit}
-              data-testid="mobile-dock-deposit"
-              className="flex min-h-[56px] min-w-0 flex-col items-center justify-end gap-1 pb-1 text-[10px] font-extrabold text-[var(--primary)]"
-            >
-              <span className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] shadow-lg ring-4 ring-[var(--surface)] transition-transform active:scale-95">
-                <Plus className="h-6 w-6" strokeWidth={2.5} />
-              </span>
-              <span className="max-w-full truncate leading-none">
-                {locale === 'fr' ? 'Dépôt' : locale === 'rw' ? 'Kubitsa' : 'Deposit'}
-              </span>
-            </button>
-
-            {/* 4. Portfolio */}
-            <button
-              type="button"
-              onClick={onPortfolio}
-              data-testid="mobile-dock-portfolio"
-              aria-current={isPortfolioActive ? 'page' : undefined}
-              className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                isPortfolioActive ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              <Briefcase className="h-[20px] w-[20px] shrink-0" strokeWidth={isPortfolioActive ? 2.3 : 1.9} />
-              <span className="max-w-full truncate leading-none">{portfolioLabel}</span>
-            </button>
-          </>
-        ) : (
-          <>
-            {/* 1. Today */}
-            <button
-              type="button"
-              onClick={onToday}
-              data-testid="mobile-dock-today"
-              aria-current={isTodayActive ? 'page' : undefined}
-              className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                isTodayActive ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              <Newspaper className="h-[20px] w-[20px] shrink-0" strokeWidth={isTodayActive ? 2.3 : 1.9} />
-              <span className="max-w-full truncate leading-none">{copy.today}</span>
-            </button>
-
-            {/* 2. Following */}
-            <button
-              type="button"
-              onClick={onFollowing}
-              data-testid="mobile-dock-following"
-              aria-current={isFollowingActive ? 'page' : undefined}
-              className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                isFollowingActive ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              <Bookmark className="h-[20px] w-[20px] shrink-0" strokeWidth={isFollowingActive ? 2.3 : 1.9} />
-              <span className="max-w-full truncate leading-none">{followingShort}</span>
-            </button>
-
-            {/* 3. Center Raised Search */}
-            <button
-              type="button"
-              onClick={onSearch}
-              data-testid="mobile-dock-search"
-              aria-expanded={searchOpen}
-              className="flex min-h-[56px] min-w-0 flex-col items-center justify-end gap-1 pb-1 text-[10px] font-extrabold text-[var(--primary)]"
-            >
-              <span className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--primary)] text-[var(--on-primary)] shadow-lg ring-4 ring-[var(--surface)] transition-transform active:scale-95">
-                <Search className="h-5 w-5" strokeWidth={2.5} />
-              </span>
-              <span className="max-w-full truncate leading-none">{searchLabel}</span>
-            </button>
-
-            {/* 4. Watch */}
-            <button
-              type="button"
-              onClick={onWatch}
-              data-testid="mobile-dock-watch"
-              aria-current={isWatchActive ? 'page' : undefined}
-              className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-                isWatchActive ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-              }`}
-            >
-              <PlayCircle className="h-[20px] w-[20px] shrink-0" strokeWidth={isWatchActive ? 2.3 : 1.9} />
-              <span className="max-w-full truncate leading-none">{copy.watch}</span>
-            </button>
-          </>
-        )}
-
-        {/* 5. More (Always present in exact slot 5 across both surfaces) */}
-        <button
-          type="button"
-          onClick={onMore}
-          data-testid="mobile-dock-more"
-          aria-expanded={moreOpen}
-          className={`flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
-            isSecondaryMore ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
-          }`}
-        >
-          <Ellipsis className="h-[20px] w-[20px] shrink-0" strokeWidth={isSecondaryMore ? 2.4 : 2} />
-          <span className="max-w-full truncate leading-none">{moreLabel}</span>
-        </button>
+      <div className="mx-auto grid h-[56px] max-w-[520px] grid-cols-5 items-center px-1">
+        {tabs.map(({ id, testId, label, active, Icon, onClick, badgeDot }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={onClick}
+            data-testid={testId}
+            aria-current={active ? 'page' : undefined}
+            aria-expanded={id === 'more' ? moreOpen : undefined}
+            className={`relative flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 rounded-[10px] px-1 text-[10px] transition-colors active:bg-[var(--field)]/60 ${
+              active
+                ? 'font-extrabold text-[var(--primary)]'
+                : 'font-semibold text-[var(--muted)]'
+            }`}
+          >
+            <span className="relative inline-flex">
+              <Icon className="h-[20px] w-[20px] shrink-0" strokeWidth={active ? 2.35 : 1.85} />
+              {badgeDot && (
+                <span
+                  aria-hidden="true"
+                  className={`absolute -right-1 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--surface)] ${
+                    id === 'more' ? 'bg-[#EF4444]' : 'bg-[var(--primary)]'
+                  }`}
+                />
+              )}
+            </span>
+            <span className="max-w-full truncate leading-none tracking-[-0.01em]">{label}</span>
+          </button>
+        ))}
       </div>
     </nav>
   );

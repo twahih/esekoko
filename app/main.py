@@ -3715,8 +3715,8 @@ def create_app(settings=None):
                 cost_total = None
                 cost_paid_total = None
             unrealized_pnl = (
-                mark_value - cost_total
-                if (cost_total is not None and mark_value is not None) else None
+                mark_value - cost_paid_total
+                if (cost_paid_total is not None and mark_value is not None) else None
             )
 
             cashout_contracts = cashout["contracts"] if cashout else 0
@@ -3867,6 +3867,16 @@ def create_app(settings=None):
             "WHERE user_id=? AND account='user' AND kind='fee'",
             (uid,),
         ).fetchone()[0]
+        pending_deposits = con.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM payments "
+            "WHERE user_id=? AND direction='deposit' AND status='pending'",
+            (uid,),
+        ).fetchone()[0]
+        pending_withdrawals = con.execute(
+            "SELECT COALESCE(SUM(amount),0) FROM payments "
+            "WHERE user_id=? AND direction='withdrawal' AND status='pending'",
+            (uid,),
+        ).fetchone()[0]
         flow_excl_fees_rows = con.execute(
             "SELECT o.market_id,SUM(l.amount) AS amount FROM ledger l "
             "JOIN orders o ON l.ref='order:' || o.id "
@@ -3963,6 +3973,9 @@ def create_app(settings=None):
             "value": equity,
             "equity": equity,
             "total_deposits": total_deposits,
+            "net_deposits": total_deposits,
+            "pending_deposits": pending_deposits,
+            "pending_withdrawals": pending_withdrawals,
             "equity_change": equity_change,
             "fees_paid": fees_paid,
             "profit_loss": profit_loss,

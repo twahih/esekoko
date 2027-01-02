@@ -374,6 +374,7 @@ export type ActiveRoute =
   | { view: 'suggestions'; tab?: 'explore' | 'submit'; suggestionId?: string }
   | { view: 'portfolio' }
   | { view: 'wallet' }
+  | { view: 'watchlist' }
   | { view: 'account' }
   | { view: 'auth'; mode: 'signin' | 'signup' | 'reset' | 'signout' }
   | { view: 'legal'; page: 'terms' | 'rules' | 'privacy' | 'responsible-play' }

@@ -87,6 +87,9 @@ export interface SocialHubViewProps {
   initialTab?: SocialHubTab;
   initialProfileUserId?: string;
   initialProfileHandle?: string;
+  initialDraft?: string;
+  initialAttachMarketIds?: string[];
+  prepopulateKey?: number;
   onNotify?: (message: string) => void;
   onRequireAuth?: () => void;
   onRequestMarket?: () => void;
@@ -117,6 +120,9 @@ export const SocialHubView: React.FC<SocialHubViewProps> = ({
   initialTab = 'feed',
   initialProfileUserId,
   initialProfileHandle,
+  initialDraft,
+  initialAttachMarketIds,
+  prepopulateKey,
   onNotify,
   onRequireAuth,
   onRequestMarket,
@@ -251,6 +257,20 @@ export const SocialHubView: React.FC<SocialHubViewProps> = ({
       });
     }
   }, [initialProfileHandle, initialProfileUserId, viewerHandle, viewerId]);
+
+  useEffect(() => {
+    if (!prepopulateKey) return;
+    setActiveTab('feed');
+    if (typeof initialDraft === 'string') {
+      setDraft(initialDraft.slice(0, SOCIAL_MAX_POST_LEN));
+    }
+    if (Array.isArray(initialAttachMarketIds)) {
+      setSelectedPosMarketIds(initialAttachMarketIds.slice(0, 4));
+    }
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => composerRef.current?.focus(), 80);
+    }
+  }, [prepopulateKey, initialDraft, initialAttachMarketIds]);
 
   const userPositions: AttachablePositionOption[] = useMemo(() => {
     return state.markets
@@ -592,7 +612,7 @@ export const SocialHubView: React.FC<SocialHubViewProps> = ({
   );
 
   return (
-    <div className="mx-auto w-full max-w-[1260px] px-4 py-6 sm:px-6">
+    <div className="mx-auto w-full max-w-[1260px] px-4 pb-28 pt-3 sm:px-6 md:py-6">
       {/* Mobile tab switcher + quick actions */}
       <div className="mb-4 space-y-2.5 lg:hidden">
         <div className="relative">
@@ -709,13 +729,13 @@ export const SocialHubView: React.FC<SocialHubViewProps> = ({
           {activeTab === 'feed' && (
             <div className="space-y-5">
               <div className="flex items-center justify-between gap-3">
-                <h1 className="heading-tight text-[32px] font-extrabold text-[var(--text)]">
+                <h1 className="hidden heading-tight text-[32px] font-extrabold text-[var(--text)] md:block">
                   Social
                 </h1>
                 <button
                   type="button"
                   onClick={() => openTraderProfile(viewerId, viewerHandle, 'posts')}
-                  className="inline-flex items-center gap-2.5 rounded-full py-1 pl-3 pr-1 text-xs font-extrabold text-[var(--text)] hover:bg-[var(--field)]"
+                  className="ml-auto inline-flex items-center gap-2.5 rounded-full py-1 pl-3 pr-1 text-xs font-extrabold text-[var(--text)] hover:bg-[var(--field)]"
                 >
                   <span>{viewerHandle}</span>
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#F0A342] to-[#B45309] text-[10px] font-extrabold text-white">

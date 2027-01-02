@@ -6,29 +6,42 @@ import {
   ChevronRight,
   Compass,
   FileText,
+  Globe,
   HelpCircle,
+  LogOut,
   MessageSquarePlus,
+  Moon,
   Newspaper,
   PlayCircle,
   Plus,
   Radio,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
+  Sun,
+  UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
 import type { LegalPageKey } from './LegalView';
+import type { DiscoveryViewMode } from './MarketCard';
 import { MobileBottomSheet } from './mobile/MobileBottomSheet';
 import { getDiscoveryCopy } from '../discovery/predictionMath';
-import { translate, type Locale } from '../i18n';
+import { formatMoney, translate, type Locale } from '../i18n';
 import type { ActiveRoute } from '../types';
 
 export interface MoreMenuCallbacks {
-  surface: 'discover' | 'markets';
+  surface?: 'discover' | 'markets';
   locale: Locale;
   liveEventCount: number;
   route: ActiveRoute;
+  userName?: string;
+  userInitials?: string;
+  availableCash?: number;
+  watchlistCount?: number;
+  isDark?: boolean;
+  viewMode?: DiscoveryViewMode;
   onToday: () => void;
   onFollowing: () => void;
   onWatch: () => void;
@@ -40,6 +53,11 @@ export interface MoreMenuCallbacks {
   onSocial: () => void;
   onWatchlist: () => void;
   onWallet: () => void;
+  onAccount?: () => void;
+  onToggleTheme?: () => void;
+  onCycleLocale?: () => void;
+  onToggleViewMode?: () => void;
+  onSignOut?: () => void;
   onSuggest: () => void;
   onOpenHelp: () => void;
   onOpenLegal: (page: LegalPageKey) => void;
@@ -48,8 +66,10 @@ export interface MoreMenuCallbacks {
 interface MoreMenuItem {
   id: string;
   label: string;
+  valueText?: string;
   badge?: string;
   active?: boolean;
+  tone?: 'default' | 'danger';
   Icon: React.ComponentType<{ className?: string }>;
   onSelect: () => void;
 }
@@ -60,8 +80,8 @@ interface MoreMenuSection {
   items: MoreMenuItem[];
 }
 
-function buildMoreSections(cb: MoreMenuCallbacks): MoreMenuSection[] {
-  const { locale, surface, liveEventCount, route } = cb;
+function buildDesktopSections(cb: MoreMenuCallbacks): MoreMenuSection[] {
+  const { locale, liveEventCount, route, watchlistCount } = cb;
   const copy = getDiscoveryCopy(locale);
 
   const searchLabel =
@@ -75,155 +95,372 @@ function buildMoreSections(cb: MoreMenuCallbacks): MoreMenuSection[] {
   const socialDescBadge =
     locale === 'fr' ? 'Communauté' : locale === 'rw' ? 'Abandi' : undefined;
 
-  const switchSection: MoreMenuSection =
-    surface === 'markets'
-      ? {
-          id: 'discover',
-          title: locale === 'fr' ? 'DÉCOUVRIR' : locale === 'rw' ? 'MENYA' : 'DISCOVER',
-          items: [
-            {
-              id: 'more-today',
-              label: copy.today,
-              active: route.view === 'today' || route.view === 'story',
-              Icon: Newspaper,
-              onSelect: cb.onToday,
-            },
-            {
-              id: 'more-following',
-              label: copy.following,
-              active: route.view === 'following',
-              Icon: Bookmark,
-              onSelect: cb.onFollowing,
-            },
-            {
-              id: 'more-watch',
-              label: copy.watch,
-              active: route.view === 'watch',
-              Icon: PlayCircle,
-              onSelect: cb.onWatch,
-            },
-            {
-              id: 'more-search',
-              label: searchLabel,
-              Icon: Search,
-              onSelect: cb.onSearch,
-            },
-          ],
-        }
-      : {
-          id: 'markets',
-          title: locale === 'fr' ? 'MARCHÉS' : locale === 'rw' ? 'AMASOKO' : 'MARKETS',
-          items: [
-            {
-              id: 'more-markets',
-              label: copy.markets,
-              active: route.view === 'home' || route.view === 'browse',
-              Icon: Compass,
-              onSelect: cb.onMarkets,
-            },
-            {
-              id: 'more-live',
-              label: liveLabel,
-              badge: liveEventCount > 0 ? String(liveEventCount) : undefined,
-              Icon: Radio,
-              onSelect: cb.onLive,
-            },
-            {
-              id: 'more-deposit',
-              label: locale === 'fr' ? 'Dépôt' : locale === 'rw' ? 'Kubitsa' : 'Deposit',
-              Icon: Plus,
-              onSelect: cb.onDeposit,
-            },
-            {
-              id: 'more-portfolio',
-              label: translate(locale, 'nav.portfolio'),
-              active: route.view === 'portfolio',
-              Icon: Briefcase,
-              onSelect: cb.onPortfolio,
-            },
-          ],
-        };
+  return [
+    {
+      id: 'discover',
+      title: locale === 'fr' ? 'DÉCOUVRIR' : locale === 'rw' ? 'MENYA' : 'DISCOVER',
+      items: [
+        {
+          id: 'more-markets',
+          label: copy.markets,
+          active: route.view === 'home' || route.view === 'browse',
+          Icon: Compass,
+          onSelect: cb.onMarkets,
+        },
+        {
+          id: 'more-today',
+          label: copy.today,
+          active: route.view === 'today' || route.view === 'story',
+          Icon: Newspaper,
+          onSelect: cb.onToday,
+        },
+        {
+          id: 'more-following',
+          label: copy.following,
+          active: route.view === 'following',
+          Icon: Bookmark,
+          onSelect: cb.onFollowing,
+        },
+        {
+          id: 'more-watch',
+          label: copy.watch,
+          active: route.view === 'watch',
+          Icon: PlayCircle,
+          onSelect: cb.onWatch,
+        },
+        {
+          id: 'more-search',
+          label: searchLabel,
+          Icon: Search,
+          onSelect: cb.onSearch,
+        },
+      ],
+    },
+    {
+      id: 'community',
+      title: locale === 'fr' ? 'COMMUNAUTÉ' : locale === 'rw' ? 'UMURYANGO' : 'COMMUNITY',
+      items: [
+        {
+          id: 'more-social',
+          label: 'Social',
+          badge: socialDescBadge,
+          active: route.view === 'social',
+          Icon: Users,
+          onSelect: cb.onSocial,
+        },
+        {
+          id: 'more-live',
+          label: liveLabel,
+          badge: liveEventCount > 0 ? String(liveEventCount) : undefined,
+          Icon: Radio,
+          onSelect: cb.onLive,
+        },
+        {
+          id: 'more-suggest',
+          label: suggestLabel,
+          active: route.view === 'suggestions',
+          Icon: MessageSquarePlus,
+          onSelect: cb.onSuggest,
+        },
+      ],
+    },
+    {
+      id: 'exchange',
+      title: locale === 'fr' ? 'COMPTE & LISTE' : locale === 'rw' ? 'KONTI' : 'EXCHANGE',
+      items: [
+        {
+          id: 'more-watchlist',
+          label: translate(locale, 'kalshi.watchlist'),
+          valueText: watchlistCount && watchlistCount > 0 ? String(watchlistCount) : undefined,
+          active: route.view === 'watchlist',
+          Icon: Star,
+          onSelect: cb.onWatchlist,
+        },
+        {
+          id: 'more-portfolio',
+          label: translate(locale, 'nav.portfolio'),
+          active: route.view === 'portfolio',
+          Icon: Briefcase,
+          onSelect: cb.onPortfolio,
+        },
+        {
+          id: 'more-wallet',
+          label: translate(locale, 'kalshi.transfersLimits'),
+          active: route.view === 'wallet',
+          Icon: Wallet,
+          onSelect: cb.onWallet,
+        },
+      ],
+    },
+    {
+      id: 'policies',
+      title: locale === 'fr' ? 'RÈGLES & AIDE' : locale === 'rw' ? 'AMATEGEKO' : 'POLICIES & HELP',
+      items: [
+        {
+          id: 'more-rules',
+          label: translate(locale, 'legal.rulesTitle'),
+          active: route.view === 'legal' && route.page === 'rules',
+          Icon: ShieldCheck,
+          onSelect: () => cb.onOpenLegal('rules'),
+        },
+        {
+          id: 'more-responsible',
+          label: translate(locale, 'legal.responsibleTitle'),
+          active: route.view === 'legal' && route.page === 'responsible-play',
+          Icon: ShieldCheck,
+          onSelect: () => cb.onOpenLegal('responsible-play'),
+        },
+        {
+          id: 'more-terms',
+          label: translate(locale, 'legal.termsTitle'),
+          active: route.view === 'legal' && route.page === 'terms',
+          Icon: FileText,
+          onSelect: () => cb.onOpenLegal('terms'),
+        },
+        {
+          id: 'more-privacy',
+          label: translate(locale, 'legal.privacyTitle'),
+          active: route.view === 'legal' && route.page === 'privacy',
+          Icon: FileText,
+          onSelect: () => cb.onOpenLegal('privacy'),
+        },
+        {
+          id: 'more-help',
+          label: helpLabel,
+          active: route.view === 'help',
+          Icon: HelpCircle,
+          onSelect: cb.onOpenHelp,
+        },
+      ],
+    },
+  ];
+}
 
-  const communitySection: MoreMenuSection = {
-    id: 'community',
-    title: locale === 'fr' ? 'COMMUNAUTÉ' : locale === 'rw' ? 'UMURYANGO' : 'COMMUNITY',
-    items: [
-      {
-        id: 'more-social',
-        label: 'Social',
-        badge: socialDescBadge,
-        active: route.view === 'social',
-        Icon: Users,
-        onSelect: cb.onSocial,
-      },
-      {
-        id: 'more-suggest',
-        label: suggestLabel,
-        Icon: MessageSquarePlus,
-        onSelect: cb.onSuggest,
-      },
-    ],
-  };
+function buildMobileSections(cb: MoreMenuCallbacks): MoreMenuSection[] {
+  const { locale, liveEventCount, route, watchlistCount, isDark, viewMode } = cb;
+  const copy = getDiscoveryCopy(locale);
 
-  const accountSection: MoreMenuSection = {
-    id: 'exchange',
-    title: locale === 'fr' ? 'COMPTE & LISTE' : locale === 'rw' ? 'KONTI' : 'EXCHANGE',
-    items: [
-      {
-        id: 'more-watchlist',
-        label: translate(locale, 'kalshi.watchlist'),
-        Icon: Star,
-        onSelect: cb.onWatchlist,
-      },
-      {
-        id: 'more-wallet',
-        label: translate(locale, 'kalshi.transfersLimits'),
-        active: route.view === 'wallet',
-        Icon: Wallet,
-        onSelect: cb.onWallet,
-      },
-    ],
-  };
+  const liveLabel =
+    locale === 'fr' ? 'Sports en direct' : locale === 'rw' ? 'Imikino iri kuba' : 'Live Sports';
+  const suggestLabel =
+    locale === 'fr' ? 'Proposer un marché' : locale === 'rw' ? 'Saba isoko' : 'Request a market';
+  const helpLabel =
+    locale === 'fr' ? "Centre d'aide" : locale === 'rw' ? 'Ubufasha' : 'Help Center';
+  const accountLabel =
+    locale === 'fr'
+      ? 'Compte & vérification'
+      : locale === 'rw'
+        ? 'Konti n’iyemeza'
+        : 'Account & verification';
+  const languageLabel =
+    locale === 'fr' ? 'Langue' : locale === 'rw' ? 'Ururimi' : 'Language';
+  const themeLabel =
+    locale === 'fr' ? 'Apparence' : locale === 'rw' ? 'Imigaragarire' : 'Appearance';
+  const themeValue = isDark
+    ? locale === 'fr'
+      ? 'Sombre'
+      : locale === 'rw'
+        ? 'Umwijima'
+        : 'Dark'
+    : locale === 'fr'
+      ? 'Clair'
+      : locale === 'rw'
+        ? 'Urumuri'
+        : 'Light';
+  const modeLabel =
+    locale === 'fr' ? 'Mode' : locale === 'rw' ? 'Uburyo' : 'Trade mode';
+  const modeValue =
+    viewMode === 'trader'
+      ? locale === 'fr'
+        ? 'Trader Pro'
+        : locale === 'rw'
+          ? 'Umucuruzi'
+          : 'Pro Trader'
+      : locale === 'fr'
+        ? 'Simple'
+        : locale === 'rw'
+          ? 'Byoroshye'
+          : 'Simple';
+  const signOutLabel =
+    locale === 'fr' ? 'Déconnexion' : locale === 'rw' ? 'Sohoka' : 'Sign out';
 
-  const policiesSection: MoreMenuSection = {
-    id: 'policies',
-    title: locale === 'fr' ? 'RÈGLES & AIDE' : locale === 'rw' ? 'AMATEGEKO' : 'POLICIES & HELP',
-    items: [
-      {
-        id: 'more-rules',
-        label: translate(locale, 'legal.rulesTitle'),
-        Icon: ShieldCheck,
-        onSelect: () => cb.onOpenLegal('rules'),
-      },
-      {
-        id: 'more-responsible',
-        label: translate(locale, 'legal.responsibleTitle'),
-        Icon: ShieldCheck,
-        onSelect: () => cb.onOpenLegal('responsible-play'),
-      },
-      {
-        id: 'more-terms',
-        label: translate(locale, 'legal.termsTitle'),
-        Icon: FileText,
-        onSelect: () => cb.onOpenLegal('terms'),
-      },
-      {
-        id: 'more-privacy',
-        label: translate(locale, 'legal.privacyTitle'),
-        Icon: FileText,
-        onSelect: () => cb.onOpenLegal('privacy'),
-      },
-      {
-        id: 'more-help',
-        label: helpLabel,
-        active: route.view === 'help',
-        Icon: HelpCircle,
-        onSelect: cb.onOpenHelp,
-      },
-    ],
-  };
+  const discoverItems: MoreMenuItem[] = [
+    {
+      id: 'more-live',
+      label: liveLabel,
+      badge: liveEventCount > 0 ? String(liveEventCount) : undefined,
+      Icon: Radio,
+      onSelect: cb.onLive,
+    },
+    {
+      id: 'more-social',
+      label: 'Social',
+      active: route.view === 'social',
+      Icon: Users,
+      onSelect: cb.onSocial,
+    },
+    {
+      id: 'more-following',
+      label: copy.following,
+      active: route.view === 'following',
+      Icon: Bookmark,
+      onSelect: cb.onFollowing,
+    },
+    {
+      id: 'more-watch',
+      label: copy.watch,
+      active: route.view === 'watch',
+      Icon: PlayCircle,
+      onSelect: cb.onWatch,
+    },
+    {
+      id: 'more-suggest',
+      label: suggestLabel,
+      active: route.view === 'suggestions',
+      Icon: MessageSquarePlus,
+      onSelect: cb.onSuggest,
+    },
+  ];
 
-  return [switchSection, communitySection, accountSection, policiesSection];
+  const accountItems: MoreMenuItem[] = [
+    {
+      id: 'more-watchlist',
+      label: translate(locale, 'kalshi.watchlist'),
+      valueText: watchlistCount && watchlistCount > 0 ? String(watchlistCount) : undefined,
+      active: route.view === 'watchlist',
+      Icon: Star,
+      onSelect: cb.onWatchlist,
+    },
+    {
+      id: 'more-wallet',
+      label: translate(locale, 'kalshi.transfersLimits'),
+      active: route.view === 'wallet',
+      Icon: Wallet,
+      onSelect: cb.onWallet,
+    },
+  ];
+
+  if (cb.onAccount) {
+    accountItems.push({
+      id: 'more-account',
+      label: accountLabel,
+      active: route.view === 'account',
+      Icon: UserCheck,
+      onSelect: cb.onAccount,
+    });
+  }
+
+  if (cb.onToggleViewMode) {
+    accountItems.push({
+      id: 'more-view-mode',
+      label: modeLabel,
+      valueText: modeValue,
+      Icon: SlidersHorizontal,
+      onSelect: cb.onToggleViewMode,
+    });
+  }
+
+  if (cb.onCycleLocale) {
+    accountItems.push({
+      id: 'more-locale',
+      label: languageLabel,
+      valueText: locale.toUpperCase(),
+      Icon: Globe,
+      onSelect: cb.onCycleLocale,
+    });
+  }
+
+  if (cb.onToggleTheme) {
+    accountItems.push({
+      id: 'more-theme',
+      label: themeLabel,
+      valueText: themeValue,
+      Icon: isDark ? Moon : Sun,
+      onSelect: cb.onToggleTheme,
+    });
+  }
+
+  const sections: MoreMenuSection[] = [
+    {
+      id: 'discover',
+      title:
+        locale === 'fr'
+          ? 'DÉCOUVRIR & COMMUNAUTÉ'
+          : locale === 'rw'
+            ? 'MENYA N’UMURYANGO'
+            : 'DISCOVER & COMMUNITY',
+      items: discoverItems,
+    },
+    {
+      id: 'account',
+      title:
+        locale === 'fr'
+          ? 'COMPTE & PRÉFÉRENCES'
+          : locale === 'rw'
+            ? 'KONTI N’IGENAMITERERE'
+            : 'ACCOUNT & PREFERENCES',
+      items: accountItems,
+    },
+    {
+      id: 'policies',
+      title: locale === 'fr' ? 'RÈGLES & AIDE' : locale === 'rw' ? 'AMATEGEKO' : 'RULES & HELP',
+      items: [
+        {
+          id: 'more-help',
+          label: helpLabel,
+          active: route.view === 'help',
+          Icon: HelpCircle,
+          onSelect: cb.onOpenHelp,
+        },
+        {
+          id: 'more-rules',
+          label: translate(locale, 'legal.rulesTitle'),
+          active: route.view === 'legal' && route.page === 'rules',
+          Icon: ShieldCheck,
+          onSelect: () => cb.onOpenLegal('rules'),
+        },
+        {
+          id: 'more-responsible',
+          label: translate(locale, 'legal.responsibleTitle'),
+          active: route.view === 'legal' && route.page === 'responsible-play',
+          Icon: ShieldCheck,
+          onSelect: () => cb.onOpenLegal('responsible-play'),
+        },
+        {
+          id: 'more-terms',
+          label: translate(locale, 'legal.termsTitle'),
+          active: route.view === 'legal' && route.page === 'terms',
+          Icon: FileText,
+          onSelect: () => cb.onOpenLegal('terms'),
+        },
+        {
+          id: 'more-privacy',
+          label: translate(locale, 'legal.privacyTitle'),
+          active: route.view === 'legal' && route.page === 'privacy',
+          Icon: FileText,
+          onSelect: () => cb.onOpenLegal('privacy'),
+        },
+      ],
+    },
+  ];
+
+  if (cb.onSignOut) {
+    sections.push({
+      id: 'session',
+      title: locale === 'fr' ? 'SESSION' : locale === 'rw' ? 'UMWIYANDIKO' : 'SESSION',
+      items: [
+        {
+          id: 'more-signout',
+          label: signOutLabel,
+          tone: 'danger',
+          Icon: LogOut,
+          onSelect: cb.onSignOut,
+        },
+      ],
+    });
+  }
+
+  return sections;
 }
 
 export const DesktopMoreMenu: React.FC<MoreMenuCallbacks> = (props) => {
@@ -248,14 +485,15 @@ export const DesktopMoreMenu: React.FC<MoreMenuCallbacks> = (props) => {
     };
   }, [open]);
 
-  const sections = buildMoreSections(props);
+  const sections = buildDesktopSections(props);
   const moreLabel =
     props.locale === 'fr' ? 'Plus' : props.locale === 'rw' ? 'Ibindi' : 'More';
 
   const isSecondaryActive =
     props.route.view === 'social' ||
     props.route.view === 'help' ||
-    props.route.view === 'legal';
+    props.route.view === 'legal' ||
+    props.route.view === 'watchlist';
 
   return (
     <div ref={containerRef} className="relative">
@@ -293,7 +531,7 @@ export const DesktopMoreMenu: React.FC<MoreMenuCallbacks> = (props) => {
                 {section.title}
               </div>
               <div className="space-y-0.5">
-                {section.items.map(({ id, label, badge, active, Icon, onSelect }) => (
+                {section.items.map(({ id, label, badge, valueText, active, Icon, onSelect }) => (
                   <button
                     key={id}
                     type="button"
@@ -312,11 +550,15 @@ export const DesktopMoreMenu: React.FC<MoreMenuCallbacks> = (props) => {
                       <Icon className="h-4 w-4 shrink-0 text-[var(--muted)]" />
                       <span className="truncate">{label}</span>
                     </span>
-                    {badge && (
+                    {badge ? (
                       <span className="shrink-0 text-[11px] font-extrabold tabular-nums text-[#EF4444]">
                         {badge}
                       </span>
-                    )}
+                    ) : valueText ? (
+                      <span className="shrink-0 text-[11px] font-bold tabular-nums text-[var(--muted)]">
+                        {valueText}
+                      </span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -338,26 +580,130 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
   onClose,
   ...callbacks
 }) => {
-  const sections = buildMoreSections(callbacks);
+  const sections = buildMobileSections(callbacks);
+  const { locale, userName, userInitials, availableCash, watchlistCount, liveEventCount } = callbacks;
   const moreTitle =
-    callbacks.locale === 'fr' ? 'Plus' : callbacks.locale === 'rw' ? 'Ibindi' : 'More';
+    locale === 'fr' ? 'Plus' : locale === 'rw' ? 'Ibindi' : 'More';
+  const depositLabel =
+    locale === 'fr' ? 'Déposer' : locale === 'rw' ? 'Kubitsa' : 'Deposit';
+  const watchlistLabel = translate(locale, 'kalshi.watchlist');
+  const liveShortLabel =
+    locale === 'fr' ? 'En direct' : locale === 'rw' ? 'Imikino' : 'Live';
+  const accountSubLabel =
+    locale === 'fr'
+      ? 'Profil, vérif. et sécurité'
+      : locale === 'rw'
+        ? 'Konti n’umutekano'
+        : 'Account & verification';
 
   return (
     <MobileBottomSheet
       open={open}
       onClose={onClose}
-      snap="half"
+      snap="full"
       title={moreTitle}
-      bodyClassName="px-4 py-3 space-y-5"
+      bodyClassName="px-4 py-3 space-y-4 pb-8"
       testId="mobile-more-sheet"
     >
+      {/* Account summary banner */}
+      {callbacks.onAccount && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            callbacks.onAccount?.();
+          }}
+          data-testid="mobile-more-account-card"
+          className="flex min-h-[60px] w-full items-center justify-between gap-3 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 text-left transition-colors active:bg-[var(--field)]"
+        >
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--primary)]/15 text-xs font-extrabold text-[var(--primary)]">
+              {userInitials || (userName ? userName.slice(0, 2).toUpperCase() : 'ES')}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-extrabold text-[var(--text)]">
+                {userName || 'Trader'}
+              </span>
+              <span className="block truncate text-xs text-[var(--muted)]">
+                {accountSubLabel}
+              </span>
+            </span>
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            {availableCash !== undefined && (
+              <span className="text-xs font-extrabold tabular-nums text-[var(--primary)]">
+                {formatMoney(availableCash, locale)}
+              </span>
+            )}
+            <ChevronRight className="h-4 w-4 text-[var(--muted)]" />
+          </span>
+        </button>
+      )}
+
+      {/* 3 quick action tiles */}
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            callbacks.onDeposit();
+          }}
+          data-testid="mobile-more-quick-deposit"
+          className="flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-[12px] border border-[var(--primary)]/30 bg-[var(--primary)]/10 px-2 py-2 text-center transition-colors active:bg-[var(--primary)]/20"
+        >
+          <Plus className="h-4 w-4 text-[var(--primary)]" />
+          <span className="text-xs font-extrabold text-[var(--primary)]">{depositLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            callbacks.onWatchlist();
+          }}
+          data-testid="mobile-more-quick-watchlist"
+          className="flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-2 py-2 text-center transition-colors active:bg-[var(--field)]"
+        >
+          <span className="relative inline-flex items-center">
+            <Star className="h-4 w-4 text-[var(--text)]" />
+            {watchlistCount !== undefined && watchlistCount > 0 && (
+              <span className="ml-1 text-[10px] font-extrabold tabular-nums text-[var(--primary)]">
+                {watchlistCount}
+              </span>
+            )}
+          </span>
+          <span className="truncate text-xs font-bold text-[var(--text)]">{watchlistLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            callbacks.onLive();
+          }}
+          data-testid="mobile-more-quick-live"
+          className="flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] px-2 py-2 text-center transition-colors active:bg-[var(--field)]"
+        >
+          <span className="relative inline-flex items-center">
+            <Radio className="h-4 w-4 text-[#EF4444]" />
+            {liveEventCount > 0 && (
+              <span className="ml-1 text-[10px] font-extrabold tabular-nums text-[#EF4444]">
+                {liveEventCount}
+              </span>
+            )}
+          </span>
+          <span className="truncate text-xs font-bold text-[var(--text)]">{liveShortLabel}</span>
+        </button>
+      </div>
+
+      {/* Grouped navigation sections */}
       {sections.map((section) => (
         <div key={section.id}>
           <div className="mb-1.5 px-1 text-[11px] font-extrabold uppercase tracking-[0.06em] text-[var(--muted)]">
             {section.title}
           </div>
           <div className="divide-y divide-[var(--line)] rounded-[14px] border border-[var(--line)] bg-[var(--surface)]">
-            {section.items.map(({ id, label, badge, active, Icon, onSelect }) => (
+            {section.items.map(({ id, label, badge, valueText, active, tone, Icon, onSelect }) => (
               <button
                 key={id}
                 type="button"
@@ -365,17 +711,26 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
                   onClose();
                   onSelect();
                 }}
+                data-testid={id}
                 className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-[var(--field)]"
               >
                 <span className="flex min-w-0 items-center gap-3">
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-[var(--primary)]' : 'text-[var(--muted)]'
+                      tone === 'danger'
+                        ? 'text-[var(--no)]'
+                        : active
+                          ? 'text-[var(--primary)]'
+                          : 'text-[var(--muted)]'
                     }`}
                   />
                   <span
                     className={`truncate text-sm ${
-                      active ? 'font-bold text-[var(--primary)]' : 'font-semibold text-[var(--text)]'
+                      tone === 'danger'
+                        ? 'font-bold text-[var(--no)]'
+                        : active
+                          ? 'font-bold text-[var(--primary)]'
+                          : 'font-semibold text-[var(--text)]'
                     }`}
                   >
                     {label}
@@ -385,6 +740,11 @@ export const MobileMoreSheet: React.FC<MobileMoreSheetProps> = ({
                   {badge && (
                     <span className="text-xs font-extrabold tabular-nums text-[#EF4444]">
                       {badge}
+                    </span>
+                  )}
+                  {valueText && (
+                    <span className="text-xs font-bold tabular-nums text-[var(--muted)]">
+                      {valueText}
                     </span>
                   )}
                   <ChevronRight className="h-4 w-4 text-[var(--muted)]" />

@@ -60,6 +60,9 @@ const WALLET_COPY: Record<
   Locale,
   {
     totalCash: string;
+    committedInOrders: string;
+    readyToTrade: string;
+    heldInOrders: string;
     dailyLimitUsed: string;
     remaining: string;
     viewOrders: string;
@@ -82,8 +85,11 @@ const WALLET_COPY: Record<
 > = {
   en: {
     totalCash: 'Total cash',
+    committedInOrders: 'Committed in orders',
+    readyToTrade: 'Ready to trade or withdraw',
+    heldInOrders: 'Held in open orders',
     dailyLimitUsed: '24h deposit limit',
-    remaining: 'remaining',
+    remaining: 'left',
     viewOrders: 'View open orders',
     kycNeededTitle: 'Verify your national ID in Account before requesting a live withdrawal.',
     kycPendingTitle: 'Your ID verification is under review. Withdrawals unlock once approved.',
@@ -103,6 +109,9 @@ const WALLET_COPY: Record<
   },
   fr: {
     totalCash: 'Espèces totales',
+    committedInOrders: 'Engagé dans les ordres',
+    readyToTrade: 'Prêt à trader ou retirer',
+    heldInOrders: 'Bloqué dans des ordres',
     dailyLimitUsed: 'Plafond 24h',
     remaining: 'restant',
     viewOrders: 'Voir les ordres',
@@ -124,6 +133,9 @@ const WALLET_COPY: Record<
   },
   rw: {
     totalCash: 'Amafaranga yose',
+    committedInOrders: 'Afashwe mu mabwiriza',
+    readyToTrade: 'Ayateguye gukoreshwa cyangwa kubikuzwa',
+    heldInOrders: 'Abitswe mu mabwiriza afunguye',
     dailyLimitUsed: 'Umupaka w’amasaha 24',
     remaining: 'asigaye',
     viewOrders: 'Reba amabwiriza',
@@ -209,6 +221,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const available = getAvailableCash(state);
   const reserved = getReservedCash(state);
   const totalCash = available + reserved;
+  const availablePct = totalCash > 0 ? Math.round((available / totalCash) * 100) : 100;
+  const reservedPct = totalCash > 0 ? Math.max(0, 100 - availablePct) : 0;
   const remainingDailyLimit = Math.max(0, state.user.dailyDepositLimit - state.user.depositedToday);
   const limitUsedPct = Math.min(
     100,
@@ -297,77 +311,107 @@ export const WalletView: React.FC<WalletViewProps> = ({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-      className="mx-auto max-w-5xl space-y-6 pb-24 lg:pb-12"
+      className="mx-auto max-w-5xl space-y-5 pb-28 pt-2 lg:space-y-6 lg:pb-12 lg:pt-0"
+      data-testid="wallet-view"
     >
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="heading-tight text-2xl text-[var(--text)] sm:text-[30px]">
+          <h1 className="hidden heading-tight text-[30px] text-[var(--text)] md:block">
             {translate(locale, 'wallet.title')}
           </h1>
-          <p className="mt-1 text-sm text-[var(--muted)]">
+          <p className="text-xs leading-relaxed text-[var(--muted)] sm:text-sm">
             {translate(locale, 'wallet.playExplainer')}
           </p>
         </div>
-        <span className="text-xs font-medium text-[var(--muted)]">
+        <span className="hidden text-xs font-medium text-[var(--muted)] sm:inline">
           {translate(locale, 'wallet.simulatedTag')}
         </span>
       </div>
 
-      {/* 4-Pillar Cash & Limit Overview */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 sm:gap-4">
-        <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
-          <div className="text-xs font-medium text-[var(--muted)]">{c.totalCash}</div>
-          <div className="heading-tight mt-1 text-xl tabular-nums text-[var(--text)] sm:text-2xl">
-            {formatMoney(totalCash, locale)}
+      {/* Unified Banking Hero Balance Card */}
+      <section
+        aria-label={c.totalCash}
+        data-testid="wallet-hero-card"
+        className="surface-crystal-static rounded-[16px] p-4 sm:p-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="text-xs font-bold uppercase tracking-[0.04em] text-[var(--muted)]">
+            {c.totalCash}
           </div>
-          <div className="mt-1 text-[11px] text-[var(--muted)] tabular-nums">
-            {formatMoney(available, locale)} + {formatMoney(reserved, locale)}
+          <span className="text-[11px] font-semibold text-[var(--muted)]">
+            {translate(locale, 'wallet.simulatedTag')}
+          </span>
+        </div>
+        <div className="heading-tight mt-1 whitespace-nowrap text-[28px] leading-none tabular-nums text-[var(--text)] sm:text-[34px]">
+          {formatMoney(totalCash, locale)}
+        </div>
+
+        {/* Proportional Available vs Committed cash bar */}
+        <div className="mt-3.5 flex h-2 w-full overflow-hidden rounded-full bg-[var(--field)]">
+          <div
+            style={{ width: `${availablePct}%` }}
+            className="bg-[var(--primary)] transition-all duration-300"
+          />
+          {reservedPct > 0 && (
+            <div
+              style={{ width: `${reservedPct}%` }}
+              className="bg-[#D97706] transition-all duration-300"
+            />
+          )}
+        </div>
+
+        {/* 2-Column Plain-English Breakdown */}
+        <div className="mt-3.5 grid grid-cols-2 divide-x divide-[var(--line)] border-t border-[var(--line)] pt-3.5">
+          <div className="pr-3 sm:pr-4">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--primary)]" />
+              <span>{translate(locale, 'wallet.available')}</span>
+            </div>
+            <div className="heading-tight mt-1 text-lg tabular-nums text-[var(--primary)] sm:text-xl">
+              {formatMoney(available, locale)}
+            </div>
+            <div className="mt-0.5 text-[11px] text-[var(--muted)]">{c.readyToTrade}</div>
+          </div>
+
+          <div className="pl-3 sm:pl-4">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--muted)]">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-[#D97706]" />
+              <span>{c.committedInOrders}</span>
+            </div>
+            <div className="heading-tight mt-1 text-lg tabular-nums text-[var(--text)] sm:text-xl">
+              {formatMoney(reserved, locale)}
+            </div>
+            <div className="mt-0.5 text-[11px]">
+              {reserved > 0 && onOpenPortfolioOrders ? (
+                <button
+                  type="button"
+                  onClick={onOpenPortfolioOrders}
+                  className="font-bold text-[var(--primary)] hover:underline"
+                >
+                  {c.viewOrders} →
+                </button>
+              ) : (
+                <span className="text-[var(--muted)]">{c.heldInOrders}</span>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
-          <div className="text-xs font-medium text-[var(--muted)]">
-            {translate(locale, 'wallet.available')}
+        {/* Compact 24h Deposit Limit Footer */}
+        <div className="mt-3.5 border-t border-[var(--line)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]">
+            <span className="whitespace-nowrap font-semibold text-[var(--muted)]">
+              {c.dailyLimitUsed}:{' '}
+              <span className="font-bold tabular-nums text-[var(--text)]">
+                {formatMoney(state.user.depositedToday, locale)}
+              </span>{' '}
+              / {formatMoney(state.user.dailyDepositLimit, locale)}
+            </span>
+            <span className="shrink-0 whitespace-nowrap font-bold tabular-nums text-[var(--muted)]">
+              {formatMoney(remainingDailyLimit, locale)} {c.remaining} ({limitUsedPct}%)
+            </span>
           </div>
-          <div className="heading-tight mt-1 text-xl tabular-nums text-[var(--primary)] sm:text-2xl">
-            {formatMoney(available, locale)}
-          </div>
-          <div className="mt-1 text-[11px] text-[var(--muted)]">
-            Ready to trade or withdraw
-          </div>
-        </div>
-
-        <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
-          <div className="text-xs font-medium text-[var(--muted)]">
-            {translate(locale, 'portfolio.reserved')}
-          </div>
-          <div className="heading-tight mt-1 text-xl tabular-nums text-[var(--text)] sm:text-2xl">
-            {formatMoney(reserved, locale)}
-          </div>
-          <div className="mt-1 text-[11px]">
-            {reserved > 0 && onOpenPortfolioOrders ? (
-              <button
-                type="button"
-                onClick={onOpenPortfolioOrders}
-                className="font-bold text-[var(--primary)] hover:underline"
-              >
-                {c.viewOrders} →
-              </button>
-            ) : (
-              <span className="text-[var(--muted)]">Held in open orders</span>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-[12px] border border-[var(--line)] bg-[var(--surface)] p-4">
-          <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--muted)]">
-            <span>{c.dailyLimitUsed}</span>
-            <span className="tabular-nums">{limitUsedPct}%</span>
-          </div>
-          <div className="heading-tight mt-1 text-xl tabular-nums text-[var(--text)] sm:text-2xl">
-            {formatMoney(state.user.depositedToday, locale)}
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--field)]">
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--field)]">
             <div
               style={{ width: `${limitUsedPct}%` }}
               className={`h-full transition-all ${
@@ -375,11 +419,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
               }`}
             />
           </div>
-          <div className="mt-1 text-[11px] tabular-nums text-[var(--muted)]">
-            {formatMoney(remainingDailyLimit, locale)} {c.remaining}
-          </div>
         </div>
-      </div>
+      </section>
 
       {/* Main transfer panel */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">

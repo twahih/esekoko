@@ -26,6 +26,7 @@ import { NBA_GAMES, NBA_TEAMS } from '../sports/nbaMockData';
 import type { NbaComboLeg, NbaGame } from '../sports/nbaTypes';
 import type { ExchangeState, Market, Side } from '../types';
 import { ComboDiamondIcon } from './ComboLaunchButton';
+import { getReceiptCopy, useOptionalFeedback } from './feedback';
 import { NbaTeamBadge } from './nba/NbaTeamBadge';
 import { SportsLogo } from './sports/SportsLogo';
 
@@ -118,6 +119,7 @@ export const ComboBuilderModal: React.FC<ComboBuilderModalProps> = ({
   onNotify,
 }) => {
   const bridge = useOptionalBackendBridge();
+  const feedback = useOptionalFeedback();
   const isBackendMode = bridge?.services.core.kind === 'backend';
   const availableCash = useMemo(() => getAvailableCash(state), [state]);
   const feePerContract = state.feePerContract ?? 1;
@@ -709,15 +711,39 @@ export const ComboBuilderModal: React.FC<ComboBuilderModalProps> = ({
     setSubmitting(false);
 
     if (!res.ok) {
-      setSubmitError(res.error ?? 'Combo order rejected');
+      const errMsg = res.error ?? 'Combo order rejected';
+      const copy = getReceiptCopy(locale);
+      setSubmitError(errMsg);
+      feedback?.showResult({
+        status: 'error',
+        statusLabel: copy.status.error,
+        title: copy.orderFailed,
+        subtitle: errMsg,
+        primaryLabel: copy.tryAgain,
+      });
       return;
     }
 
     await Promise.all([bridge.refreshAccount(), bridge.refreshMarkets()]);
     const comboId = res.data?.combo_id ?? '';
+    const copy = getReceiptCopy(locale);
     const msg = `Combo${comboId ? ` #${comboId}` : ''} placed — ${tradableLegs.length} legs (${qty} contracts/leg)`;
     setSubmitSuccess(msg);
-    onNotify?.(msg);
+    if (feedback) {
+      feedback.showResult({
+        status: 'success',
+        statusLabel: copy.status.success,
+        title: 'Combo placed',
+        amount: `${tradableLegs.length} legs`,
+        subtitle: `${qty} contracts per leg`,
+        referenceId: comboId ? `CMB-${comboId}` : undefined,
+        referenceLabel: copy.reference,
+        copiedLabel: copy.copied,
+        primaryLabel: copy.done,
+      });
+    } else {
+      onNotify?.(msg);
+    }
     onChangeComboLegs([]);
     setMobileDrawerOpen(false);
     if (bridge.services.core.listCombos) {
