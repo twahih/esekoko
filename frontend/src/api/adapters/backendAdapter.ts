@@ -17,7 +17,7 @@ import type {
   SuggestionStatus,
   TimeInForce,
 } from '../../types';
-import { PAYOUT } from '../../engine';
+import { PAYOUT } from '../../shared/stateSelectors';
 import { toTimestampMs } from '../../utils/time';
 import { ApiError, HttpClient } from '../client/httpClient';
 import type {

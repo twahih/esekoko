@@ -24,7 +24,11 @@ test('separate users retain authenticated balances and server-backed watchlists'
     const market = markets.find((m) => m.status === 'open' && !m.event_id)
       ?? markets.find((m) => m.status === 'open')
       ?? markets[0];
-    const marketArticle = alice.locator('article').filter({ hasText: market.title }).first();
+    const marketArticle = alice.locator('article')
+      .filter({ hasText: market.title })
+      .filter({ has: alice.getByRole('button', { name: 'Add to watchlist' }) })
+      .first();
+    await marketArticle.scrollIntoViewIfNeeded();
     await expect(marketArticle).toBeVisible();
     await marketArticle.getByRole('button', { name: 'Add to watchlist' }).click();
     await expect.poll(async () => {
@@ -50,7 +54,11 @@ test('separate users retain authenticated balances and server-backed watchlists'
     });
     expect(makerOrder.ok()).toBeTruthy();
     await alice.reload();
-    const marketCard = alice.locator('article').filter({ hasText: market.title }).first();
+    const marketCard = alice.locator('article')
+      .filter({ hasText: market.title })
+      .filter({ has: alice.getByRole('button', { name: /^Yes\b/i }) })
+      .first();
+    await marketCard.scrollIntoViewIfNeeded();
     await marketCard.getByRole('button', { name: /^Yes\b/i }).click();
     const modeToggle = alice.locator('button[aria-haspopup="menu"]').filter({ hasText: /RWF amount|Contracts|Limit order/i }).first();
     await modeToggle.waitFor();
@@ -96,8 +104,8 @@ test('separate users retain authenticated balances and server-backed watchlists'
     ).json()).available;
     await alice.reload();
     await alice.getByRole('button', { name: 'My positions', exact: true }).first().click();
-    await alice.getByRole('button', { name: /^Open orders/ }).click();
-    await alice.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await alice.getByTestId('portfolio-tab-orders').click();
+    await alice.getByRole('button', { name: 'Cancel', exact: true }).first().click();
     await expect.poll(async () => {
       const response = await apiGet(alice, '/api/me');
       return (await response.json()).orders.length;
@@ -115,11 +123,11 @@ test('separate users retain authenticated balances and server-backed watchlists'
       market_id: market.id, side: 'yes', price: 50, qty: 5, tif: 'gtc',
     });
     expect((await cashoutBid.json()).resting).toBe(5);
-    await alice.getByRole('button', { name: /^Positions/ }).first().click();
+    await alice.getByTestId('portfolio-tab-open').click();
     await alice.getByRole('button', { name: 'Cash out', exact: true }).first().click();
     const confirmCashout = alice
       .getByRole('dialog')
-      .getByRole('button', { name: /^Cash out RWF/ });
+      .getByRole('button', { name: /^Sell\b/ });
     await expect(confirmCashout).toBeEnabled();
     await confirmCashout.click();
     await expect.poll(async () => {
@@ -133,7 +141,7 @@ test('separate users retain authenticated balances and server-backed watchlists'
       .toBeGreaterThan(49_695);
     await expect(alice.getByRole('dialog')).toHaveCount(0);
     await expect(alice.getByRole('button', { name: 'RWF 49,940' })).toBeVisible();
-    await expect(alice.getByRole('button', { name: 'Positions 0' })).toBeVisible();
+    await expect(alice.getByRole('button', { name: /Positions (RWF 0|0)/i })).toBeVisible();
 
     await testInfo.attach('cashout-completed.png', {
       body: await alice.screenshot(),

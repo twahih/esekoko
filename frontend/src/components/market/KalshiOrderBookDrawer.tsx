@@ -7,7 +7,7 @@ import {
   Settings,
   X,
 } from 'lucide-react';
-import { PAYOUT } from '../../engine';
+import { PAYOUT } from '../../shared/stateSelectors';
 import {
   formatKigaliTime,
   formatNumber,

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AlertTriangle, ArrowLeft, X } from 'lucide-react';
-import { quoteCashout } from '../../engine';
+import { quoteCashout } from '../../api/adapters/localExchangeFallback';
 import { formatMoney, type Locale } from '../../i18n';
 import type { ExchangeState, Market, Side } from '../../types';
 import type { PortfolioScreenCopy } from './portfolioCopy';

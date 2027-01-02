@@ -325,7 +325,8 @@ def test_nvidia_nim_test_connection_and_editorial_draft_guardrails(
 
     captured_requests: list[dict[str, Any]] = []
 
-    def fake_httpx_post(url: str, *, headers=None, content=None, timeout=None, follow_redirects=False):
+    def fake_httpx_post(*args, headers=None, content=None, timeout=None, follow_redirects=False, **_extra):
+        url = args[1] if len(args) > 1 else args[0]
         body = json.loads((content or b"{}").decode("utf-8"))
         captured_requests.append({"url": url, "headers": dict(headers or {}), "body": body})
         joined = json.dumps(body)
@@ -360,7 +361,9 @@ def test_nvidia_nim_test_connection_and_editorial_draft_guardrails(
             },
         )
 
+    from app import http_safe
     monkeypatch.setattr(httpx, "post", fake_httpx_post)
+    monkeypatch.setattr(http_safe, "pooled_request", fake_httpx_post)
 
     save = owner.put(
         "/api/admin/v2/discovery/ai/config",
@@ -531,7 +534,7 @@ def test_prompt_injection_sanitization_conflict_check_and_spend_cap_killswitch(
 
     prompts_seen: list[str] = []
 
-    def fake_post(url: str, *, headers=None, content=None, timeout=None, follow_redirects=False):
+    def fake_post(*args, headers=None, content=None, timeout=None, follow_redirects=False, **_extra):
         body = json.loads((content or b"{}").decode("utf-8"))
         prompts_seen.append(json.dumps(body))
         return _MockResponse(
@@ -554,7 +557,9 @@ def test_prompt_injection_sanitization_conflict_check_and_spend_cap_killswitch(
             },
         )
 
+    from app import http_safe
     monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(http_safe, "pooled_request", fake_post)
 
     save = owner.put(
         "/api/admin/v2/discovery/ai/config",
@@ -651,7 +656,8 @@ def test_kinyarwanda_benchmark_50_items_and_worker_agent_jobs(
     finally:
         con.close()
 
-    def fake_post(url: str, *, headers=None, content=None, timeout=None, follow_redirects=False):
+    def fake_post(*args, headers=None, content=None, timeout=None, follow_redirects=False, **_extra):
+        url = args[1] if len(args) > 1 else args[0]
         body = json.loads((content or b"{}").decode("utf-8"))
         user_msg = json.dumps(body)
         if "Translate and summarize Rwandan news/data into natural Kinyarwanda" in user_msg:
@@ -699,7 +705,9 @@ def test_kinyarwanda_benchmark_50_items_and_worker_agent_jobs(
             },
         )
 
+    from app import http_safe
     monkeypatch.setattr(httpx, "post", fake_post)
+    monkeypatch.setattr(http_safe, "pooled_request", fake_post)
 
     save = owner.put(
         "/api/admin/v2/discovery/ai/config",

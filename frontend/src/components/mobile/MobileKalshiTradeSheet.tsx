@@ -8,7 +8,7 @@ import {
   Scale,
   X,
 } from 'lucide-react';
-import { PAYOUT } from '../../engine';
+import { PAYOUT } from '../../shared/stateSelectors';
 import { formatMoney, formatNumber, translate, type Locale } from '../../i18n';
 import type { Side } from '../../types';
 import { ComboDiamondIcon } from '../ComboLaunchButton';

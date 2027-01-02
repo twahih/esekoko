@@ -107,7 +107,7 @@ describe('A3 — Mobile and tablet responsiveness (360 / 390 / 414 / 768 / 1024 
 
   it('uses responsive lifecycle step columns in MarketDetailView and overflow-safe AuthView', () => {
     const detailSrc = readFileSync(
-      resolve(TEST_DIR, '../components/MarketDetailView.tsx'),
+      resolve(TEST_DIR, '../features/markets/detail/MarketRulesAccordions.tsx'),
       'utf-8'
     );
     expect(detailSrc.includes('grid grid-cols-2 gap-2 sm:grid-cols-5')).toBe(true);

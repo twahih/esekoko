@@ -5,10 +5,8 @@ import {
   getPosition,
   otherSide,
   PAYOUT,
-  placeOrder,
-  quoteBuy,
-  quoteCashout,
-} from '../engine';
+} from '../shared/stateSelectors';
+import { placeOrder, quoteBuy, quoteCashout } from '../api/adapters/localExchangeFallback';
 import { getMarketPrices } from '../utils/marketPricing';
 import { formatMoney, formatNumber, translate, type Locale } from '../i18n';
 import type {
@@ -33,65 +31,20 @@ import {
   getWinCondition,
 } from '../utils/marketWording';
 import { TicketSummaryBox } from './TicketSummaryBox';
-
-type OrderMode = 'rwf' | 'contracts' | 'limit';
-type ExpirationTif = 'gtc' | 'ioc' | 'fok';
-
-const PRESET_AMOUNTS = [1000, 5000, 10000, 25000];
-const PRESET_CONTRACTS = [10, 25, 50, 100];
-const ONE_CLICK_STORAGE_KEY = 'esekoko:nba-ticket-one-click';
-
-const EXPIRATION_LABELS: Record<ExpirationTif, string> = {
-  gtc: "Good 'til canceled",
-  ioc: 'Immediate or cancel',
-  fok: 'Fill or kill',
-};
-
-const EXPIRATION_OPTIONS: {
-  value: ExpirationTif;
-  label: string;
-  badge: string;
-  description: string;
-}[] = [
-  {
-    value: 'gtc',
-    label: "Good 'til canceled",
-    badge: 'GTC',
-    description: 'Stays open until filled or canceled',
-  },
-  {
-    value: 'ioc',
-    label: 'Immediate or cancel',
-    badge: 'IOC',
-    description: 'Fills available size now, cancels rest',
-  },
-  {
-    value: 'fok',
-    label: 'Fill or kill',
-    badge: 'FOK',
-    description: 'Fills 100% immediately or cancels all',
-  },
-];
-
-const MODE_LABELS: Record<OrderMode, string> = {
-  rwf: 'RWF amount',
-  contracts: 'Contracts',
-  limit: 'Limit order',
-};
-
-const MODE_DESCRIPTIONS: Record<OrderMode, string> = {
-  rwf: 'Spend a fixed RWF budget',
-  contracts: 'Pick number of shares',
-  limit: 'Set your exact price',
-};
-
-function readInitialOneClick(): boolean {
-  try {
-    return window.localStorage.getItem(ONE_CLICK_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
+import {
+  EXPIRATION_LABELS,
+  EXPIRATION_OPTIONS,
+  formatMult,
+  MODE_DESCRIPTIONS,
+  MODE_LABELS,
+  ONE_CLICK_STORAGE_KEY,
+  PRESET_AMOUNTS,
+  PRESET_CONTRACTS,
+  readInitialOneClick,
+  type ExpirationTif,
+  type OrderMode,
+} from '../features/trading/ticket/ticketConfig';
+import { TicketQuoteBreakdownAndCta } from '../features/trading/ticket/TicketQuoteBreakdownAndCta';
 
 interface BetTicketProps {
   state: ExchangeState;
@@ -104,12 +57,6 @@ interface BetTicketProps {
   onTrade: (result: OrderResult, side: Side, isCashout?: boolean) => void;
   onClose?: () => void;
   isSheet?: boolean;
-}
-
-function formatMult(ask: number): string {
-  if (ask <= 0) return '—';
-  const m = PAYOUT / ask;
-  return `${m >= 10 ? m.toFixed(1) : m.toFixed(2)}x`;
 }
 
 export const BetTicket: React.FC<BetTicketProps> = ({
@@ -301,7 +248,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
   const maxBuyPrice = activeAsk ?? PAYOUT - 1;
   const localBuyQuote = useMemo(
     () =>
-      activeAsk === null
+      isBackendMode || activeAsk === null
         ? {
             contracts: 0,
             averagePrice: null,
@@ -313,7 +260,7 @@ export const BetTicket: React.FC<BetTicketProps> = ({
             profit: 0,
           }
         : quoteBuy(state, market.id, side, parsedAmount),
-    [state, market.id, side, parsedAmount, activeAsk]
+    [isBackendMode, state, market.id, side, parsedAmount, activeAsk]
   );
   const buyQuote = isBackendMode
     ? backendBuyQuote ?? {
@@ -1907,85 +1854,26 @@ export const BetTicket: React.FC<BetTicketProps> = ({
               </div>
             )}
 
-            {/* Quote breakdown: profit, price per contract, fee — from the exact executing quote */}
-            <div className="space-y-1.5 border-t border-[var(--line)]/60 pt-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-[var(--text)]">
-                  {action === 'buy' ? 'You pay' : 'You receive'}
-                </span>
-                <span className="text-base font-extrabold leading-none tabular-nums text-[var(--text)]">
-                  {formatMoney(summaryQuote.totalCost, locale)}
-                </span>
-              </div>
-              {action === 'buy' && (
-                <div className="flex items-center justify-between">
-                  <span className="text-[var(--muted)]">You get if right</span>
-                  <span className="font-bold tabular-nums text-[var(--primary)]">
-                    {formatMoney(summaryQuote.maxPayout, locale)}
-                  </span>
-                </div>
-              )}
-              {action === 'buy' && (
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[var(--muted)]">Profit if right</span>
-                  <span className="font-semibold tabular-nums text-[var(--primary)]">
-                    +{formatMoney(summaryQuote.profit, locale)}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
-                <span>Price per contract</span>
-                <span className="tabular-nums">
-                  {orderMode === 'limit'
-                    ? `${limitPrice} RWF`
-                    : summaryQuote.contracts > 0 && summaryQuote.unitPrice > 0
-                      ? `${summaryQuote.unitPrice} RWF`
-                      : (action === 'buy' ? activeAsk : displayBid) !== null
-                        ? `${action === 'buy' ? activeAsk : displayBid} RWF`
-                        : '—'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-[var(--muted)]">
-                <span>Fee ({formatNumber(summaryQuote.contracts, locale)} contracts)</span>
-                <span className="tabular-nums">{formatMoney(summaryQuote.fee, locale)}</span>
-              </div>
-            </div>
-            {multiLevelSweep && (
-              <div className="rounded-[8px] border border-[#D97706]/40 bg-[#D97706]/10 px-3 py-2 text-[11px] text-[var(--text)]">
-                Filling this amount walks deeper book levels above {activeAsk} RWF (est. avg{' '}
-                <strong>{summaryQuote.unitPrice} RWF</strong>, total{' '}
-                <strong>{formatMoney(summaryQuote.totalCost, locale)}</strong>). Review to confirm.
-              </div>
-            )}
-
-            {errorText && <AlertBanner tone="error">{errorText}</AlertBanner>}
-
-            {/* Full-width Kalshi-style Pill CTA */}
-            <button
-              type="button"
-              disabled={!canSubmit || submitting || buyQuoteLoading || cashoutQuoteLoading}
-              onClick={handlePrimaryClick}
-              className={`flex h-11 w-full items-center justify-center gap-1.5 rounded-full text-sm font-extrabold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                action === 'buy'
-                  ? 'bg-[#006B47] text-white hover:bg-[#008256]'
-                  : 'bg-[#D92D20] text-white hover:bg-[#B42318]'
-              }`}
-            >
-              {submitting || buyQuoteLoading || cashoutQuoteLoading ? (
-                <span>{translate(locale, 'state.loading')}</span>
-              ) : submitted ? (
-                <>
-                  <Check className="h-4 w-4" />
-                  <span>Order submitted</span>
-                </>
-              ) : oneClickEnabled ? (
-                <span>
-                  Submit {actionWord} {sideWord}
-                </span>
-              ) : (
-                <span>Review {actionWord}</span>
-              )}
-            </button>
+            <TicketQuoteBreakdownAndCta
+              action={action}
+              orderMode={orderMode}
+              locale={locale}
+              summaryQuote={summaryQuote}
+              limitPrice={limitPrice}
+              activeAsk={activeAsk}
+              displayBid={displayBid}
+              multiLevelSweep={multiLevelSweep}
+              errorText={errorText}
+              canSubmit={canSubmit}
+              submitting={submitting}
+              buyQuoteLoading={buyQuoteLoading}
+              cashoutQuoteLoading={cashoutQuoteLoading}
+              submitted={submitted}
+              oneClickEnabled={oneClickEnabled}
+              actionWord={actionWord}
+              sideWord={sideWord}
+              onPrimaryClick={handlePrimaryClick}
+            />
           </>
         )}
       </div>

@@ -17,7 +17,13 @@ import {
 import { RecentVisitsRail } from './mobile/RecentVisitsRail';
 import { SportsLeaguePickerSheet } from './mobile/SportsLeaguePickerSheet';
 import { getCategoryConfig, groupSubFilters } from '../categoryConfig';
-import { getAvailableCash, getPosition } from '../engine';
+import { getAvailableCash, getPosition } from '../shared/stateSelectors';
+import {
+  getDelta,
+  getVolatility,
+  inferMarketFrequency,
+  SECTION_ORDER,
+} from '../features/markets/home/homeMetrics';
 import {
   CATEGORY_LABELS,
   formatVolumeContracts,
@@ -120,35 +126,7 @@ interface HomeViewProps {
   onOpenAlertModal?: (market: Market) => void;
 }
 
-const SECTION_ORDER = ['Economy', 'Culture', 'Weather & farming', 'Finance', 'Companies', 'Sports'] as const;
 
-function getDelta(m: Market): number {
-  const first = m.history[0]?.yes ?? m.lastYesPrice;
-  return m.lastYesPrice - first;
-}
-
-function getVolatility(m: Market): number {
-  if (m.history.length < 2) return Math.abs(getDelta(m));
-  let high = m.history[0].yes;
-  let low = m.history[0].yes;
-  for (const pt of m.history) {
-    if (pt.yes > high) high = pt.yes;
-    if (pt.yes < low) low = pt.yes;
-  }
-  return high - low;
-}
-
-function inferMarketFrequency(m: Market): Exclude<MarketFrequencyFilter, 'all'> {
-  const metaFreq = String(m.metadata?.frequency ?? m.eventMetadata?.frequency ?? '').toLowerCase();
-  if (metaFreq === 'daily' || metaFreq === 'weekly' || metaFreq === 'monthly' || metaFreq === 'annual') {
-    return metaFreq;
-  }
-  const period = `${m.period ?? ''} ${m.title.en}`.toLowerCase();
-  if (period.includes('daily') || period.includes('day')) return 'daily';
-  if (period.includes('week')) return 'weekly';
-  if (period.includes('month')) return 'monthly';
-  return 'annual';
-}
 
 export const HomeView: React.FC<HomeViewProps> = ({
   state,

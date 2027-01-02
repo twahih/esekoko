@@ -1,0 +1,213 @@
+# Instructions
+
+- Following Playwright test failed.
+- Explain why, be concise, respect Playwright best practices.
+- Provide a snippet of code with the fix, if possible.
+
+# Test info
+
+- Name: account-watchlist.spec.ts >> separate users retain authenticated balances and server-backed watchlists
+- Location: tests/e2e/account-watchlist.spec.ts:4:1
+
+# Error details
+
+```
+Test timeout of 60000ms exceeded.
+```
+
+# Page snapshot
+
+```yaml
+- generic [ref=f3e3]:
+  - banner [ref=f3e4]:
+    - generic [ref=f3e5]:
+      - generic [ref=f3e6]:
+        - button "Esekoko" [ref=f3e7]:
+          - img "Esekoko" [ref=f3e8]
+        - navigation "Primary" [ref=f3e9]:
+          - button "News" [ref=f3e10]
+          - button "Following" [ref=f3e11]
+          - button "Watch" [ref=f3e12]
+          - button "Markets" [ref=f3e13]
+          - button "My positions" [ref=f3e15]
+          - button "More" [ref=f3e17]
+      - textbox "Search stories, topics, markets…" [ref=f3e23]
+      - generic [ref=f3e24]:
+        - button "EN" [ref=f3e25]
+        - button "Light mode" [ref=f3e26]
+        - button "Notifications" [ref=f3e33]:
+          - generic [ref=f3e37]: "1"
+        - generic [ref=f3e38]:
+          - button "RWF 49,695" [ref=f3e39]
+          - button "Add funds" [ref=f3e40]
+        - button "Open account menu" [ref=f3e41]
+  - main [ref=f3e43]:
+    - generic [ref=f3e45]:
+      - generic [ref=f3e46]:
+        - generic [ref=f3e47]:
+          - generic [ref=f3e48]:
+            - heading "Portfolio" [level=1] [ref=f3e49]
+            - button "Hide balances" [ref=f3e50]
+          - generic [ref=f3e54]:
+            - button "Activity" [ref=f3e55]
+            - button "Withdraw" [ref=f3e59]
+            - button "Deposit" [ref=f3e60]
+        - generic [ref=f3e61]:
+          - generic [ref=f3e62]: RWF 49,995
+          - generic [ref=f3e63]: −RWF 5 (0.0%)
+        - generic [ref=f3e70]:
+          - button "1D" [ref=f3e71]
+          - button "1W" [ref=f3e72]
+          - button "1M" [pressed] [ref=f3e73]
+          - button "All" [ref=f3e74]
+        - generic [ref=f3e75]:
+          - button "Positions RWF 300" [ref=f3e76]:
+            - generic [ref=f3e77]: Positions
+            - generic [ref=f3e78]: RWF 300
+          - button "Cash RWF 49,695" [ref=f3e79]:
+            - generic [ref=f3e80]: Cash
+            - generic [ref=f3e81]: RWF 49,695
+          - button "Reserved RWF 0" [ref=f3e82]:
+            - generic [ref=f3e83]: Reserved
+            - generic [ref=f3e84]: RWF 0
+        - generic [ref=f3e85]:
+          - button "Open 1" [active] [ref=f3e86]:
+            - generic [ref=f3e87]: Open
+            - generic [ref=f3e88]: "1"
+          - button "Pending" [ref=f3e90]
+          - button "Closed" [ref=f3e92]
+        - generic [ref=f3e94]:
+          - generic [ref=f3e95]:
+            - combobox "All" [ref=f3e97]:
+              - option "All" [selected]
+              - option "Economy"
+            - combobox "Newest" [ref=f3e99]:
+              - option "Newest" [selected]
+              - option "Value"
+              - option "P/L"
+              - option "Payout"
+              - option "Closing soon"
+          - button "urban inflation for December… Yes · 5 at 60 RWF 300 −RWF 5" [ref=f3e101]:
+            - generic [aria-hidden] [ref=f3e102]: U
+            - generic [ref=f3e103]:
+              - generic [ref=f3e104]: urban inflation for December…
+              - generic [ref=f3e105]: Yes · 5 at 60
+            - generic [ref=f3e106]:
+              - generic [ref=f3e107]: RWF 300
+              - generic [ref=f3e108]: −RWF 5
+      - complementary [ref=f3e109]:
+        - generic [ref=f3e111]:
+          - generic [ref=f3e112]:
+            - button "Close" [ref=f3e113]
+            - button "Share" [ref=f3e116]
+          - generic [ref=f3e123]:
+            - heading "Will urban inflation for December 2026 be above 21.5%?" [level=2] [ref=f3e124]
+            - paragraph [ref=f3e125]: Open · Yes
+          - generic [ref=f3e126]:
+            - generic [ref=f3e127]: 60%
+            - generic [ref=f3e128]: • 0.0 pts
+            - paragraph [ref=f3e132]: Dot marks your entry
+          - generic [ref=f3e133]:
+            - heading "My position" [level=3] [ref=f3e134]
+            - generic [ref=f3e135]:
+              - generic [ref=f3e136]:
+                - generic [ref=f3e137]: Market value
+                - generic [ref=f3e138]: RWF 300
+              - generic [ref=f3e139]:
+                - generic [ref=f3e140]: Unrealized P/L
+                - generic [ref=f3e141]: −RWF 5
+              - generic [ref=f3e142]:
+                - generic [ref=f3e143]: Total cost
+                - generic [ref=f3e144]: RWF 305
+              - generic [ref=f3e145]:
+                - generic [ref=f3e146]: Payout if right
+                - generic [ref=f3e147]: RWF 500
+            - generic [ref=f3e148]:
+              - generic [ref=f3e149]:
+                - generic [ref=f3e150]: Contracts
+                - generic [ref=f3e151]: "5"
+              - generic [ref=f3e152]:
+                - generic [ref=f3e153]: Average price
+                - generic [ref=f3e154]: RWF 60
+              - generic [ref=f3e155]:
+                - generic [ref=f3e156]: Fees paid
+                - generic [ref=f3e157]: RWF 5
+              - generic [ref=f3e158]:
+                - generic [ref=f3e159]: Cash-out estimate
+                - generic [ref=f3e160]: —
+              - generic [ref=f3e161]:
+                - generic [ref=f3e162]: Profit if right
+                - generic [ref=f3e163]: +RWF 195
+              - generic [ref=f3e164]:
+                - generic [ref=f3e165]: Most you can lose
+                - generic [ref=f3e166]: RWF 305
+          - generic [ref=f3e167]:
+            - generic [ref=f3e168]:
+              - generic [ref=f3e169]: Closing time
+              - generic [ref=f3e170]: 8 Jan 2027 · 23:59
+            - generic [ref=f3e171]:
+              - generic [ref=f3e172]: Result source
+              - generic [ref=f3e173]: NISR Consumer Price Index
+            - generic [ref=f3e174]:
+              - generic [ref=f3e175]: Resolution rule
+              - paragraph [ref=f3e176]: YES if NISR's annual urban CPI change for December 2026 is strictly above 21.5% (November 2026 was 21.5%). First published figure counts. If the source publishes nothing that settles this by 15 days after expected publication, the market is void.
+            - button "Market" [ref=f3e177]
+          - generic [ref=f3e181]:
+            - heading "Fills & resting orders" [level=3] [ref=f3e182]
+            - paragraph [ref=f3e183]: No resting orders on this market.
+          - generic [ref=f3e185]:
+            - button "Sell" [ref=f3e186]
+            - button "Buy more" [ref=f3e187]
+  - contentinfo [ref=f3e188]:
+    - generic [ref=f3e189]:
+      - generic [ref=f3e190]:
+        - generic [ref=f3e191]:
+          - img "Esekoko" [ref=f3e192]
+          - paragraph [ref=f3e193]: Play money. Nothing here has cash value.. 18+ only..
+        - generic [ref=f3e194]:
+          - generic [ref=f3e195]: Markets
+          - list [ref=f3e196]:
+            - listitem [ref=f3e197]:
+              - button "Trending" [ref=f3e198]
+            - listitem [ref=f3e199]:
+              - button "Economy" [ref=f3e200]
+            - listitem [ref=f3e201]:
+              - button "Sports" [ref=f3e202]
+            - listitem [ref=f3e203]:
+              - button "Culture" [ref=f3e204]
+            - listitem [ref=f3e205]:
+              - button "Weather & farming" [ref=f3e206]
+            - listitem [ref=f3e207]:
+              - button "Finance" [ref=f3e208]
+            - listitem [ref=f3e209]:
+              - button "Companies" [ref=f3e210]
+            - listitem [ref=f3e211]:
+              - button "Tech & business" [ref=f3e212]
+        - generic [ref=f3e213]:
+          - generic [ref=f3e214]: My positions
+          - list [ref=f3e215]:
+            - listitem [ref=f3e216]:
+              - button "Portfolio & activity" [ref=f3e217]
+            - listitem [ref=f3e218]:
+              - button "Transfers & limits" [ref=f3e219]
+            - listitem [ref=f3e220]:
+              - button "Watchlist" [ref=f3e221]
+            - listitem [ref=f3e222]:
+              - button "Request market" [ref=f3e223]
+        - generic [ref=f3e224]:
+          - generic [ref=f3e225]: How this settles
+          - list [ref=f3e226]:
+            - listitem [ref=f3e227]:
+              - button "Terms of use" [ref=f3e228]
+            - listitem [ref=f3e229]:
+              - button "Market rules" [ref=f3e230]
+            - listitem [ref=f3e231]:
+              - button "Privacy & audit records" [ref=f3e232]
+            - listitem [ref=f3e233]:
+              - button "Responsible play" [ref=f3e234]
+            - listitem [ref=f3e235]:
+              - button "Help Center" [ref=f3e236]
+      - generic [ref=f3e237]:
+        - generic [ref=f3e238]: Esekoko · Play money. Nothing here has cash value. · Each contract pays RWF 100 if right and RWF 0 if wrong. Fee RWF 1 per contract.
+        - generic [ref=f3e239]: English rules are authoritative for settlement. Kinyarwanda and French versions are drafts for review.
+```

@@ -44,7 +44,7 @@ describe('Discovery Stage 7 — Pluggable AI & LLM Configuration + Guardrails', 
     expect(workspaceSrc).toContain('type="password"');
 
     const controlApiSrc = readFileSync(
-      resolve(ROOT_DIR, 'frontend/src/control/controlApi.ts'),
+      resolve(ROOT_DIR, 'frontend/src/api/domains/control/discoveryClient.ts'),
       'utf-8'
     );
     expect(controlApiSrc).toContain('/api/admin/v2/discovery/ai/config');

@@ -12,8 +12,8 @@ import {
   getAvailableCash,
   getReservedCash,
   PAYOUT,
-  quoteCashout,
-} from '../engine';
+} from '../shared/stateSelectors';
+import { quoteCashout } from '../api/adapters/localExchangeFallback';
 import {
   formatKigaliDate,
   formatMoney,
@@ -354,8 +354,10 @@ export const PortfolioView: React.FC<PortfolioViewProps> = ({
             : null;
 
         // Cash-out estimate = Σ(bid × fillable) − sell fees
-        const localQuote = quoteCashout(state, market.id, side, Math.max(0, availableToSell));
         const bpCashout = bp && bp.cashout && (bp.cashout.side === side || singleSideHeld) ? bp.cashout : null;
+        const localQuote = bpCashout
+          ? { marketId: market.id, side, requested: Math.max(0, availableToSell), contracts: 0, averagePrice: null, fee: 0, receive: 0, unfilled: Math.max(0, availableToSell) }
+          : quoteCashout(state, market.id, side, Math.max(0, availableToSell));
 
         const cashoutContracts = bpCashout ? bpCashout.contracts : localQuote.contracts;
         const cashoutEstimate =

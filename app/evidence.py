@@ -6,7 +6,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import db
+from . import db_core as db, http_safe
 
 
 MAX_ARTIFACT_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -192,10 +192,8 @@ def capture_url_snapshot(
     archive_dir: str | Path | None = None,
     fetcher=None,
 ) -> dict:
-    from . import connectors
-
     db.assert_not_in_transaction(con, "evidence.capture_url_snapshot")
-    response = fetcher(url) if fetcher is not None else connectors.fetch_safe(url)
+    response = fetcher(url) if fetcher is not None else http_safe.fetch_safe(url)
     raw_bytes = getattr(response, "content", None)
     if raw_bytes is None:
         raw_bytes = str(getattr(response, "text", "")).encode("utf-8")

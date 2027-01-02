@@ -103,7 +103,7 @@ class Slice1StdlibTests(unittest.TestCase):
             sqlite_tables = {
                 row["name"]
                 for row in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name != 'alembic_version'"
                 ).fetchall()
                 if not any(
                     row["name"] == prefix or row["name"].startswith(f"{prefix}_")

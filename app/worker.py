@@ -14,8 +14,10 @@ import sys
 import time
 from typing import Callable
 
-from . import ai_pipeline, backups, connectors, db, lifecycle, push
+from . import ai_pipeline, backups, connectors, db, db_core, lifecycle, push
 from .config import Settings
+from .platform.outbox import OutboxRelay
+from .platform.service_boundaries import steps_for_profile, validate_service_profile
 from .sources import runner as source_runner
 
 log = logging.getLogger("esekoko.worker")
@@ -180,20 +182,25 @@ class WorkerRuntime:
         mode: str = "standalone",
         sync_nba_games_fn: Callable | None = None,
         process_data_sources_fn: Callable | None = None,
+        outbox_relay: OutboxRelay | None = None,
+        profile: str = "all",
     ):
         self.settings = settings
         self.mode = mode if mode in ("embedded", "standalone") else "standalone"
-        self.owner = owner or f"worker-{os.getpid()}"
+        self.profile = validate_service_profile(profile)
+        self.enabled_steps: frozenset[str] = frozenset(steps_for_profile(self.profile))
+        self.owner = owner or f"worker-{self.profile}-{os.getpid()}"
         self.heartbeat_owner = f"{self.mode}:{self.owner}"
         self.sync_nba_games_fn = sync_nba_games_fn
         self.process_data_sources_fn = process_data_sources_fn
+        self.outbox_relay = outbox_relay or OutboxRelay(settings, owner=self.owner)
         self.next_backup = time.time() + settings.backup_interval_seconds
 
     def _safe_record_step_error(self, step_name: str, exc: BaseException, con=None) -> None:
         own_con = con is None
         conn = None
         try:
-            conn = db.connect(self.settings.db_path) if own_con else con
+            conn = db_core.open_connection(self.settings) if own_con else con
             record_step_error(conn, step_name, exc)
         except Exception:
             log.exception("failed to persist worker step error for %s", step_name)
@@ -205,7 +212,7 @@ class WorkerRuntime:
         own_con = con is None
         conn = None
         try:
-            conn = db.connect(self.settings.db_path) if own_con else con
+            conn = db_core.open_connection(self.settings) if own_con else con
             record_step_success(conn, step_name)
         except Exception:
             log.exception("failed to persist worker step success for %s", step_name)
@@ -217,7 +224,7 @@ class WorkerRuntime:
         ts = time.time() if now is None else float(now)
         expiry = ts + WORKER_STALE_SECONDS
         own_con = con is None
-        conn = db.connect(self.settings.db_path) if own_con else con
+        conn = db_core.open_connection(self.settings) if own_con else con
         try:
             def _upsert(c):
                 c.execute(
@@ -233,7 +240,7 @@ class WorkerRuntime:
                 conn.close()
 
     def run_lifecycle_step(self) -> None:
-        con = db.connect(self.settings.db_path)
+        con = db_core.open_connection(self.settings)
         try:
             def _claim(c):
                 return acquire_lease(c, "lifecycle", self.owner, ttl_seconds=30.0)
@@ -256,7 +263,7 @@ class WorkerRuntime:
             con.close()
 
     def run_connectors_step(self) -> None:
-        con = db.connect(self.settings.db_path)
+        con = db_core.open_connection(self.settings)
         try:
             got_lease = db.tx_retry(con, lambda c: acquire_lease(c, "connectors", self.owner, ttl_seconds=120.0))
             if not got_lease:
@@ -284,7 +291,7 @@ class WorkerRuntime:
             raise
 
     def run_ai_jobs_step(self) -> dict:
-        con = db.connect(self.settings.db_path)
+        con = db_core.open_connection(self.settings)
         try:
             got_lease = db.tx_retry(con, lambda c: acquire_lease(c, "ai_pipeline", self.owner, ttl_seconds=120.0))
             if not got_lease:
@@ -308,16 +315,38 @@ class WorkerRuntime:
 
     def run_push_step(self) -> None:
         try:
-            push.dispatch_outbox(self.settings.db_path)
+            push.dispatch_outbox(self.settings.db_path, settings=self.settings)
             self._safe_record_step_success("push")
         except Exception as exc:
             self._safe_record_step_error("push", exc)
             raise
 
+    def run_outbox_step(self) -> dict:
+        con = db_core.open_connection(self.settings)
+        try:
+            got_lease = db.tx_retry(
+                con, lambda c: acquire_lease(c, "outbox_relay", self.owner, ttl_seconds=60.0)
+            )
+            if not got_lease:
+                return {"claimed": 0, "dispatched": 0, "retried": 0, "failed": 0}
+            try:
+                res = self.outbox_relay.relay_once()
+                self._safe_record_step_success("outbox", con=con)
+                return res
+            except Exception as exc:
+                self._safe_record_step_error("outbox", exc, con=con)
+                raise
+            finally:
+                db.tx_retry(con, lambda c: release_lease(c, "outbox_relay", self.owner))
+        finally:
+            con.close()
+
     def run_backup_step(self) -> None:
+        if getattr(self.settings, "db_backend", "sqlite") == "postgres":
+            return
         if time.time() < self.next_backup:
             return
-        con = db.connect(self.settings.db_path)
+        con = db_core.open_connection(self.settings)
         try:
             got_lease = db.tx_retry(con, lambda c: acquire_lease(c, "backup", self.owner, ttl_seconds=300.0))
             if not got_lease:
@@ -335,14 +364,36 @@ class WorkerRuntime:
             con.close()
 
     def run_once_sync(self) -> dict:
-        self.run_lifecycle_step()
-        self.run_connectors_step()
-        self.run_sources_step()
-        self.run_ai_jobs_step()
-        self.run_push_step()
-        self.run_backup_step()
+        executed: list[str] = []
+        outbox_res: dict | None = None
+        if "lifecycle" in self.enabled_steps:
+            self.run_lifecycle_step()
+            executed.append("lifecycle")
+        if "connectors" in self.enabled_steps:
+            self.run_connectors_step()
+            executed.append("connectors")
+        if "sources" in self.enabled_steps:
+            self.run_sources_step()
+            executed.append("sources")
+        if "ai_pipeline" in self.enabled_steps:
+            self.run_ai_jobs_step()
+            executed.append("ai_pipeline")
+        if "outbox" in self.enabled_steps:
+            outbox_res = self.run_outbox_step()
+            executed.append("outbox")
+        if "push" in self.enabled_steps:
+            self.run_push_step()
+            executed.append("push")
+        if "backup" in self.enabled_steps:
+            self.run_backup_step()
+            executed.append("backup")
         self.record_heartbeat()
-        return {"connectors_executed": True}
+        return {
+            "profile": self.profile,
+            "executed_steps": executed,
+            "connectors_executed": "connectors" in executed,
+            "outbox": outbox_res,
+        }
 
     async def _lifecycle_loop(self, poll_seconds: float) -> None:
         while True:
@@ -365,13 +416,16 @@ class WorkerRuntime:
             await asyncio.sleep(poll_seconds)
 
     async def _jobs_loop(self, poll_seconds: float) -> None:
+        step_map = (
+            ("connectors", self.run_connectors_step),
+            ("sources", self.run_sources_step),
+            ("outbox", self.run_outbox_step),
+            ("push", self.run_push_step),
+            ("backup", self.run_backup_step),
+        )
+        active = [(name, fn) for name, fn in step_map if name in self.enabled_steps]
         while True:
-            for name, fn in (
-                ("connectors", self.run_connectors_step),
-                ("sources", self.run_sources_step),
-                ("push", self.run_push_step),
-                ("backup", self.run_backup_step),
-            ):
+            for name, fn in active:
                 try:
                     await asyncio.to_thread(fn)
                 except asyncio.CancelledError:
@@ -383,11 +437,14 @@ class WorkerRuntime:
     async def run_forever(self, poll_seconds: float = 1.0) -> None:
         # Run market lifecycle, AI drafting, and external polling in independent concurrent loops
         # so slow AI calls or network fetches can NEVER delay market closing or settlement.
-        await asyncio.gather(
-            self._lifecycle_loop(poll_seconds),
-            self._ai_loop(poll_seconds),
-            self._jobs_loop(poll_seconds),
-        )
+        tasks = []
+        if "lifecycle" in self.enabled_steps:
+            tasks.append(self._lifecycle_loop(poll_seconds))
+        if "ai_pipeline" in self.enabled_steps:
+            tasks.append(self._ai_loop(poll_seconds))
+        if any(s in self.enabled_steps for s in ("connectors", "sources", "outbox", "push", "backup")):
+            tasks.append(self._jobs_loop(poll_seconds))
+        await asyncio.gather(*tasks)
 
 
 def main(argv=None) -> int:
@@ -398,8 +455,8 @@ def main(argv=None) -> int:
 
     settings = Settings()
     settings.validate()
-    db.init(settings.db_path, settings.mode)
-    from .main import build_worker_callbacks
+    db.init_for_settings(settings)
+    from .worker_callbacks import build_worker_callbacks
 
     sync_nba_games_fn, process_data_sources_fn = build_worker_callbacks(settings)
     runtime = WorkerRuntime(

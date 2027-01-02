@@ -1,4 +1,4 @@
-import { getBestBid, PAYOUT } from '../engine';
+import { getBestBid, PAYOUT } from '../shared/stateSelectors';
 import type { ExchangeState, Market, Side } from '../types';
 
 export type BookState = 'two_sided' | 'one_sided' | 'empty';

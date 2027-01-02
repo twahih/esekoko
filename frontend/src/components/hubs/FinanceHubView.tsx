@@ -10,7 +10,7 @@ import { formatNbaMultiplier } from '../../sports/nbaMockData';
 import type { NbaTicketSelection } from '../../sports/nbaTypes';
 import type { ExchangeState, Market, Side } from '../../types';
 import { SportsLogo } from '../sports/SportsLogo';
-import { getBestAsk } from '../../engine';
+import { getBestAsk } from '../../shared/stateSelectors';
 
 interface FinanceHubViewProps {
   state: ExchangeState;

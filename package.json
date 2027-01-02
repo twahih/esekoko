@@ -17,7 +17,8 @@
     "test:e2e": "node scripts/run-e2e.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist frontend/dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "check:boundaries": "node scripts/check-frontend-boundaries.mjs && python3 scripts/check-architecture.py && python3 scripts/check-schema-parity.py && python3 scripts/check-extraction-readiness.py"
   },
   "dependencies": {
     "@fontsource/schibsted-grotesk": "^6.0.1",

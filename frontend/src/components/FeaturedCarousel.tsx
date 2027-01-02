@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
-import { PAYOUT } from '../engine';
+import { PAYOUT } from '../shared/stateSelectors';
 import {
   CATEGORY_LABELS,
   formatKigaliDate,

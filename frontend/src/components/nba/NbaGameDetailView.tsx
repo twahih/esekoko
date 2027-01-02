@@ -23,7 +23,7 @@ import {
   Star,
   Upload,
 } from 'lucide-react';
-import { PAYOUT } from '../../engine';
+import { PAYOUT } from '../../shared/stateSelectors';
 import { formatKigaliDate, formatKigaliTime, formatVolumeContracts, translate, type Locale } from '../../i18n';
 import { getTimeZoneShortLabel } from '../../utils/time';
 import { useOptionalBackendBridge } from '../../api/ExchangeServicesContext';

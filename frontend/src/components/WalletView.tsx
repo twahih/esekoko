@@ -11,7 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { QUICK_DEPOSIT_AMOUNTS, RWANDA_BANKS } from '../constants/payments';
-import { getAvailableCash, getReservedCash } from '../engine';
+import { getAvailableCash, getReservedCash } from '../shared/stateSelectors';
 import {
   formatKigaliDate,
   formatKigaliTime,

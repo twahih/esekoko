@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from urllib.robotparser import RobotFileParser
 
-from .. import connectors, db, discovery_clustering, discovery_media, evidence
+from .. import connectors, db_core as db, discovery_clustering, discovery_media, evidence
 from . import runner
 
 SOURCE_KEY = "rss_atom"

@@ -483,7 +483,7 @@ def test_negative_cache_and_enrich_items_missing_images(tmp_path):
         return FakeBlockedResp()
 
     with patch("app.discovery_media.connectors.safe_url", return_value=blocked_url), patch(
-        "app.discovery_media.httpx.stream", side_effect=fake_stream
+        "app.discovery_media.http_safe.pooled_stream", side_effect=fake_stream
     ):
         with pytest.raises(discovery_media.MediaValidationError, match="bot challenge"):
             discovery_media.fetch_and_cache_remote_image(db_path, blocked_url)

@@ -7,7 +7,7 @@ import type {
   SuggestionCategory,
   SuggestionStatus,
 } from './types';
-import { PAYOUT } from './engine';
+import { PAYOUT } from './shared/stateSelectors';
 
 export const SUGGESTION_CATEGORIES: SuggestionCategory[] = [
   'Politics',

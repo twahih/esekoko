@@ -90,6 +90,7 @@ TABLES_IN_ORDER = [
     "agent_jobs",
     "ai_usage_ledger",
     "content_revisions",
+    "outbox_events",
 ]
 
 
@@ -183,6 +184,7 @@ def migrate(sqlite_path: str, dsn: str | None = None) -> dict[str, int]:
                     "social_reports",
                     "social_chat_messages",
                     "support_messages",
+                    "outbox_events",
                 ):
                     if counts.get(table, 0) > 0:
                         cur.execute(

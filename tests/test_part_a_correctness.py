@@ -199,11 +199,14 @@ def test_part_a_portfolio_reconciles_open_netting_and_fees_and_counts(env):
     assert pf["settled_realized_pnl"] == 0
     assert pf["realized_pnl"] == -40
     assert pf["fees_paid"] > 0
+    # Exact reconciliation identity with fee-inclusive per-position unrealized_pnl:
+    # open_position_fees = cost_paid_total - cost_total are already deducted inside unrealized_pnl
+    open_fees = sum(p["cost_paid_total"] - p["cost_total"] for p in pf["positions"])
     assert pf["equity_change"] == (
         pf["settled_realized_pnl"]
         + pf["netting_realized_pnl"]
         + pf["unrealized_pnl"]
-        - pf["fees_paid"]
+        - (pf["fees_paid"] - open_fees)
     )
     assert pf["equity"] - pf["total_deposits"] == pf["equity_change"]
 

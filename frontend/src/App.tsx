@@ -15,17 +15,19 @@ import { DesktopMoreMenu, MobileMoreSheet, type MoreMenuCallbacks } from './comp
 import { MobileScrollChromeProvider } from './components/mobile/MobileScrollChrome';
 import { recordMarketVisit } from './components/mobile/RecentVisitsRail';
 import {
-  cancelUserOrder,
   createEmptyBackendState,
-  createInitialState,
-  depositPlayFunds,
   getAvailableCash,
   getPosition,
   getReservedCash,
-  loadState,
   markAllNotificationsRead,
   markNotificationsRead,
   otherSide,
+} from './shared/stateSelectors';
+import {
+  cancelUserOrder,
+  createInitialState,
+  depositPlayFunds,
+  loadState,
   placeOrder,
   quoteCashout,
   registerAccount,
@@ -34,7 +36,7 @@ import {
   signOutAccount,
   switchDemoAccount,
   withdrawPlayFunds,
-} from './engine';
+} from './api/adapters/localExchangeFallback';
 import { ExchangeServicesProvider } from './api/ExchangeServicesContext';
 import { applyBackendAccountSnapshot } from './api/syncBackendState';
 import type { BackendMeResponse } from './api/contracts';
@@ -135,45 +137,25 @@ import { StoryDetailView } from './discovery/StoryDetailView';
 import { TodayView } from './discovery/TodayView';
 import { WatchView } from './discovery/WatchView';
 
-const LOCALE_STORAGE_KEY = 'esekoko_locale';
-const THEME_STORAGE_KEY = 'esekoko_theme';
-const VIEWMODE_STORAGE_KEY = 'esekoko_view_mode';
-const WATCHLIST_STORAGE_KEY = 'esekoko_watchlist';
-const CATEGORIES = [
-  'All',
-  'Economy',
-  'Sports',
-  'Culture',
-  'Weather & farming',
-  'Finance',
-  'Companies',
-  'Tech & business',
-] as const;
+import {
+  APP_CATEGORIES as CATEGORIES,
+  LOCALE_STORAGE_KEY,
+  readInitialIsDark,
+  readInitialLocale,
+  readInitialViewMode,
+  THEME_STORAGE_KEY,
+  VIEWMODE_STORAGE_KEY,
+  WATCHLIST_STORAGE_KEY,
+} from './features/app/preferences';
+
 const IS_BACKEND_BUILD = import.meta.env.VITE_API_MODE === 'backend';
 
 export default function App() {
   const [state, setState] = useState<ExchangeState>(() =>
     IS_BACKEND_BUILD ? createEmptyBackendState() : loadState()
   );
-  const [locale, setLocale] = useState<Locale>(() => {
-    try {
-      const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
-      if (saved === 'rw' || saved === 'en' || saved === 'fr') return saved;
-    } catch {
-      // Ignore storage access errors in restricted iframe contexts
-    }
-    return 'en';
-  });
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === 'dark') return true;
-      if (saved === 'light') return false;
-    } catch {
-      // Ignore storage access errors in restricted iframe contexts
-    }
-    return true;
-  });
+  const [locale, setLocale] = useState<Locale>(readInitialLocale);
+  const [isDark, setIsDark] = useState<boolean>(readInitialIsDark);
 
   const [authChecking, setAuthChecking] = useState<boolean>(() => IS_BACKEND_BUILD);
   const isPopStateRef = useRef(false);
@@ -208,14 +190,7 @@ export default function App() {
   const [nbaRouteSheetOpen, setNbaRouteSheetOpen] = useState(false);
   const [nbaRouteComboLegs, setNbaRouteComboLegs] = useState<NbaComboLeg[]>([]);
   const [nbaRouteComboOpen, setNbaRouteComboOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<DiscoveryViewMode>(() => {
-    try {
-      const saved = localStorage.getItem(VIEWMODE_STORAGE_KEY);
-      return saved === 'trader' ? 'trader' : 'prediction';
-    } catch {
-      return 'prediction';
-    }
-  });
+  const [viewMode, setViewMode] = useState<DiscoveryViewMode>(readInitialViewMode);
   const [watchlist, setWatchlist] = useState<string[]>([]);
   const [watchlistLoading, setWatchlistLoading] = useState(false);
   const watchlistMutations = useRef(new Set<string>());

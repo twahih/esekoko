@@ -8,7 +8,7 @@ const ROOT_DIR = resolve(TEST_DIR, '../../..');
 
 describe('Stage 6 — Built-in Search, Cursor Pagination & Neutral Ranking Contracts', () => {
   it('exposes cursor pagination and SSE stream path in discoveryApi.ts', () => {
-    const apiSrc = readFileSync(resolve(ROOT_DIR, 'frontend/src/discovery/discoveryApi.ts'), 'utf-8');
+    const apiSrc = readFileSync(resolve(ROOT_DIR, 'frontend/src/api/domains/discovery.ts'), 'utf-8');
     expect(apiSrc).toContain("DISCOVERY_STREAM_PATH = '/api/discovery/stream'");
     expect(apiSrc).toContain("qs.set('cursor', params.cursor)");
     expect(apiSrc).toContain("qs.set('cursor', cursor)");

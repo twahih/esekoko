@@ -19,7 +19,7 @@ describe('Stage 4 — X (Twitter) Integration & Compliance', () => {
     expect(deskSrc.includes('X_BEARER_TOKEN')).toBe(false);
     expect(deskSrc.includes('TWITTER_BEARER_TOKEN')).toBe(false);
 
-    const apiSrc = readFileSync(resolve(ROOT_DIR, 'frontend/src/control/controlApi.ts'), 'utf-8');
+    const apiSrc = readFileSync(resolve(ROOT_DIR, 'frontend/src/api/domains/control/discoveryClient.ts'), 'utf-8');
     expect(apiSrc).toContain('/api/admin/v2/discovery/x/sync-deletes');
     expect(apiSrc).toContain('/api/admin/v2/discovery/x/usage');
     expect(apiSrc.includes('X_BEARER_TOKEN')).toBe(false);

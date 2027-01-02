@@ -3,7 +3,7 @@ import json
 import os
 import time
 
-from . import db
+from . import db_core as db
 
 
 MESSAGES = {
@@ -55,8 +55,9 @@ def enqueue(con, user_id, event_type, entity_id, created=None):
         return None
     event_id = f"{event_type}:{entity_id}:user:{user_id}"
     con.execute(
-        "INSERT OR IGNORE INTO push_outbox "
-        "(event_id,user_id,event_type,entity_id,created,next_attempt) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO push_outbox "
+        "(event_id,user_id,event_type,entity_id,created,next_attempt) VALUES (?,?,?,?,?,?) "
+        "ON CONFLICT (event_id) DO NOTHING",
         (event_id, user_id, event_type, str(entity_id), event_time, 0),
     )
     return event_id
@@ -95,14 +96,16 @@ def _message(event_type, locale, event_id):
     }
 
 
-def dispatch_outbox(db_path, sender=None, now=None, limit=100):
+def dispatch_outbox(db_path, sender=None, now=None, limit=100, settings=None):
     """Dispatch due events outside database transactions; failures remain retryable."""
     config = vapid_config()
     if sender is None and not config:
         return 0
     send = sender or _default_sender
     now = time.time() if now is None else now
-    con = db.connect(db_path)
+    def _open():
+        return db.open_connection(settings) if settings is not None else db.connect(db_path)
+    con = _open()
     try:
         with db.tx(con):
             con.execute(
@@ -130,8 +133,9 @@ def dispatch_outbox(db_path, sender=None, now=None, limit=100):
                 ).fetchall()
                 for subscription in subscriptions:
                     con.execute(
-                        "INSERT OR IGNORE INTO push_deliveries "
-                        "(event_id,subscription_id,next_attempt) VALUES (?,?,0)",
+                        "INSERT INTO push_deliveries "
+                        "(event_id,subscription_id,next_attempt) VALUES (?,?,0) "
+                        "ON CONFLICT (event_id, subscription_id) DO NOTHING",
                         (event["event_id"], subscription["id"]),
                     )
     finally:
@@ -139,7 +143,7 @@ def dispatch_outbox(db_path, sender=None, now=None, limit=100):
 
     dispatched = 0
     for event in events:
-        con = db.connect(db_path)
+        con = _open()
         try:
             deliveries = con.execute(
                 "SELECT d.*,s.endpoint,s.p256dh,s.auth,s.locale,s.active "
@@ -157,7 +161,7 @@ def dispatch_outbox(db_path, sender=None, now=None, limit=100):
                 send(delivery, _message(event["event_type"], delivery["locale"], event["event_id"]))
             except Exception as exc:
                 error = exc
-            con = db.connect(db_path)
+            con = _open()
             try:
                 with db.tx(con):
                     attempts = delivery["attempts"] + 1
@@ -194,7 +198,7 @@ def dispatch_outbox(db_path, sender=None, now=None, limit=100):
             finally:
                 con.close()
 
-        con = db.connect(db_path)
+        con = _open()
         try:
             with db.tx(con):
                 remaining = con.execute(

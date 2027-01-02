@@ -9,7 +9,7 @@ import time
 
 from . import db, engine, seed
 from .config import Settings
-from .main import hash_password, normalise_phone
+from .security import hash_password, normalise_phone
 
 
 def main(argv):

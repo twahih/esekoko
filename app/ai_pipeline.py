@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import connectors, db
+from . import connectors, db_core as db
 from .sources import x_api
 
 META_CONFIG_KEY = "llm_provider_config"
@@ -551,8 +551,17 @@ def _post_json(
     if fetcher is not None:
         resp = fetcher(url, headers=req_headers, content=body_bytes, timeout=timeout)
     else:
+        from . import http_safe
+
         validate_llm_base_url(url, allow_dns_failure=False)
-        resp = httpx.post(url, headers=req_headers, content=body_bytes, timeout=timeout, follow_redirects=False)
+        resp = http_safe.pooled_request(
+            "POST",
+            url,
+            headers=req_headers,
+            content=body_bytes,
+            timeout=timeout,
+            follow_redirects=False,
+        )
 
     status = int(getattr(resp, "status_code", 502))
     raw_text = ""

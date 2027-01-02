@@ -1,4 +1,4 @@
-"""Multi-rail payment providers.
+"""Multi-rail payment providers with pooled HTTP reuse and OAuth token caching.
 
 Supported rails:
   - `momo`   : MTN MoMo Open API (Collections / Disbursements)
@@ -11,16 +11,80 @@ In `play` mode, rails whose live API keys are unset fall back cleanly to `Fake`
 so end-to-end UX works without external credentials. In `real` mode, missing
 credentials refuse transactions instead of simulating money.
 """
+from __future__ import annotations
+
 import base64
 import hashlib
 import hmac
 import os
+import threading
+import time
+from typing import Any, Protocol
 
 import httpx
 
 from .branding import BRAND
 
 SUPPORTED_RAILS = ("momo", "airtel", "bank", "card", "fake")
+
+_CLIENT_LOCK = threading.Lock()
+_CLIENT: Any = None
+_ORIG_POST = getattr(httpx, "post", None)
+_ORIG_GET = getattr(httpx, "get", None)
+_TOKEN_LOCK = threading.Lock()
+_TOKEN_CACHE: dict[tuple[str, str, str], tuple[str, float]] = {}
+
+
+def _get_client():
+    global _CLIENT
+    client_cls = getattr(httpx, "Client", None)
+    if client_cls is None:
+        return None
+    with _CLIENT_LOCK:
+        if _CLIENT is None or getattr(_CLIENT, "is_closed", False):
+            limits_cls = getattr(httpx, "Limits", None)
+            kwargs: dict[str, Any] = {}
+            if limits_cls is not None:
+                kwargs["limits"] = limits_cls(max_connections=20, max_keepalive_connections=10)
+            _CLIENT = client_cls(**kwargs)
+        return _CLIENT
+
+
+def close_client() -> None:
+    """Close and reset the shared payment HTTP client."""
+    global _CLIENT
+    with _CLIENT_LOCK:
+        if _CLIENT is not None:
+            try:
+                _CLIENT.close()
+            finally:
+                _CLIENT = None
+
+
+def clear_token_cache() -> None:
+    """Clear cached OAuth tokens across payment rails (useful in tests/key rotation)."""
+    with _TOKEN_LOCK:
+        _TOKEN_CACHE.clear()
+
+
+def _http_call(method: str, url: str, **kwargs):
+    m_lower = method.lower()
+    if m_lower == "post" and getattr(httpx, "post", None) is not _ORIG_POST:
+        return httpx.post(url, **kwargs)
+    if m_lower == "get" and getattr(httpx, "get", None) is not _ORIG_GET:
+        return httpx.get(url, **kwargs)
+    client = _get_client()
+    if client is not None:
+        return client.request(method.upper(), url, **kwargs)
+    return getattr(httpx, m_lower)(url, **kwargs)
+
+
+class PaymentRailPort(Protocol):
+    """Port interface satisfied by all payment rail adapters."""
+
+    def start(self, direction: str, reference: str, amount: int, phone: str, account_hint: str = ""): ...
+
+    def status(self, direction: str, reference: str) -> str: ...
 
 
 def verify_webhook_signature(body: bytes, signature: str, secret: str) -> bool:
@@ -44,8 +108,10 @@ class Fake:
 
 
 class MoMo:
-    PRODUCTS = {"deposit": ("collection", "requesttopay", "payer"),
-                "withdrawal": ("disbursement", "transfer", "payee")}
+    PRODUCTS = {
+        "deposit": ("collection", "requesttopay", "payer"),
+        "withdrawal": ("disbursement", "transfer", "payee"),
+    }
 
     def __init__(self, settings, config=None):
         self.s = settings
@@ -68,25 +134,39 @@ class MoMo:
         key = self.config.get("subscription_key") or os.environ[prefix + "SUBSCRIPTION_KEY"]
         api_user = self.config.get("api_user") or os.environ[prefix + "API_USER"]
         api_key = self.config.get("api_key") or os.environ[prefix + "API_KEY"]
-        basic = base64.b64encode(f"{api_user}:{api_key}".encode()).decode()
-        base_url = self.config.get("base_url") or self.s.momo_base_url
-        r = httpx.post(
-            f"{base_url}/{product}/token/",
-            timeout=15,
-            headers={"Authorization": f"Basic {basic}", "Ocp-Apim-Subscription-Key": key},
-        )
-        r.raise_for_status()
+        base_url = (self.config.get("base_url") or self.s.momo_base_url).rstrip("/")
+        cache_key = ("momo", base_url, f"{product}:{api_user}")
+        now = time.time()
+        with _TOKEN_LOCK:
+            cached = _TOKEN_CACHE.get(cache_key)
+        if cached and cached[1] > now:
+            token = cached[0]
+        else:
+            basic = base64.b64encode(f"{api_user}:{api_key}".encode()).decode()
+            r = _http_call(
+                "POST",
+                f"{base_url}/{product}/token/",
+                timeout=15,
+                headers={"Authorization": f"Basic {basic}", "Ocp-Apim-Subscription-Key": key},
+            )
+            r.raise_for_status()
+            payload = r.json()
+            token = payload["access_token"]
+            ttl = max(30, int(payload.get("expires_in") or 3600) - 30)
+            with _TOKEN_LOCK:
+                _TOKEN_CACHE[cache_key] = (token, now + ttl)
         return {
-            "Authorization": f"Bearer {r.json()['access_token']}",
+            "Authorization": f"Bearer {token}",
             "Ocp-Apim-Subscription-Key": key,
             "X-Target-Environment": self.config.get("target_environment") or self.s.momo_target,
         }
 
     def start(self, direction, reference, amount, phone, account_hint=""):
         product, op, party = self.PRODUCTS[direction]
-        base_url = self.config.get("base_url") or self.s.momo_base_url
+        base_url = (self.config.get("base_url") or self.s.momo_base_url).rstrip("/")
         msisdn = account_hint or phone
-        r = httpx.post(
+        r = _http_call(
+            "POST",
             f"{base_url}/{product}/v1_0/{op}",
             timeout=20,
             headers={**self._headers(product), "X-Reference-Id": reference},
@@ -103,8 +183,9 @@ class MoMo:
 
     def status(self, direction, reference):
         product, op, _ = self.PRODUCTS[direction]
-        base_url = self.config.get("base_url") or self.s.momo_base_url
-        r = httpx.get(
+        base_url = (self.config.get("base_url") or self.s.momo_base_url).rstrip("/")
+        r = _http_call(
+            "GET",
             f"{base_url}/{product}/v1_0/{op}/{reference}",
             timeout=15,
             headers=self._headers(product),
@@ -125,8 +206,11 @@ class AirtelMoney:
         )
 
     def _base_url(self):
-        return (self.config.get("base_url") or getattr(self.s, "airtel_base_url", None)
-                or os.getenv("AIRTEL_BASE_URL", "https://openapiuat.airtel.africa")).rstrip("/")
+        return (
+            self.config.get("base_url")
+            or getattr(self.s, "airtel_base_url", None)
+            or os.getenv("AIRTEL_BASE_URL", "https://openapiuat.airtel.africa")
+        ).rstrip("/")
 
     def _country(self):
         return self.config.get("country") or getattr(self.s, "airtel_country", None) or os.getenv("AIRTEL_COUNTRY", "RW")
@@ -137,13 +221,26 @@ class AirtelMoney:
     def _token(self):
         client_id = self.config.get("client_id") or os.environ["AIRTEL_CLIENT_ID"]
         client_secret = self.config.get("client_secret") or os.environ["AIRTEL_CLIENT_SECRET"]
-        r = httpx.post(
-            f"{self._base_url()}/auth/oauth2/token",
+        base_url = self._base_url()
+        cache_key = ("airtel", base_url, str(client_id))
+        now = time.time()
+        with _TOKEN_LOCK:
+            cached = _TOKEN_CACHE.get(cache_key)
+        if cached and cached[1] > now:
+            return cached[0]
+        r = _http_call(
+            "POST",
+            f"{base_url}/auth/oauth2/token",
             timeout=15,
             json={"client_id": client_id, "client_secret": client_secret, "grant_type": "client_credentials"},
         )
         r.raise_for_status()
-        return r.json()["access_token"]
+        payload = r.json()
+        token = payload["access_token"]
+        ttl = max(30, int(payload.get("expires_in") or 1800) - 30)
+        with _TOKEN_LOCK:
+            _TOKEN_CACHE[cache_key] = (token, now + ttl)
+        return token
 
     def _headers(self):
         return {
@@ -163,12 +260,12 @@ class AirtelMoney:
             payload["subscriber"] = {"country": self._country(), "currency": self._currency(), "msisdn": msisdn}
         else:
             payload["payee"] = {"msisdn": msisdn}
-        r = httpx.post(f"{self._base_url()}{path}", timeout=20, headers=self._headers(), json=payload)
+        r = _http_call("POST", f"{self._base_url()}{path}", timeout=20, headers=self._headers(), json=payload)
         r.raise_for_status()
 
     def status(self, direction, reference):
         path = f"/standard/v1/payments/{reference}" if direction == "deposit" else f"/standard/v1/disbursements/{reference}"
-        r = httpx.get(f"{self._base_url()}{path}", timeout=15, headers=self._headers())
+        r = _http_call("GET", f"{self._base_url()}{path}", timeout=15, headers=self._headers())
         r.raise_for_status()
         tx_status = (r.json().get("data", {}).get("transaction", {}) or {}).get("status", "")
         return {"TS": "success", "SUCCESS": "success", "TF": "failed", "FAILED": "failed"}.get(tx_status, "pending")
@@ -186,8 +283,11 @@ class BankTransfer:
         )
 
     def _base_url(self):
-        return (self.config.get("base_url") or getattr(self.s, "bank_base_url", None)
-                or os.getenv("BANK_TRANSFER_BASE_URL", "")).rstrip("/")
+        return (
+            self.config.get("base_url")
+            or getattr(self.s, "bank_base_url", None)
+            or os.getenv("BANK_TRANSFER_BASE_URL", "")
+        ).rstrip("/")
 
     def _headers(self):
         api_key = self.config.get("api_key") or os.environ["BANK_TRANSFER_API_KEY"]
@@ -195,7 +295,8 @@ class BankTransfer:
 
     def start(self, direction, reference, amount, phone, account_hint=""):
         currency = self.config.get("currency") or getattr(self.s, "bank_currency", "RWF")
-        r = httpx.post(
+        r = _http_call(
+            "POST",
             f"{self._base_url()}/transfers",
             timeout=20,
             headers=self._headers(),
@@ -212,7 +313,7 @@ class BankTransfer:
         r.raise_for_status()
 
     def status(self, direction, reference):
-        r = httpx.get(f"{self._base_url()}/transfers/{reference}", timeout=15, headers=self._headers())
+        r = _http_call("GET", f"{self._base_url()}/transfers/{reference}", timeout=15, headers=self._headers())
         r.raise_for_status()
         raw = str(r.json().get("status", "")).lower()
         return {"success": "success", "completed": "success", "settled": "success", "failed": "failed", "rejected": "failed"}.get(raw, "pending")
@@ -227,8 +328,11 @@ class CardPayment:
         return bool(self.config.get("secret_key") or os.getenv("CARD_SECRET_KEY"))
 
     def _base_url(self):
-        return (self.config.get("base_url") or getattr(self.s, "card_base_url", None)
-                or os.getenv("CARD_BASE_URL", "https://api.flutterwave.com")).rstrip("/")
+        return (
+            self.config.get("base_url")
+            or getattr(self.s, "card_base_url", None)
+            or os.getenv("CARD_BASE_URL", "https://api.flutterwave.com")
+        ).rstrip("/")
 
     def _headers(self):
         secret = self.config.get("secret_key") or os.environ["CARD_SECRET_KEY"]
@@ -237,7 +341,8 @@ class CardPayment:
     def start(self, direction, reference, amount, phone, account_hint=""):
         currency = self.config.get("currency") or getattr(self.s, "card_currency", "RWF")
         endpoint = "/v3/payments" if direction == "deposit" else "/v3/transfers"
-        r = httpx.post(
+        r = _http_call(
+            "POST",
             f"{self._base_url()}{endpoint}",
             timeout=20,
             headers=self._headers(),
@@ -253,7 +358,8 @@ class CardPayment:
         r.raise_for_status()
 
     def status(self, direction, reference):
-        r = httpx.get(
+        r = _http_call(
+            "GET",
             f"{self._base_url()}/v3/transactions/verify_by_reference",
             params={"tx_ref": reference},
             timeout=15,
@@ -280,8 +386,9 @@ class DynamicProvider:
         if not conn_type:
             return None
         try:
-            from . import connectors, db
-            con = db.connect(self.settings.db_path)
+            from . import connectors, db_core
+
+            con = db_core.open_connection(self.settings)
             try:
                 row = con.execute(
                     "SELECT type, config_encrypted FROM connectors "
@@ -325,7 +432,9 @@ class DynamicProvider:
         raise RuntimeError(f"Live payment rail '{selected}' is missing required API credentials")
 
     def start(self, direction, reference, amount, phone, rail=None, account_hint=""):
-        return self.for_rail(rail, direction).start(direction, reference, amount, phone, account_hint=account_hint)
+        return self.for_rail(rail, direction).start(
+            direction, reference, amount, phone, account_hint=account_hint
+        )
 
     def status(self, direction, reference, rail=None):
         return self.for_rail(rail, direction).status(direction, reference)

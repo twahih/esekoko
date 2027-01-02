@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
-from .. import cache as cache_mod, connectors, db
+from .. import cache as cache_mod, connectors, db_core as db
 from . import rss_atom, runner
 
 SOURCE_KEY = "youtube_data_api"

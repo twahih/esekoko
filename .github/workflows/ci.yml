@@ -1,0 +1,61 @@
+name: eSokoko Architecture & Quality CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-guardrails:
+    name: Backend architecture, parity & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Compile-check Python modules
+        run: python3 -m compileall -q app scripts tests
+      - name: Check backend architecture boundaries & cycles
+        run: python3 scripts/check-architecture.py
+      - name: Check SQLite/PostgreSQL schema parity
+        run: python3 scripts/check-schema-parity.py
+      - name: Check Stage 5 service extraction readiness
+        run: python3 scripts/check-extraction-readiness.py
+      - name: Run stdlib unit tests
+        run: >-
+          python3 -m unittest
+          tests/test_round2_stdlib.py
+          tests/test_round3_stdlib.py
+          tests/test_round4_stdlib.py
+          tests/test_stage2_domain_and_outbox.py
+          tests/test_stage3_schema_and_dialect.py
+          tests/test_stage5_extraction_readiness.py
+          tests/test_slice1_stdlib.py
+      - name: Run full pytest suite
+        run: pytest -q
+
+  frontend-guardrails:
+    name: Frontend boundaries, types, tests & release build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Check frontend architecture boundaries
+        run: node scripts/check-frontend-boundaries.mjs
+      - name: Type-check TypeScript
+        run: npm run lint
+      - name: Run frontend test suite
+        run: bun test frontend/src/__tests__
+      - name: Build and verify backend release bundle
+        run: npm run build

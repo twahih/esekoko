@@ -348,8 +348,16 @@ def test_discovery_stream_requires_auth_and_registers_sse(tmp_path: Path):
     anon = TestClient(app)
     assert anon.get("/api/discovery/stream").status_code == 401
 
+    def _iter_routes(routes):
+        for r in routes:
+            orig = getattr(r, "original_router", None)
+            if orig is not None:
+                yield from _iter_routes(orig.routes)
+            else:
+                yield r
+
     # Verify route exists with SSE streaming handler
-    route = next((r for r in app.routes if getattr(r, "path", None) == "/api/discovery/stream"), None)
+    route = next((r for r in _iter_routes(app.routes) if getattr(r, "path", None) == "/api/discovery/stream"), None)
     assert route is not None
 
     async def _sample_first_chunk():

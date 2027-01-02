@@ -24,7 +24,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from pypdf import PdfReader
 
-from .. import connectors, db, evidence
+from .. import connectors, db_core as db, evidence
 from . import crosscheck, runner
 
 SOURCE_KEY = "nisr_cpi"

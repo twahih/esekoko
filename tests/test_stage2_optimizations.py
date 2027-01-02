@@ -67,7 +67,8 @@ def test_sqlite_pragmas_wal_once_and_backup_timeouts(tmp_path: Path, monkeypatch
         c.set_trace_callback(traced.append)
         return c
 
-    monkeypatch.setattr(db.sqlite3, "connect", _traced_connect)
+    from app import db_core
+    monkeypatch.setattr(db_core.sqlite3, "connect", _traced_connect)
     con = db.connect(str(db_path))
     try:
         assert not any("journal_mode" in sql.lower() for sql in traced), (

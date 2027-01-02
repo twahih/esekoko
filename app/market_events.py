@@ -6,6 +6,8 @@ import json
 import time
 from typing import Any
 
+from .platform.db import dialect
+
 
 SERIES_UNITS: dict[str, str] = {
     "RWA.WEATHER.KIGALI.RAIN.MM": "mm",
@@ -228,7 +230,7 @@ def ensure_fixture_event(con, game_id: int) -> int | None:
         )
         return ev_id
 
-    cols = {r["name"] for r in con.execute("PRAGMA table_info(events)").fetchall()}
+    cols = dialect.table_columns(con, "events")
     now = time.time()
     if "event_kind" in cols:
         ev_id = int(

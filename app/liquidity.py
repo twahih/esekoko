@@ -4,6 +4,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .platform.db import dialect
+
 DEFAULT_PROFILES: tuple[dict[str, Any], ...] = (
     {
         "profile_key": "standard_sports",
@@ -105,15 +107,11 @@ DEFAULT_PROFILES: tuple[dict[str, Any], ...] = (
 
 
 def _table_exists(con, table_name: str) -> bool:
-    row = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-        (table_name,),
-    ).fetchone()
-    return bool(row)
+    return dialect.table_exists(con, table_name)
 
 
 def _mm_columns(con) -> set[str]:
-    return {r["name"] for r in con.execute("PRAGMA table_info(market_makers)").fetchall()}
+    return set(dialect.table_columns(con, "market_makers"))
 
 
 def seed_default_profiles(con, now: float | None = None) -> None:
@@ -122,11 +120,12 @@ def seed_default_profiles(con, now: float | None = None) -> None:
     ts = time.time() if now is None else now
     for p in DEFAULT_PROFILES:
         con.execute(
-            "INSERT OR IGNORE INTO liquidity_profiles "
+            "INSERT INTO liquidity_profiles "
             "(profile_key, name, description, category_scope, mode, default_fair_price, "
             "spread, quote_size, max_order_size, inventory_cap, max_loss, "
             "replenishment_enabled, is_default, status, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT (profile_key) DO NOTHING",
             (
                 p["profile_key"],
                 p["name"],
@@ -203,7 +202,7 @@ def _outcome_sort_key(row, cols: set[str]) -> tuple[int, float, int]:
 
 def resolve_default_fair_price(con, market_id: int, fallback: int = 50) -> int:
     """Resolve balanced default fair price for a market (34/33/33 for 3-way mutually exclusive events)."""
-    cols = {r["name"] for r in con.execute("PRAGMA table_info(markets)").fetchall()}
+    cols = dialect.table_columns(con, "markets")
     if "event_id" not in cols or not _table_exists(con, "events"):
         return max(2, min(98, int(fallback)))
     row = con.execute(

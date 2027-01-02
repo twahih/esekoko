@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Ban, ChevronDown } from 'lucide-react';
-import { PAYOUT } from '../../engine';
+import { PAYOUT } from '../../shared/stateSelectors';
 import {
   formatKigaliDate,
   formatKigaliTime,

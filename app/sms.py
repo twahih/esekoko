@@ -41,12 +41,13 @@ class PindoSms(SmsProvider):
     def send(self, phone, message):
         if not self.is_configured():
             raise SmsNotConfiguredError("Pindo SMS requires PINDO_API_KEY")
-        import httpx
+        from . import http_safe
 
         token = self.config.get("api_key") or os.environ["PINDO_API_KEY"]
         sender = self.config.get("sender") or os.getenv("PINDO_SENDER", "eSokoko")
         url = self.config.get("base_url") or "https://api.pindo.io/v1/sms/"
-        r = httpx.post(
+        r = http_safe.pooled_request(
+            "POST",
             url,
             timeout=15,
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -75,7 +76,7 @@ class AfricasTalkingSms(SmsProvider):
     def send(self, phone, message):
         if not self.is_configured():
             raise SmsNotConfiguredError("Africa's Talking SMS requires AT_USERNAME and AT_API_KEY")
-        import httpx
+        from . import http_safe
 
         username = self.config.get("username") or os.environ["AT_USERNAME"]
         api_key = self.config.get("api_key") or os.environ["AT_API_KEY"]
@@ -88,7 +89,8 @@ class AfricasTalkingSms(SmsProvider):
         data = {"username": username, "to": phone, "message": message}
         if sender:
             data["from"] = sender
-        r = httpx.post(
+        r = http_safe.pooled_request(
+            "POST",
             url,
             timeout=15,
             headers={"apiKey": api_key, "Accept": "application/json"},

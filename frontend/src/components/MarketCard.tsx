@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Star } from 'lucide-react';
-import { PAYOUT } from '../engine';
+import { PAYOUT } from '../shared/stateSelectors';
 import {
   formatKigaliDate,
   formatPrice,

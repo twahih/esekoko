@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 from . import db, seed
-from .main import hash_password
+from .security import hash_password
 
 
 DEMO_ACCOUNTS = (

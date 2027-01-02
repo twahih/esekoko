@@ -2,16 +2,14 @@
 import base64
 import hashlib
 import hmac
-import ipaddress
 import json
-import socket
 import time
-from urllib.parse import urlparse
 
-import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import db, evidence, sms
+from . import db_core as db, evidence, sms
+from .http_safe import fetch_safe, safe_url
+from .platform.outbox import store as outbox_store
 
 
 REGISTRY = {
@@ -156,52 +154,7 @@ def validate_config(connector_type, config):
             raise ValueError("Market ID must be positive")
 
 
-def safe_url(url):
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError("URL must use HTTP or HTTPS")
-    hostname = parsed.hostname.lower().rstrip(".")
-    if hostname == "localhost" or hostname.endswith(".localhost") or hostname.endswith(".local"):
-        raise ValueError("Private and local addresses are blocked")
-    try:
-        addresses = {item[4][0] for item in socket.getaddrinfo(hostname, parsed.port or 443)}
-    except socket.gaierror:
-        raise ValueError("URL hostname could not be resolved")
-    for address in addresses:
-        ip = ipaddress.ip_address(address)
-        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
-                or ip.is_reserved or ip.is_unspecified):
-            raise ValueError("Private and local addresses are blocked")
-    return url
-
-
-def fetch_safe(url, headers=None, timeout=15, method="GET", content=None):
-    current = safe_url(url)
-    request_headers = dict(headers or {})
-    request_method = method.upper()
-    request_content = content
-    for _ in range(5):
-        response = httpx.request(
-            request_method, current, headers=request_headers, content=request_content,
-            timeout=timeout, follow_redirects=False)
-        if response.status_code in (301, 302, 303, 307, 308):
-            location = response.headers.get("location")
-            if not location:
-                raise RuntimeError("Redirect has no location")
-            next_url = safe_url(str(httpx.URL(current).join(location)))
-            if urlparse(next_url).netloc != urlparse(current).netloc:
-                request_headers.pop("Authorization", None)
-                request_headers.pop("X-Esekoko-Signature", None)
-            if response.status_code in (301, 302, 303) and request_method != "GET":
-                request_method = "GET"
-                request_content = None
-                request_headers.pop("Content-Type", None)
-                request_headers.pop("Content-Length", None)
-            current = next_url
-            continue
-        response.raise_for_status()
-        return response
-    raise RuntimeError("Too many redirects")
+# safe_url and fetch_safe live in app.http_safe and are re-exported above.
 
 
 def extract_json_path(payload, path):
@@ -364,12 +317,24 @@ def process_due(con, secret_key):
             pass
 
 
-def create_webhook_delivery(con, webhook_id, event, payload):
-    con.execute(
+def create_webhook_delivery(con, webhook_id, event, payload, *, enqueue_outbox: bool = True):
+    now = time.time()
+    cur = con.execute(
         "INSERT INTO webhook_deliveries "
         "(webhook_id,event,payload,status,attempts,created,next_attempt_at) "
         "VALUES (?,?,?,?,?,?,?)",
-        (webhook_id, event, json.dumps(payload), "pending", 0, time.time(), time.time()))
+        (webhook_id, event, json.dumps(payload), "pending", 0, now, now),
+    )
+    if enqueue_outbox:
+        outbox_store.enqueue_event(
+            con,
+            "WebhookDeliveryQueued",
+            "webhook_delivery",
+            cur.lastrowid,
+            {"webhook_id": int(webhook_id), "event": str(event), "delivery_id": int(cur.lastrowid)},
+            dedupe_key=f"WebhookDeliveryQueued:{cur.lastrowid}",
+            now=now,
+        )
 
 
 def process_webhook_deliveries(con, secret_key):

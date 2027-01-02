@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from . import db, engine, lifecycle, market_copy
+from .platform.db import dialect
 from .sources import rpl_official
 
 CATEGORIES = (
@@ -609,8 +610,9 @@ def insert(con, category, title, rules, source, closes_at, event_id=None, *,
     for content_type in ("title", "rules"):
         for locale in db.LOCALES:
             con.execute(
-                "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
-                "VALUES (?,?,?,?)",
+                "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                "VALUES (?,?,?,?) "
+                "ON CONFLICT (locale, content_key) DO NOTHING",
                 (locale, f"market.{market_id}.{content_type}", int(locale == "en"), created),
             )
     return market_id
@@ -620,10 +622,11 @@ def _ensure_automation_gates(con):
     now = time.time()
     for source_key, req, always_manual in AUTOMATION_GATES:
         con.execute(
-            "INSERT OR IGNORE INTO source_automation_gates "
+            "INSERT INTO source_automation_gates "
             "(source_key,auto_propose_enabled,manual_confirmations_count,required_confirmations,"
             "shadow_parity_days,always_manual,consecutive_errors,last_error,updated) "
-            "VALUES (?,0,0,?,0,?,0,NULL,?)",
+            "VALUES (?,0,0,?,0,?,0,NULL,?) "
+            "ON CONFLICT (source_key) DO NOTHING",
             (source_key, req, always_manual, now),
         )
 
@@ -686,8 +689,9 @@ def _seed_rpl_matchday_supply(con):
             for content_type in ("title", "description"):
                 for locale in db.LOCALES:
                     con.execute(
-                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
-                        "VALUES (?,?,?,?)",
+                        "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?) "
+                        "ON CONFLICT (locale, content_key) DO NOTHING",
                         (locale, f"event.{ev_id}.{content_type}", int(locale == "en"), now),
                     )
         else:
@@ -740,8 +744,8 @@ def _seed_rpl_matchday_supply(con):
 
 def _seed_culture_markets(con):
     now = time.time()
-    ev_cols = {r[1] for r in con.execute("PRAGMA table_info(events)").fetchall()}
-    m_cols = {r[1] for r in con.execute("PRAGMA table_info(markets)").fetchall()}
+    ev_cols = dialect.table_columns(con, "events")
+    m_cols = dialect.table_columns(con, "markets")
     has_ev_meta = "metadata_json" in ev_cols
     has_m_meta = "metadata_json" in m_cols
 
@@ -794,8 +798,9 @@ def _seed_culture_markets(con):
             for content_type in ("title", "description"):
                 for locale in db.LOCALES:
                     con.execute(
-                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
-                        "VALUES (?,?,?,?)",
+                        "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?) "
+                        "ON CONFLICT (locale, content_key) DO NOTHING",
                         (locale, f"event.{ev_id}.{content_type}", int(locale == "en"), now),
                     )
         else:
@@ -926,8 +931,9 @@ def markets(path):
             for content_type in ("title", "description"):
                 for locale in db.LOCALES:
                     con.execute(
-                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
-                        "VALUES (?,?,?,?)",
+                        "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?) "
+                        "ON CONFLICT (locale, content_key) DO NOTHING",
                         (locale, f"event.{event_id}.{content_type}", int(locale == "en"), time.time()),
                     )
         else:
@@ -972,8 +978,9 @@ def markets(path):
             for content_type in ("title", "description"):
                 for locale in db.LOCALES:
                     con.execute(
-                        "INSERT OR IGNORE INTO translation_reviews (locale,content_key,reviewed,updated) "
-                        "VALUES (?,?,?,?)",
+                        "INSERT INTO translation_reviews (locale,content_key,reviewed,updated) "
+                        "VALUES (?,?,?,?) "
+                        "ON CONFLICT (locale, content_key) DO NOTHING",
                         (locale, f"event.{cpi_event_id}.{content_type}", int(locale == "en"), time.time()),
                     )
         else:

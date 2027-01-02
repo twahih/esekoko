@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ai_pipeline, connectors, env_loader
+from .platform.db import dialect
 
 WEAK_CONNECTOR_KEYS = frozenset({
     "",
@@ -109,11 +110,7 @@ def _decrypt_with_candidates(token_str: str, candidate_keys: list[str]) -> tuple
 
 
 def _table_exists(con: sqlite3.Connection, name: str) -> bool:
-    row = con.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
-        (name,),
-    ).fetchone()
-    return row is not None
+    return dialect.table_exists(con, name)
 
 
 def rotate_connector_key(

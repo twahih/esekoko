@@ -213,7 +213,7 @@ def test_fetchers_run_outside_transaction_and_never_block_concurrent_writers(tmp
                 wcon.close()
                 writer_done.set()
 
-        def _slow_llm_post(url: str, *, headers=None, content=None, timeout=None, follow_redirects=False, **_extra):
+        def _slow_llm_post(_method: str, url: str, *, headers=None, content=None, timeout=None, follow_redirects=False, **_extra):
             # Must NOT be inside a write transaction while talking to external LLM!
             in_tx_states.append(bool(con.in_transaction))
             t = threading.Thread(target=_concurrent_writer)
@@ -245,8 +245,9 @@ def test_fetchers_run_outside_transaction_and_never_block_concurrent_writers(tmp
                 },
             )
 
+        from app import http_safe
         monkeypatch.setattr(ai_pipeline, "validate_llm_base_url", lambda url, **_kw: url)
-        monkeypatch.setattr(ai_pipeline.httpx, "post", _slow_llm_post)
+        monkeypatch.setattr(http_safe, "pooled_request", _slow_llm_post)
 
         draft = ai_pipeline.ai_draft_cluster(
             con,
@@ -393,8 +394,9 @@ def test_lifecycle_closing_and_settlement_never_wait_behind_slow_ai_or_sources(t
         slow_sources_started.set()
         release_slow.wait(timeout=3.0)
 
+    from app import http_safe
     monkeypatch.setattr(ai_pipeline, "validate_llm_base_url", lambda url, **_kw: url)
-    monkeypatch.setattr(ai_pipeline.httpx, "post", _very_slow_llm)
+    monkeypatch.setattr(http_safe, "pooled_request", _very_slow_llm)
 
     rt = worker.WorkerRuntime(
         settings,
@@ -505,7 +507,7 @@ def test_ai_draft_and_conflict_jobs_queue_dedup_and_redact_failures(tmp_path: Pa
 
     monkeypatch.setattr(ai_pipeline, "validate_llm_base_url", lambda url, **_kw: url)
 
-    def _ok_llm(url: str, *, headers=None, content=None, json_arg=None, timeout=None, follow_redirects=False, **_extra):
+    def _ok_llm(*args, headers=None, content=None, json_arg=None, timeout=None, follow_redirects=False, **_extra):
         prompt = content.decode("utf-8", errors="replace") if isinstance(content, (bytes, bytearray)) else str(json_arg or content or "")
         if "conflict" in prompt.lower() or "contradict" in prompt.lower():
             resp_text = json.dumps(
@@ -526,7 +528,8 @@ def test_ai_draft_and_conflict_jobs_queue_dedup_and_redact_failures(tmp_path: Pa
             )
         return _MockResponse(200, {"choices": [{"message": {"content": resp_text}}], "usage": {"prompt_tokens": 20, "completion_tokens": 20}})
 
-    monkeypatch.setattr(ai_pipeline.httpx, "post", _ok_llm)
+    from app import http_safe
+    monkeypatch.setattr(http_safe, "pooled_request", _ok_llm)
     rt = worker.WorkerRuntime(settings, mode="standalone")
     summary = rt.run_ai_jobs_step()
     assert summary["processed"] == 2
@@ -540,7 +543,7 @@ def test_ai_draft_and_conflict_jobs_queue_dedup_and_redact_failures(tmp_path: Pa
     def _failing_llm(*_a, **_kw):
         raise RuntimeError(f"upstream rejected Bearer {FAKE_KEY} due to quota")
 
-    monkeypatch.setattr(ai_pipeline.httpx, "post", _failing_llm)
+    monkeypatch.setattr(http_safe, "pooled_request", _failing_llm)
     d3 = admin.post(f"/api/admin/v2/discovery/clusters/{cid}/ai-draft", json={})
     assert d3.status_code == 202
     fail_summary = rt.run_ai_jobs_step()

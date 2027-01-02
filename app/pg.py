@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS events (
   created DOUBLE PRECISION NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS ix_events_external_ref
   ON events (external_ref) WHERE external_ref IS NOT NULL AND external_ref != '';
+CREATE INDEX IF NOT EXISTS ix_events_source_key ON events (source_key, id);
 CREATE TABLE IF NOT EXISTS markets (
   id BIGSERIAL PRIMARY KEY, event_id BIGINT REFERENCES events(id),
   category TEXT NOT NULL, title TEXT NOT NULL,
@@ -407,6 +408,7 @@ CREATE TABLE IF NOT EXISTS games (
 CREATE UNIQUE INDEX IF NOT EXISTS ix_games_unique_provider_ref
   ON games (sport, league, provider_ref)
   WHERE provider_ref IS NOT NULL AND provider_ref != '';
+CREATE INDEX IF NOT EXISTS ix_games_source_key ON games (source_key, status, id);
 CREATE TABLE IF NOT EXISTS market_templates (
   template_key TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -578,6 +580,7 @@ CREATE INDEX IF NOT EXISTS ix_markets_status_closes ON markets (status, closes_a
 CREATE INDEX IF NOT EXISTS ix_markets_category_status ON markets (category, status, id);
 CREATE INDEX IF NOT EXISTS ix_orders_created_id ON orders (created DESC, id DESC);
 CREATE INDEX IF NOT EXISTS ix_orders_status_id ON orders (status, id DESC);
+CREATE INDEX IF NOT EXISTS ix_trades_market ON trades (market_id, id);
 CREATE INDEX IF NOT EXISTS ix_trades_market_id ON trades (market_id, id DESC);
 CREATE INDEX IF NOT EXISTS ix_trades_created_id ON trades (created DESC, id DESC);
 CREATE INDEX IF NOT EXISTS ix_ledger_user_id ON ledger (user_id, id DESC);
@@ -773,6 +776,24 @@ CREATE TABLE IF NOT EXISTS content_revisions (
   reason TEXT NOT NULL DEFAULT '',
   created_at DOUBLE PRECISION NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_content_revisions_target ON content_revisions (target_type, target_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS outbox_events (
+  id BIGSERIAL PRIMARY KEY,
+  event_id TEXT UNIQUE NOT NULL,
+  event_type TEXT NOT NULL,
+  aggregate_type TEXT NOT NULL,
+  aggregate_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','dispatched','failed')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 8,
+  lease_owner TEXT,
+  lease_until DOUBLE PRECISION,
+  next_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at DOUBLE PRECISION NOT NULL,
+  dispatched_at DOUBLE PRECISION);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_due ON outbox_events (status, next_attempt_at, lease_until);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_agg ON outbox_events (aggregate_type, aggregate_id, created_at DESC);
 -- Stage 6 full-text & trigram search parity (tsvector GIN + pg_trgm)
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE INDEX IF NOT EXISTS ix_story_clusters_tsv ON story_clusters USING GIN (

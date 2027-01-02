@@ -11,7 +11,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 from urllib.parse import urlparse
 
-from .. import connectors, db, evidence
+from .. import connectors, db_core as db, evidence
 from . import runner
 
 SOURCE_KEY = "worldbank"

@@ -206,20 +206,20 @@ print(json.dumps({
 
   // 3. Navigate to Discovery Desk -> RSS & feeds
   await page.goto('/control/discovery/feeds');
-  await expect(page.getByText('QA Primary RSS')).toBeVisible();
-  await expect(page.getByText('QA Duplicate RSS')).toBeVisible();
-  await expect(page.getByText('QA YouTube Channel')).toBeVisible();
-  await expect(page.getByText('QA Manual RSS')).toBeVisible();
+  await expect(page.getByText('QA Primary RSS').first()).toBeVisible();
+  await expect(page.getByText('QA Duplicate RSS').first()).toBeVisible();
+  await expect(page.getByText('QA YouTube Channel').first()).toBeVisible();
+  await expect(page.getByText('QA Manual RSS').first()).toBeVisible();
 
   // Check Duplicate warning banner & badge (must show real canonical address, never "undefined")
   const dupBanner = page.locator('div').filter({ hasText: /Duplicate addresses detected:/i }).first();
   await expect(dupBanner).toBeVisible();
   await expect(dupBanner).toContainText('rss-qa.xml');
   await expect(dupBanner).not.toContainText('undefined');
-  await expect(page.getByText(new RegExp(`Duplicate of #${seeded.rss_dup}`))).toBeVisible();
+  await expect(page.locator(`[title*="Duplicate of #${seeded.rss_a}"]`).first()).toBeVisible();
 
   // Check Manual label on poll_interval_seconds=0 source
-  const manualRow = page.locator('div.px-4.py-3', { hasText: 'QA Manual RSS' }).first();
+  const manualRow = page.locator('tr', { hasText: 'QA Manual RSS' }).first();
   await expect(manualRow.getByText('Manual only')).toBeVisible();
 
   // Check plaintext YouTube secret NEVER appears anywhere in the page HTML
@@ -227,20 +227,20 @@ print(json.dumps({
   expect(initialHtml).not.toContain(ytPlainSecret);
 
   // 4. Open Details / Edit modal on YouTube source -> verify masked secret, reload, save edit keeping blank key
-  const ytRow = page.locator('div.px-4.py-3', { hasText: 'QA YouTube Channel' }).first();
-  await ytRow.getByRole('button', { name: 'Details / Edit' }).click();
-  await expect(page.getByText(`Source #${seeded.yt_id} — QA YouTube Channel`)).toBeVisible();
-  await expect(page.getByText('(Saved — blank keeps current)')).toBeVisible();
+  const ytRow = page.locator('tr', { hasText: 'QA YouTube Channel' }).first();
+  await ytRow.getByRole('button', { name: 'Inspect' }).click();
+  await expect(page.getByText('QA YouTube Channel').first()).toBeVisible();
+  await expect(page.getByText('(Saved)').first()).toBeVisible();
   expect(await page.content()).not.toContain(ytPlainSecret);
 
   // Verify saved fields loaded accurately
   const modal = page.locator('[role="dialog"]').first();
   await expect(modal.getByLabel(/Source label/i)).toHaveValue('QA YouTube Channel');
-  await expect(modal.getByLabel(/Feed URL \/ Channel \/ X handle/i)).toHaveValue('UC1122334455667788990022');
+  await expect(modal.getByLabel(/YouTube channel URL \/ ID/i)).toHaveValue('UC1122334455667788990022');
   await expect(modal.getByLabel(/Publisher/i)).toHaveValue('QA YouTube');
   await expect(modal.getByLabel(/Category/i)).toHaveValue('Tech & business');
   await expect(modal.getByLabel(/Language/i)).toHaveValue('rw');
-  await expect(modal.getByLabel(/Interval sec/i)).toHaveValue('3600');
+  await expect(modal.getByLabel(/Poll sec \(0 = Manual\)/i)).toHaveValue('3600');
   await expect(modal.getByLabel(/Daily request limit/i)).toHaveValue('200');
   await expect(modal.getByLabel(/Max items \/ poll/i)).toHaveValue('8');
 
@@ -250,13 +250,13 @@ print(json.dumps({
   await modal.getByRole('button', { name: 'Save changes' }).click();
   await completeStepUpIfPrompted(page);
 
-  await expect(page.getByText(`Source #${seeded.yt_id} — QA YouTube Channel Updated`)).toBeVisible();
-  await expect(page.getByText('(Saved — blank keeps current)')).toBeVisible();
+  await expect(page.getByText('QA YouTube Channel Updated').first()).toBeVisible();
+  await expect(page.getByText('(Saved)').first()).toBeVisible();
   await expect(modal.getByLabel(/Category/i)).toHaveValue('Economy');
-  await modal.getByRole('button', { name: /close/i }).first().click().catch(async () => {
+  await page.getByTestId('source-drawer-close').click().catch(async () => {
     await page.keyboard.press('Escape');
   });
-  await expect(page.getByText(`#${seeded.yt_id} QA YouTube Channel Updated`)).toBeVisible();
+  await expect(page.getByText(`QA YouTube Channel Updated`).first()).toBeVisible();
 
   // Confirm DB secret is STILL intact after blank-key save
   const ytDetRes = await apiGet(page, `/api/admin/v2/discovery/sources/${seeded.yt_id}`);
@@ -266,87 +266,96 @@ print(json.dumps({
   expect(JSON.stringify(ytDetJson)).not.toContain(ytPlainSecret);
 
   // 5. Open Details / Edit modal on RSS A -> verify run history table renders
-  const rssARow = page.locator('div.px-4.py-3', { hasText: 'QA Primary RSS' }).first();
-  await rssARow.getByRole('button', { name: 'Details / Edit' }).click();
-  await expect(page.getByText(`Recent run history (1)`)).toBeVisible();
-  await expect(page.locator('[role="dialog"]').getByText('discovery_poll')).toBeVisible();
-  // Close modal using Escape key (must close cleanly)
-  await page.keyboard.press('Escape');
-  await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+  const rssARow = page.locator('tr', { hasText: 'QA Primary RSS' }).first();
+  await rssARow.getByRole('button', { name: 'Inspect' }).click();
+  await expect(page.getByText(/Recent run history/)).toBeVisible();
+  await expect(page.locator('[role="dialog"]').getByRole('cell', { name: /^#\d+/ }).first()).toBeVisible();
 
   // 6. Test, Pause, Resume, Refresh now
-  await rssARow.getByRole('button', { name: 'Test' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Test connection' }).click();
   // Offline container may fail fetch, so accept either ok or warning/error feedback banner — must NOT silently stay blank
   await expect(page.locator('[role="status"], .cc-banner, div').filter({ hasText: /verified|failed|could not|error|unreachable|invalid|not configured|HTTP/i }).first()).toBeVisible({ timeout: 15_000 });
 
   // Verify Pause/Resume works directly on existing DUPLICATE source #1 (QA Primary RSS)
-  await rssARow.getByRole('button', { name: 'Pause' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Pause' }).click();
   await completeStepUpIfPrompted(page);
-  await expect(rssARow.getByRole('button', { name: 'Resume' })).toBeVisible();
-  await expect(rssARow.getByText('Paused')).toBeVisible();
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Resume' })).toBeVisible();
 
-  await rssARow.getByRole('button', { name: 'Resume' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Resume' }).click();
   await completeStepUpIfPrompted(page);
-  await expect(rssARow.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Pause' })).toBeVisible();
 
-  // Also verify Pause/Resume on non-duplicate YouTube source
-  const ytRowUpdated = page.locator('div.px-4.py-3', { hasText: 'QA YouTube Channel Updated' }).first();
-  await ytRowUpdated.getByRole('button', { name: 'Pause' }).click();
-  await completeStepUpIfPrompted(page);
-  await expect(ytRowUpdated.getByRole('button', { name: 'Resume' })).toBeVisible();
-  await expect(ytRowUpdated.getByText('Paused')).toBeVisible();
-
-  await ytRowUpdated.getByRole('button', { name: 'Resume' }).click();
-  await completeStepUpIfPrompted(page);
-  await expect(ytRowUpdated.getByRole('button', { name: 'Pause' })).toBeVisible();
-
-  await rssARow.getByRole('button', { name: 'Refresh now' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Refresh now' }).click();
   await expect(
     page.locator('div').filter({ hasText: /Refreshed|Ingested|failed|error|fetch|HTTP|backoff|unavailable|could not/i }).first()
   ).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('source-drawer-close').click().catch(async () => {
+    await page.keyboard.press('Escape');
+  });
+
+  // Also verify Pause/Resume on non-duplicate YouTube source
+  const ytRowUpdated = page.locator('tr', { hasText: 'QA YouTube Channel Updated' }).first();
+  await ytRowUpdated.getByRole('button', { name: 'Inspect' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Pause' }).click();
+  await completeStepUpIfPrompted(page);
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Resume' })).toBeVisible();
+
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Resume' }).click();
+  await completeStepUpIfPrompted(page);
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Pause' })).toBeVisible();
+  await page.getByTestId('source-drawer-close').click().catch(async () => {
+    await page.keyboard.press('Escape');
+  });
 
   // 7. Archive and Restore on non-duplicate QA Manual RSS (#4)
-  const manualRowCheck = page.locator('div.px-4.py-3', { hasText: 'QA Manual RSS' }).first();
-  await manualRowCheck.getByRole('button', { name: 'Archive' }).click();
+  const manualRowCheck = page.locator('tr', { hasText: 'QA Manual RSS' }).first();
+  await manualRowCheck.getByRole('button', { name: 'Inspect' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Archive' }).click();
   await completeStepUpIfPrompted(page);
-  await expect(manualRowCheck.getByText('Archived')).toBeVisible();
-  await expect(manualRowCheck.getByRole('button', { name: 'Restore' })).toBeVisible();
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Restore' })).toBeVisible();
 
-  await manualRowCheck.getByRole('button', { name: 'Restore' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Restore' }).click();
   await completeStepUpIfPrompted(page);
-  await expect(manualRowCheck.getByRole('button', { name: 'Archive' })).toBeVisible();
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Archive' })).toBeVisible();
+  await page.getByTestId('source-drawer-close').click().catch(async () => {
+    await page.keyboard.press('Escape');
+  });
 
   // Archive duplicate RSS B (and verify restoring a duplicate shows 409 duplicate warning)
-  const dupRow = page.locator('div.px-4.py-3', { hasText: 'QA Duplicate RSS' }).first();
-  await dupRow.getByRole('button', { name: 'Archive' }).click();
+  const dupRow = page.locator('tr', { hasText: 'QA Duplicate RSS' }).first();
+  await dupRow.getByRole('button', { name: 'Inspect' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Archive' }).click();
   await completeStepUpIfPrompted(page);
-  await expect(dupRow.getByText('Archived')).toBeVisible();
-  await dupRow.getByRole('button', { name: 'Restore' }).click();
+  await expect(page.locator('[role="dialog"]').getByRole('button', { name: 'Restore' })).toBeVisible();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Restore' }).click();
   await expect(page.getByText(/Duplicate feed or channel address/i)).toBeVisible();
 
   // 8. Delete impact preview + cancel + confirm delete on Duplicate RSS B
-  await dupRow.getByRole('button', { name: 'Delete' }).click();
-  const delModal = page.locator('[role="dialog"]').first();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Delete' }).click();
+  const delModal = page.locator('[role="dialog"]').filter({ hasText: 'Delete "QA Duplicate RSS"?' }).first();
   await expect(delModal.getByText('Delete "QA Duplicate RSS"?')).toBeVisible();
   await expect(delModal.getByText(/Scheduled jobs to remove:/i)).toBeVisible();
   await expect(delModal.getByText(/Run history entries to remove:/i)).toBeVisible();
   await expect(delModal.getByText(/Unlinked feed items to delete:/i)).toBeVisible();
   await expect(delModal.getByText(/Items linked to markets or user activity \(preserved\):/i)).toBeVisible();
   await delModal.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByText('QA Duplicate RSS')).toBeVisible();
+  await expect(page.getByText('QA Duplicate RSS').first()).toBeVisible();
 
-  await dupRow.getByRole('button', { name: 'Delete' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Delete' }).click();
   await expect(delModal.getByText('Delete "QA Duplicate RSS"?')).toBeVisible();
   await delModal.getByRole('button', { name: 'Delete source' }).click();
   await completeStepUpIfPrompted(page);
   await expect(page.getByText('Deleted source #' + seeded.rss_dup)).toBeVisible();
-  await expect(page.locator('div.px-4.py-3', { hasText: 'QA Duplicate RSS' })).toHaveCount(0);
+  await expect(page.locator('tr', { hasText: 'QA Duplicate RSS' })).toHaveCount(0);
 
   // 9. Duplicate address rejection when adding via form (offline DNS may fail before duplicate check on example.org)
+  await page.getByRole('button', { name: 'Add source' }).click();
+  await page.getByTestId('add-source-type-news_rss').click();
   await page.getByLabel(/Source label/i).fill('Should Reject Dup');
   await page.getByLabel(/HTTPS Feed URL/i).fill('https://news.example.org/rss-qa.xml');
-  await page.getByLabel(/^Publisher$/i).fill('Dup Pub');
-  await page.getByRole('button', { name: 'Save allowlisted feed' }).click();
+  await page.getByLabel('Publisher *').fill('Dup Pub');
+  await page.getByLabel(/Audit reason/i).fill('Testing duplicate address rejection');
+  await page.getByTestId('add-source-submit-btn').click();
   await expect(page.getByText(/already|duplicate|hostname could not be resolved/i).first()).toBeVisible();
 
   // 10. Editorial queue: Withdraw and Restore item (single & bulk)

@@ -22,6 +22,8 @@ import re
 import time
 from typing import Any
 
+from .platform.db import dialect
+
 from . import cache as cache_mod
 
 RANKING_POLICY = "neutral_freshness_follows_variety"
@@ -127,11 +129,7 @@ def best_word_similarity(query_tokens: list[str], text: str) -> float:
 
 def _safe_fts_available(con: Any, table: str) -> bool:
     try:
-        row = con.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
-            (table,),
-        ).fetchone()
-        return row is not None
+        return dialect.table_exists(con, table)
     except Exception:
         return False
 

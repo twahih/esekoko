@@ -1263,8 +1263,8 @@ def discovery_platform_schema(con):
     if "world_event_id" not in market_cols:
         con.execute("ALTER TABLE markets ADD COLUMN world_event_id INTEGER REFERENCES world_events(id)")
 
-    from . import discovery_ops
-    discovery_ops.seed_initial_entities(con)
+    from . import discovery_entities
+    discovery_entities.seed_initial_entities(con)
 
 
 @migration(36, "discovery-fts5-search")
@@ -1545,7 +1545,6 @@ def m038_discovery_today_engagement(con):
 def m039_source_lifecycle_and_withdrawal(con):
     """Add source archive columns, item withdrawal columns, and backfill Discovery poll jobs."""
     import os
-    from . import connectors, discovery_text
 
     _add_missing_columns(con, "data_sources", {
         "archived": "INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0,1))",
@@ -1583,6 +1582,7 @@ def m039_source_lifecycle_and_withdrawal(con):
         cfg = {}
         raw_enc = (row["config_encrypted"] or "").strip()
         if raw_enc and raw_enc != "{}":
+            from . import connectors
             for key in candidate_keys:
                 if not key:
                     continue
@@ -1641,8 +1641,41 @@ def m041_discovery_source_logos(con):
     })
 
 
+@migration(42, "unified-outbox-events")
+def m042_unified_outbox_events(con):
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS outbox_events (
+          id INTEGER PRIMARY KEY,
+          event_id TEXT UNIQUE NOT NULL,
+          event_type TEXT NOT NULL,
+          aggregate_type TEXT NOT NULL,
+          aggregate_id TEXT NOT NULL,
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','dispatched','failed')),
+          attempts INTEGER NOT NULL DEFAULT 0,
+          max_attempts INTEGER NOT NULL DEFAULT 8,
+          lease_owner TEXT,
+          lease_until REAL,
+          next_attempt_at REAL NOT NULL DEFAULT 0,
+          last_error TEXT,
+          created_at REAL NOT NULL,
+          dispatched_at REAL
+        )
+        """
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS ix_outbox_events_due "
+        "ON outbox_events (status, next_attempt_at, lease_until)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS ix_outbox_events_agg "
+        "ON outbox_events (aggregate_type, aggregate_id, created_at DESC)"
+    )
+
+
 def ensure_schema(db_path: str):
-    from . import db
+    from . import db_core as db
 
     con = db.connect(db_path)
     try:
@@ -1681,5 +1714,5 @@ def run(con):
         per_con = getattr(con, "_table_cols_cache", None)
         if isinstance(per_con, dict):
             per_con.clear()
-        from . import engine
-        engine.clear_table_columns_cache(getattr(con, "_db_path", None))
+        from . import db_core
+        db_core.clear_table_columns_cache(getattr(con, "_db_path", None))

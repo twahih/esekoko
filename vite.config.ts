@@ -25,6 +25,8 @@ export default defineConfig(({command, mode}) => {
     command === 'build' ? !allowMockBuild : configuredApiMode === 'backend';
   const mockAdapterPath = path.resolve(frontendDir, 'src/api/adapters/mockAdapter.ts');
   const mockStubPath = path.resolve(frontendDir, 'src/api/adapters/mockStub.ts');
+  const localFallbackPath = path.resolve(frontendDir, 'src/api/adapters/localExchangeFallback.ts');
+  const localStubPath = path.resolve(frontendDir, 'src/api/adapters/localExchangeStub.ts');
 
   return {
     root: frontendDir,
@@ -80,6 +82,10 @@ export default defineConfig(({command, mode}) => {
               {find: mockAdapterPath, replacement: mockStubPath},
               {find: /^\.\.\/adapters\/mockAdapter$/, replacement: mockStubPath},
               {find: /^\.\/mockAdapter$/, replacement: mockStubPath},
+              {find: localFallbackPath, replacement: localStubPath},
+              {find: /^\.\/api\/adapters\/localExchangeFallback$/, replacement: localStubPath},
+              {find: /^\.\.\/api\/adapters\/localExchangeFallback$/, replacement: localStubPath},
+              {find: /^\.\.\/\.\.\/api\/adapters\/localExchangeFallback$/, replacement: localStubPath},
             ]
           : []),
       ],

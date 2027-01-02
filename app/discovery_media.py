@@ -27,9 +27,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 
-import httpx
-
-from . import connectors, db
+from . import connectors, db_core as db, http_safe
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024  # 2 MiB
 MAX_CACHED_IMAGE_BYTES = 4 * 1024 * 1024  # 4 MiB
@@ -282,7 +280,7 @@ def fetch_and_cache_remote_image(
     total = 0
     try:
         for _ in range(4):
-            with httpx.stream(
+            with http_safe.pooled_stream(
                 "GET",
                 current_url,
                 headers={
@@ -296,7 +294,7 @@ def fetch_and_cache_remote_image(
                     loc = resp.headers.get("location")
                     if not loc:
                         raise MediaValidationError("Redirect missing location header")
-                    current_url = connectors.safe_url(str(httpx.URL(current_url).join(loc)))
+                    current_url = connectors.safe_url(urljoin(current_url, loc))
                     continue
                 if resp.status_code >= 400:
                     cf_flag = (resp.headers.get("cf-mitigated") or "").lower()
@@ -586,7 +584,8 @@ def _is_robots_allowed_for_page(page_url: str, *, timeout: float = 4.0) -> bool:
         robots_url = f"{origin}/robots.txt"
         try:
             safe_robots = connectors.safe_url(robots_url)
-            resp = httpx.get(
+            resp = http_safe.pooled_request(
+                "GET",
                 safe_robots,
                 headers={"User-Agent": USER_AGENT},
                 timeout=timeout,
@@ -644,7 +643,7 @@ def extract_page_media(
             current_url = canon
             html_bytes = b""
             for _ in range(4):
-                with httpx.stream(
+                with http_safe.pooled_stream(
                     "GET",
                     current_url,
                     headers={
@@ -658,7 +657,7 @@ def extract_page_media(
                         loc = resp.headers.get("location")
                         if not loc:
                             return {"image_url": None, "icon_url": None, "error": "Redirect missing location"}
-                        current_url = connectors.safe_url(str(httpx.URL(current_url).join(loc)))
+                        current_url = connectors.safe_url(urljoin(current_url, loc))
                         continue
                     if resp.status_code >= 400:
                         cf_flag = (resp.headers.get("cf-mitigated") or "").lower()

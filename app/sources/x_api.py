@@ -27,7 +27,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
-from .. import cache as cache_mod, connectors, db
+from .. import cache as cache_mod, connectors, db_core as db
 from . import rss_atom
 
 SOURCE_KEY = "x_api"

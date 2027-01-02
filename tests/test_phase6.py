@@ -266,8 +266,16 @@ def test_every_admin_api_route_is_blocked_before_totp(tmp_path):
     allowed = {
         "/api/admin/me", "/api/admin/totp/setup", "/api/admin/totp/enable",
     }
+    def _iter_routes(routes):
+        for r in routes:
+            orig = getattr(r, "original_router", None)
+            if orig is not None:
+                yield from _iter_routes(orig.routes)
+            else:
+                yield r
+
     checked = 0
-    for route in app.routes:
+    for route in _iter_routes(app.routes):
         path_template = getattr(route, "path", "")
         if not path_template.startswith("/api/admin/"):
             continue

@@ -5,11 +5,24 @@ import json
 import logging
 import os
 import time
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
-from .. import connectors, db
+from .. import connectors, db_core as db
 
 log = logging.getLogger("esekoko.sources")
+
+
+@runtime_checkable
+class SourceConnectorPort(Protocol):
+    """Port contract separating network fetch (no DB tx) from persistence (short DB tx)."""
+
+    source_name: str
+
+    def fetch(self, config: dict[str, Any]) -> dict[str, Any]:
+        ...
+
+    def persist(self, con: Any, payload: dict[str, Any], *, now: float | None = None) -> dict[str, Any]:
+        ...
 
 
 def acquire_job_lease(

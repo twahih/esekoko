@@ -201,10 +201,14 @@ describe('A2 — Password recovery & honest SMS capability reporting', () => {
   });
 
   it('enforces backend fail-closed 503 on FakeSms when EXPOSE_DEMO_CODES=0', () => {
-    const mainPy = readFileSync(resolve(TEST_DIR, '../../../app/main.py'), 'utf-8');
-    expect(mainPy.includes('if is_fake and not s.expose_demo_codes:')).toBe(true);
-    expect(mainPy.includes('Password reset by SMS is not configured')).toBe(true);
-    expect(mainPy.includes('Phone verification by SMS is not configured')).toBe(true);
-    expect(mainPy.includes('sms.delivery_capabilities')).toBe(true);
+    const authPy = readFileSync(resolve(TEST_DIR, '../../../app/routers/auth.py'), 'utf-8');
+    const publicMarketsPy = readFileSync(
+      resolve(TEST_DIR, '../../../app/routers/public_markets.py'),
+      'utf-8'
+    );
+    expect(authPy.includes('if is_fake and not settings.expose_demo_codes:')).toBe(true);
+    expect(authPy.includes('Password reset by SMS is not configured')).toBe(true);
+    expect(authPy.includes('Phone verification by SMS is not configured')).toBe(true);
+    expect(publicMarketsPy.includes('sms.delivery_capabilities')).toBe(true);
   });
 });

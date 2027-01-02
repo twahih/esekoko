@@ -24,7 +24,7 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
-from .. import connectors, db, evidence, lifecycle, market_events
+from .. import connectors, db_core as db, evidence, lifecycle, market_events
 from . import runner
 
 SOURCE_KEY = "rpl_official"
@@ -533,13 +533,15 @@ def seed_rpl_teams(con) -> dict[str, int]:
             ).lastrowid
         team_ids[canon] = tid
         con.execute(
-            "INSERT OR IGNORE INTO external_ids (source,entity_type,provider_id,entity_id) "
-            "VALUES ('rpl_official','team',?,?)",
+            "INSERT INTO external_ids (source,entity_type,provider_id,entity_id) "
+            "VALUES ('rpl_official','team',?,?) "
+            "ON CONFLICT (source, entity_type, provider_id) DO NOTHING",
             (canon, tid),
         )
         con.execute(
-            "INSERT OR IGNORE INTO external_ids (source,entity_type,provider_id,entity_id) "
-            "VALUES ('sportscore','team',?,?)",
+            "INSERT INTO external_ids (source,entity_type,provider_id,entity_id) "
+            "VALUES ('sportscore','team',?,?) "
+            "ON CONFLICT (source, entity_type, provider_id) DO NOTHING",
             (club["sportscore_slug"], tid),
         )
     return team_ids

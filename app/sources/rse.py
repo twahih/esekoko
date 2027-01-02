@@ -18,7 +18,7 @@ from html import unescape
 from typing import Any
 from urllib.parse import urlparse
 
-from .. import connectors, db, evidence
+from .. import connectors, db_core as db, evidence
 from . import runner
 
 SOURCE_KEY_RSE = "rse"

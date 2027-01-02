@@ -84,15 +84,11 @@ TABLES_WITH_ID_PK: frozenset[str] = frozenset({
     "games",
     "standings",
     "market_links",
-    "notifications",
     "push_subscriptions",
-    "push_outbox",
     "push_deliveries",
     "social_posts",
-    "social_comments",
     "social_reports",
     "social_chat_messages",
-    "social_messages",
     "support_messages",
     "liquidity_profiles",
     "entities",
@@ -104,6 +100,7 @@ TABLES_WITH_ID_PK: frozenset[str] = frozenset({
     "agent_jobs",
     "ai_usage_ledger",
     "content_revisions",
+    "outbox_events",
 })
 
 

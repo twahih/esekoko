@@ -1,0 +1,14 @@
+{
+  "data_kind": "test_snapshot",
+  "disclaimer": "TEST DATA \u2014 simulated Culture reading generated in-app because no live commercial entertainment API credentials are configured.",
+  "is_test_data": true,
+  "period": "2026-12",
+  "retrieved_at": "2027-01-02T15:57:40.355858+02:00",
+  "series_code": "GLOBAL.CULTURE.MUSIC_VIEWS",
+  "source": "culture_feed",
+  "subject": "Kigali Test Artist",
+  "subtopic": "music-charts",
+  "topic": "music",
+  "unit": "M views",
+  "value": 15.8
+}

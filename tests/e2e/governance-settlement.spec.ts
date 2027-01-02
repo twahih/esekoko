@@ -28,7 +28,10 @@ result={
     "SELECT COALESCE(SUM(amount),0) FROM ledger WHERE account='fees' "
     "AND ref IN (SELECT 'order:' || id FROM orders WHERE market_id=?)",
     (market_id,)).fetchone()[0],
-  "collateral":con.execute("SELECT COALESCE(SUM(amount),0) FROM ledger WHERE account='collateral'").fetchone()[0],
+  "collateral":con.execute(
+    "SELECT COALESCE(SUM(amount),0) FROM ledger WHERE account='collateral' "
+    "AND (ref IN (SELECT 'order:' || id FROM orders WHERE market_id=?) OR ref='market:' || ?)",
+    (market_id, market_id)).fetchone()[0],
   "positions":con.execute("SELECT COUNT(*) FROM positions WHERE market_id=? AND (yes>0 OR no>0)",(market_id,)).fetchone()[0],
   "open_orders":con.execute("SELECT COUNT(*) FROM orders WHERE market_id=? AND status='open'",(market_id,)).fetchone()[0],
   "trades":con.execute("SELECT COUNT(*) FROM trades WHERE market_id=?",(market_id,)).fetchone()[0],

@@ -381,12 +381,13 @@ def ensure_default_templates(con) -> None:
     now = time.time()
     for tpl in DEFAULT_MARKET_TEMPLATES:
         con.execute(
-            "INSERT OR IGNORE INTO market_templates "
+            "INSERT INTO market_templates "
             "(template_key,name,category,event_kind,outcome_mode,resolution_source,"
             "title_pattern,rules_pattern,required_inputs_json,"
             "default_open_offset_seconds,default_close_offset_seconds,"
             "default_real_money_eligible,enabled,description,updated) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?) "
+            "ON CONFLICT (template_key) DO NOTHING",
             (
                 tpl["template_key"],
                 tpl["name"],

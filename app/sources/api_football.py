@@ -9,8 +9,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-import httpx
-
+from .. import http_safe
 from . import rpl_official
 
 SOURCE_KEY = "api_football"
@@ -66,7 +65,8 @@ def fetch_rpl_fixtures(*, season: int = 2026, league_id: int = 407, date: str | 
     params: dict[str, Any] = {"league": league_id, "season": season}
     if date:
         params["date"] = date
-    resp = httpx.get(
+    resp = http_safe.pooled_request(
+        "GET",
         f"{BASE_URL}/fixtures",
         params=params,
         headers={"x-apisports-key": api_key, "User-Agent": "EsekokoMarkets/1.0"},

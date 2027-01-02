@@ -3,7 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, engine, main as m, migrations, seed
+from app import db, engine, lifecycle, main as m, migrations, seed
 from app.config import Settings
 
 
@@ -414,7 +414,7 @@ def test_whole_journey_match_threshold_multi_and_two_admin_settle_void(tmp_path)
             headers=hdr2,
         )
         assert a_res.status_code == 200, a_res.text
-        m.lifecycle.process_due(con, 60, now=time.time() + 120)
+        lifecycle.process_due(con, 60, now=time.time() + 120)
         assert con.execute("SELECT status, outcome FROM markets WHERE id=?", (m_thresh,)).fetchone()["status"] == "settled"
 
         # Two-admin void on single option m_multi_ids[0] without voiding siblings
@@ -437,7 +437,7 @@ def test_whole_journey_match_threshold_multi_and_two_admin_settle_void(tmp_path)
             headers=hdr2,
         )
         assert va.status_code == 200, va.text
-        m.lifecycle.process_due(con, 60, now=time.time() + 120)
+        lifecycle.process_due(con, 60, now=time.time() + 120)
         assert con.execute("SELECT status FROM markets WHERE id=?", (m_multi_ids[0],)).fetchone()["status"] == "voided"
         assert con.execute("SELECT status FROM markets WHERE id=?", (m_multi_ids[1],)).fetchone()["status"] == "open"
 

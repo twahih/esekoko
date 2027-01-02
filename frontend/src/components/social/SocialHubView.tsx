@@ -58,7 +58,7 @@ import {
   toggleMockSave,
   updateMockProfileBio,
 } from '../../social/socialStore';
-import { getPosition } from '../../engine';
+import { getPosition } from '../../shared/stateSelectors';
 import { useOptionalBackendBridge } from '../../api/ExchangeServicesContext';
 import { GifPicker } from './GifPicker';
 import { PositionsPickerModal } from './PositionsPickerModal';

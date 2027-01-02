@@ -8,7 +8,10 @@ const ROOT_DIR = resolve(TEST_DIR, '../../..');
 
 describe('Stage 5 — Story Clustering, Split & Merge (cluster_lock=1)', () => {
   it('wires all Stage 5 clustering endpoints in controlApi.ts', () => {
-    const apiSrc = readFileSync(resolve(ROOT_DIR, 'frontend/src/control/controlApi.ts'), 'utf-8');
+    const apiSrc = [
+      readFileSync(resolve(ROOT_DIR, 'frontend/src/api/domains/control/discoveryClient.ts'), 'utf-8'),
+      readFileSync(resolve(ROOT_DIR, 'frontend/src/api/domains/control/types/discovery.ts'), 'utf-8'),
+    ].join('\n');
     expect(apiSrc).toContain('/merge-candidates');
     expect(apiSrc).toContain('/split');
     expect(apiSrc).toContain('/merge');
